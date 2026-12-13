@@ -118,7 +118,8 @@ Desktop app (`apps/desktop`): the same restore model without the biometric promp
 password. Every lock drops the item before the reload, else the reload would restore it: `useLockVault` wipes the
 keys first (so a `persistSession` during the logout, after a 401, saves nothing) and clears the item as its last step,
 after any save already under way (`@repo/store` runs saves and clears in call order). The shell also clears it
-before it dispatches `lutrel:desktop-lock` on screen lock, sleep and window close, for a page that never runs the lock.
+before it dispatches `lutrel:desktop-lock` on screen lock, fast user switching, display sleep and window close, for a page
+that never runs the lock; before the Mac sleeps it reloads the webview instead, so the keys leave memory before the sleep.
 Only a quit while unlocked (or a restart of the Mac) leaves it for the next start.
 Mobile: a restored session has no password in memory, so once it expires the vault stays unlocked `offline` until the
 user signs in again in `ReconnectSheet` (only attaches server auth). Its welcome screen lists the device's profiles

@@ -174,12 +174,18 @@ extension's channel to the app; framing, messages, registration and the caller c
 ## Window, tray and lock
 
 - Tray: Open (shows and focuses the window) and Quit (exits). Clicking the Dock icon also shows a hidden window.
-- Closing the window hides it to the tray and locks the vault; the screen lock (`com.apple.screenIsLocked`) and
-  sleep (`NSWorkspaceWillSleepNotification`, `src/os_lock.rs`) lock it in place. `lock_vault` in `src/main.rs` drops
+- Closing the window hides it to the tray and locks the vault; the screen lock (`com.apple.screenIsLocked`), fast
+  user switching (`NSWorkspaceSessionDidResignActiveNotification`) and display sleep
+  (`NSWorkspaceScreensDidSleepNotification`, with or without a screen lock) lock it in place (`src/os_lock.rs`, the
+  event mapping unit tested). `lock_vault` in `src/main.rs` drops
   the keychain session (for a page that never runs the lock), then dispatches `lutrel:desktop-lock` in the page
   (`DESKTOP_LOCK_EVENT`, drift fails the config test), the web app runs its own lock (`VaultLock`, `useLockVault`:
   wipes the keys, ends the server session, clears a pending clipboard copy, drops the keychain session last, so nothing
   writes it back before the reload would restore it, reloads), so the window shows the unlock screen.
+- Sleep (`NSWorkspaceWillSleepNotification`) does not wait for the page: a suspended page may run its lock only
+  after wake. `wipe_before_sleep` drops the keychain session and reloads the webview at once, so the page holding
+  the keys is gone before the Mac sleeps; the new page finds no session and shows the unlock screen. The page's
+  own lock steps are skipped: the server session is not ended (it expires) and a pending clipboard clear is lost.
 - Quit (tray or Cmd+Q, `RunEvent::ExitRequested`) does not exit at once: `request_quit` dispatches
   `lutrel:desktop-quit` (`DESKTOP_QUIT_EVENT`, drift fails the config test). The web app (`useDesktopQuit`, mounted in
   `VaultLock`, locked or not) runs `flushClipboardClear` (clears a copied secret only while the clipboard still holds

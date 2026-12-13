@@ -133,6 +133,21 @@ fn lock_vault(app: &AppHandle) {
     }
 }
 
+/// Before the Mac sleeps: the reload ends the page that holds the keys at once, where the page's own lock
+/// may run only after wake. The reloaded page finds no keychain session and shows the unlock screen.
+#[cfg(target_os = "macos")]
+fn wipe_before_sleep(app: &AppHandle) {
+    if let Err(e) = session_keychain::clear_any(&Keychain) {
+        eprintln!("clearing the keychain session failed: {e}");
+    }
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+        if let Err(e) = window.reload() {
+            eprintln!("reloading before sleep failed: {e}");
+            let _ = window.eval(lock_script());
+        }
+    }
+}
+
 fn hide_and_lock(window: &WebviewWindow) {
     let _ = window.hide();
     lock_vault(window.app_handle());
@@ -228,7 +243,10 @@ fn main() {
             #[cfg(target_os = "macos")]
             {
                 let handle = app.handle().clone();
-                os_lock::on_screen_lock_or_sleep(move || lock_vault(&handle));
+                os_lock::on_os_lock(move |lock| match lock {
+                    os_lock::Lock::InPage => lock_vault(&handle),
+                    os_lock::Lock::Reload => wipe_before_sleep(&handle),
+                });
                 register_native_host(&app.path().home_dir()?);
             }
             updates::start(app.handle());

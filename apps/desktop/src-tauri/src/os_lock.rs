@@ -1,43 +1,157 @@
-//! Screen lock and sleep lock the vault (apps/desktop/CLAUDE.md, Window, tray and lock).
+//! Screen lock, fast user switching, display sleep and sleep lock the vault (apps/desktop/CLAUDE.md, Window, tray
+//! and lock).
 
 use std::{ptr::NonNull, rc::Rc};
 
 use block2::RcBlock;
-use objc2_app_kit::{NSWorkspace, NSWorkspaceWillSleepNotification};
-use objc2_foundation::{NSDistributedNotificationCenter, NSNotification, NSString};
+use objc2::{rc::Retained, Message};
+use objc2_app_kit::{
+    NSWorkspace, NSWorkspaceScreensDidSleepNotification,
+    NSWorkspaceSessionDidResignActiveNotification, NSWorkspaceWillSleepNotification,
+};
+use objc2_foundation::{
+    NSDistributedNotificationCenter, NSNotification, NSNotificationCenter, NSString,
+};
 
 /// Posted by loginwindow when the screen locks; no SDK constant names it.
 pub const SCREEN_LOCKED: &str = "com.apple.screenIsLocked";
 
-/// Call on the main thread: both notifications arrive on its run loop.
-pub fn on_screen_lock_or_sleep(lock: impl Fn() + 'static) {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OsEvent {
+    ScreenLocked,
+    /// Fast user switching: another user's session takes the screen.
+    SessionResigned,
+    /// The display sleeps, with or without a screen lock.
+    DisplaySlept,
+    /// The Mac is about to sleep.
+    WillSleep,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lock {
+    /// The page runs its own lock (keys wiped, server session ended, clipboard cleared, reload).
+    InPage,
+    /// Reload the webview from Rust: a suspended page may run its lock only after wake.
+    Reload,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Center {
+    Distributed,
+    Workspace,
+}
+
+impl OsEvent {
+    pub const ALL: [OsEvent; 4] = [
+        OsEvent::ScreenLocked,
+        OsEvent::SessionResigned,
+        OsEvent::DisplaySlept,
+        OsEvent::WillSleep,
+    ];
+
+    pub fn lock(self) -> Lock {
+        match self {
+            OsEvent::WillSleep => Lock::Reload,
+            OsEvent::ScreenLocked | OsEvent::SessionResigned | OsEvent::DisplaySlept => {
+                Lock::InPage
+            }
+        }
+    }
+
+    fn center(self) -> Center {
+        match self {
+            OsEvent::ScreenLocked => Center::Distributed,
+            _ => Center::Workspace,
+        }
+    }
+
+    fn name(self) -> Retained<NSString> {
+        // SAFETY: AppKit's notification names are immutable statics, valid for the process's life.
+        unsafe {
+            match self {
+                OsEvent::ScreenLocked => NSString::from_str(SCREEN_LOCKED),
+                OsEvent::SessionResigned => NSWorkspaceSessionDidResignActiveNotification.retain(),
+                OsEvent::DisplaySlept => NSWorkspaceScreensDidSleepNotification.retain(),
+                OsEvent::WillSleep => NSWorkspaceWillSleepNotification.retain(),
+            }
+        }
+    }
+}
+
+/// Call on the main thread: every notification arrives on its run loop.
+pub fn on_os_lock(lock: impl Fn(Lock) + 'static) {
     let lock = Rc::new(lock);
-    let on_screen_lock = {
-        let lock = Rc::clone(&lock);
-        RcBlock::new(move |_: NonNull<NSNotification>| lock())
-    };
-    let on_sleep = RcBlock::new(move |_: NonNull<NSNotification>| lock());
-    let screen_locked = NSString::from_str(SCREEN_LOCKED);
-    // SAFETY: the blocks are 'static and take only the notification, as the API expects.
-    let observers = unsafe {
-        [
-            NSDistributedNotificationCenter::defaultCenter()
-                .addObserverForName_object_queue_usingBlock(
-                    Some(&screen_locked),
-                    None,
-                    None,
-                    &on_screen_lock,
+    let workspace = NSWorkspace::sharedWorkspace().notificationCenter();
+    let distributed = NSDistributedNotificationCenter::defaultCenter();
+    for event in OsEvent::ALL {
+        let block = {
+            let lock = Rc::clone(&lock);
+            RcBlock::new(move |_: NonNull<NSNotification>| lock(event.lock()))
+        };
+        let center: &NSNotificationCenter = match event.center() {
+            Center::Distributed => &distributed,
+            Center::Workspace => &workspace,
+        };
+        // SAFETY: the block is 'static and takes only the notification, as the API expects.
+        let observer = unsafe {
+            center.addObserverForName_object_queue_usingBlock(
+                Some(&event.name()),
+                None,
+                None,
+                &block,
+            )
+        };
+        // Observed for the app's whole life: never removed.
+        std::mem::forget(observer);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_sleep_reloads_from_rust() {
+        let reloads: Vec<_> = OsEvent::ALL
+            .into_iter()
+            .filter(|event| event.lock() == Lock::Reload)
+            .collect();
+        assert_eq!(reloads, [OsEvent::WillSleep]);
+    }
+
+    #[test]
+    fn screen_lock_user_switch_and_display_sleep_lock_in_the_page() {
+        for event in [
+            OsEvent::ScreenLocked,
+            OsEvent::SessionResigned,
+            OsEvent::DisplaySlept,
+        ] {
+            assert_eq!(event.lock(), Lock::InPage, "{event:?}");
+        }
+    }
+
+    #[test]
+    fn events_map_to_their_notifications() {
+        let names: Vec<_> = OsEvent::ALL
+            .into_iter()
+            .map(|event| (event, event.center(), event.name().to_string()))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                (OsEvent::ScreenLocked, Center::Distributed, "com.apple.screenIsLocked".into()),
+                (
+                    OsEvent::SessionResigned,
+                    Center::Workspace,
+                    "NSWorkspaceSessionDidResignActiveNotification".into()
                 ),
-            NSWorkspace::sharedWorkspace()
-                .notificationCenter()
-                .addObserverForName_object_queue_usingBlock(
-                    Some(NSWorkspaceWillSleepNotification),
-                    None,
-                    None,
-                    &on_sleep,
+                (
+                    OsEvent::DisplaySlept,
+                    Center::Workspace,
+                    "NSWorkspaceScreensDidSleepNotification".into()
                 ),
-        ]
-    };
-    // Observed for the app's whole life: never removed.
-    std::mem::forget(observers);
+                (OsEvent::WillSleep, Center::Workspace, "NSWorkspaceWillSleepNotification".into()),
+            ]
+        );
+    }
 }
