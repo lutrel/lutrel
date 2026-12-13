@@ -190,7 +190,8 @@ What it does and doesn't protect against: `docs/security/web-served-code-trust.m
 The desktop app bundles this build (apps/desktop/CLAUDE.md): `lib/desktop-shell.ts` swaps WebAuthn for Touch ID
 (`desktopTouchId`, Settings → Security `TouchIdSetting`) and turns off the service worker there, locks on
 `DESKTOP_LOCK_EVENT` (`VaultLock`) and keeps the session in the OS keychain
-(`installDesktopShell`, restored by `app/SessionRestore.tsx`; `useLockVault` drops it).
+(`installDesktopShell`, restored by `app/SessionRestore.tsx`; `useLockVault` drops it). Its quick access panel
+(`features/quick-access`, `app/DesktopQuickAccess.tsx`) is apps/desktop/CLAUDE.md, Quick access.
 
 Updates (`src/register-sw.ts`): navigations are served cache-first, so a release found during a visit installs in the
 background and is offered by a "New version available" toast (Reload locks the vault); never activated mid-session

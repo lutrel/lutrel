@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "The bundled web app may only keep its session in the OS keychain, unlock with Touch ID and run SQL on its own databases, and say it is ready to quit: no filesystem, shell or window access",
+  "description": "The bundled web app may only keep its session in the OS keychain, unlock with Touch ID and run SQL on its own databases, say it is ready to quit, close the quick access panel and open a record's http(s) website in the browser: no filesystem, shell or window access",
   "windows": ["main"],
   "permissions": [
     "allow-session-store",
@@ -15,6 +15,8 @@
     "allow-db-exists",
     "allow-db-close",
     "allow-db-delete",
-    "allow-app-quit"
+    "allow-app-quit",
+    "allow-quick-access-close",
+    "allow-open-url"
   ]
 }

@@ -148,18 +148,21 @@ export default function UnlockCard({
   );
 }
 
-function PasswordForm({
+export function PasswordForm({
   email,
   onSubmit,
   error,
   loading,
   onEdit,
+  forgotPassword = true,
 }: {
   email?: string;
   onSubmit: (password: string) => Promise<void>;
   error?: SignInErrorMessage;
   loading: boolean;
   onEdit: () => void;
+  /** Off in the desktop quick access panel: recovery needs the full window. */
+  forgotPassword?: boolean;
 }) {
   const { handleSubmit, control, watch, setFocus } = useForm<UnlockFormValues>({
     resolver: zodResolver(unlockSchema),
@@ -197,9 +200,11 @@ function PasswordForm({
             autoComplete="current-password"
             leadingIcon={<LockIcon />}
             labelAction={
-              <AuthTextLink href={authPaths.recoverActive} tone="muted">
-                Forgot password?
-              </AuthTextLink>
+              forgotPassword && (
+                <AuthTextLink href={authPaths.recoverActive} tone="muted">
+                  Forgot password?
+                </AuthTextLink>
+              )
             }
           />
           <SignInError error={error} />

@@ -51,12 +51,14 @@ your keychain, listed in `docs/ops/desktop-releases.md` (Apple signing). The sig
 
 ## Security
 
-- The web content gets the session keychain, Touch ID and database commands and nothing else: `capabilities/main.json`
-  grants `allow-session-store` / `-load` / `-clear`, `allow-biometric-available` / `-enroll` / `-unlock` / `-remove`
-  and `allow-db-query` / `-exists` / `-close` / `-delete` and `allow-app-quit` (declared in
-  `build.rs`, `AppManifest::commands`), no plugin is linked, no `withGlobalTauri` (`@tauri-apps/api` `invoke` uses
-  Tauri's internal bridge). `test/shell-config.test.mjs` pins the list in the capability, `build.rs`,
-  `generate_handler!`, the web shell's keychain and Touch ID calls and the store's IPC driver's database calls. A new
+- The web content gets the session keychain, Touch ID, database and quick access commands and nothing else:
+  `capabilities/main.json` grants `allow-session-store` / `-load` / `-clear`, `allow-biometric-available` / `-enroll` /
+  `-unlock` / `-remove`, `allow-db-query` / `-exists` / `-close` / `-delete`, `allow-app-quit` and
+  `allow-quick-access-close` / `allow-open-url` (declared in `build.rs`, `AppManifest::commands`); no plugin
+  permission is granted (the updater and the global shortcut run in Rust only), no `withGlobalTauri`
+  (`@tauri-apps/api` `invoke` uses Tauri's internal bridge). `test/shell-config.test.mjs` pins the list in the
+  capability, `build.rs`, `generate_handler!`, the web shell's keychain, Touch ID and quick access calls and the
+  store's IPC driver's database calls. A new
   command needs its own permission, that test's list changed, and a Rust unit test.
 - CSP, COOP and `nosniff` mirror the `Caddyfile` (CSP pinned by `test/shell-config.test.mjs`), except that
   `connect-src` adds Tauri's IPC sources `ipc: http://ipc.localhost` (else `invoke` logs a CSP error and falls back
@@ -150,7 +152,8 @@ window is hidden). Key handling, the manifest and the release job: `docs/ops/des
   `cargo tauri signer generate` `.pub` file). Without both the app never checks; `build.rs` refuses only one.
 - The private key is never in git: password manager and the GitHub secret `TAURI_SIGNING_PRIVATE_KEY`.
 - The updater runs in Rust only: no capability grants its commands to the web content. `test/shell-config.test.mjs`
-  pins the updater as the only plugin, its config, and the env names against `build.rs` and `release.yml`.
+  pins the updater and the global shortcut (Quick access) as the only plugins, the updater's config, and the env
+  names against `build.rs` and `release.yml`.
 - The unit tests run a check against a local manifest server with a throwaway key pair: a newer signed build is
   installed into a temp `Lutrel.app`; a tampered, unsigned, other-key, unversioned or downgraded one is refused.
 
@@ -182,3 +185,26 @@ extension's channel to the app; framing, messages, registration and the caller c
   `VaultLock`, locked or not) runs `flushClipboardClear` (clears a copied secret only while the clipboard still holds
   it) and calls `app_quit`; the shell exits by itself after 2 s if the page never answers. The keys in memory go
   with the process, but the keychain session stays (the next start opens unlocked).
+
+## Quick access
+
+`src/quick_access.rs` (logic on a `QuickWindow` trait, so the unit tests never open a window) and
+`apps/web/src/features/quick-access`: Cmd+Shift+L (`tauri-plugin-global-shortcut`, registered in `setup`, fixed;
+another app holding it only logs) toggles a search panel over the vault from any app.
+
+- The panel is the main window, not a second one: the keys live in that page only. A hidden or minimized window
+  opens small (640 x 520), centred and on top; one on screen keeps its frame. Rust dispatches
+  `lutrel:quick-access-open` (`QUICK_ACCESS_OPEN_EVENT`, the three events pinned by the config test), the page
+  renders the panel over everything (`DesktopQuickAccess` in `app/routes.tsx`, lazy; `#root` inert, the vault's
+  shortcuts muted by a `ShortcutLayer`).
+- Locked: the panel shows `QuickUnlock` (Touch ID, or the password; no recovery or vault switch), then the search.
+  Closing the panel never locks: the auto-lock, screen lock and closing the window still do.
+- Results: logins only, title and username, never a secret. Enter copies the password, Cmd+U the username, Cmd+T the
+  one-time code (computed for the selected login beforehand, so the copy stays in the key press for WebKit's user
+  activation), Cmd+O opens the first http(s) website: `open_url` refuses any other URL and runs `/usr/bin/open`.
+  Copies go through `useCopySecret` (the auto-clear and the quit flush apply).
+- Closing: Esc, a finished action or focus loss call `quick_access_close`; the shortcut again closes it in Rust. Focus
+  loss is `WindowEvent::Focused(false)` sent to the page as `lutrel:quick-access-blur`, which it ignores while an
+  unlock runs (the Touch ID prompt takes the focus). Rust dispatches `lutrel:quick-access-close`, puts the frame
+  back, hides or minimizes the window as it was, and hides the app when it was not in front, so the app the shortcut
+  came from gets the focus back for the paste. Tray Open / the Dock close it first; a page load (each lock) resets it.

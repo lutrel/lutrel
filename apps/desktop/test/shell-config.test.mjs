@@ -21,9 +21,12 @@ const TOUCH_ID_COMMANDS = [
 ];
 const DATABASE_COMMANDS = ["db_close", "db_delete", "db_exists", "db_query"];
 const QUIT_COMMANDS = ["app_quit"];
+// Cmd+O opens only http(s) URLs (`web_url` in quick_access.rs).
+const QUICK_ACCESS_COMMANDS = ["open_url", "quick_access_close"];
 const COMMANDS = [
   ...DATABASE_COMMANDS,
   ...KEYCHAIN_COMMANDS,
+  ...QUICK_ACCESS_COMMANDS,
   ...QUIT_COMMANDS,
   ...TOUCH_ID_COMMANDS,
 ].sort();
@@ -66,7 +69,7 @@ test("the shell declares and handles exactly the granted commands, the web shell
   const web = read("../../web/src/lib/desktop-shell.ts");
   assert.deepEqual(
     [...new Set([...web.matchAll(/invoke(?:<[^>]+>)?\("(\w+)"/g)].map((match) => match[1]))].sort(),
-    [...KEYCHAIN_COMMANDS, ...QUIT_COMMANDS, ...TOUCH_ID_COMMANDS].sort(),
+    [...KEYCHAIN_COMMANDS, ...QUICK_ACCESS_COMMANDS, ...QUIT_COMMANDS, ...TOUCH_ID_COMMANDS].sort(),
   );
   const driver = read("../../../packages/store/src/drivers/ipc.ts");
   assert.deepEqual(
@@ -87,13 +90,13 @@ test("the store's IPC driver tags blobs and big integers as the shell does", () 
   }
 });
 
-test("the updater is the only plugin linked, its feed and key come from the build env", () => {
+test("the updater and the global shortcut are the only plugins linked, the updater's feed and key come from the build env", () => {
   const cargo = read("../src-tauri/Cargo.toml");
   assert.deepEqual(
     [...cargo.matchAll(/^(tauri-plugin-[\w-]+)\s*=/gm)].map((match) => match[1]),
-    ["tauri-plugin-updater"],
+    ["tauri-plugin-updater", "tauri-plugin-global-shortcut"],
   );
-  // The web content never reaches the updater: the first test keeps its permissions out of the capability.
+  // The web content reaches neither: the first test keeps their permissions out of the capability.
   const updater = conf.plugins.updater;
   assert.deepEqual(updater, { pubkey: "", requireSignedVersion: true });
   const env = [...read("../src-tauri/src/updates.rs").matchAll(/option_env!\(\s*"(\w+)"\s*\)/g)]
@@ -224,4 +227,20 @@ test("the shell sends the lock event the web app listens for", () => {
     /export const DESKTOP_LOCK_EVENT = "([^"]+)";/,
   )[1];
   assert.equal(rust, web);
+});
+
+test("the shell sends the quick access events the web app listens for", () => {
+  const rust = read("../src-tauri/src/quick_access.rs");
+  const web = read("../../web/src/lib/desktop-shell.ts");
+  for (const [name, constant] of [
+    ["OPEN", "QUICK_ACCESS_OPEN_EVENT"],
+    ["CLOSE", "QUICK_ACCESS_CLOSE_EVENT"],
+    ["BLUR", "QUICK_ACCESS_BLUR_EVENT"],
+  ]) {
+    assert.equal(
+      rust.match(new RegExp(`const ${name}_EVENT: &str = "([^"]+)";`))?.[1],
+      web.match(new RegExp(`export const ${constant} = "([^"]+)";`))?.[1],
+      constant,
+    );
+  }
 });

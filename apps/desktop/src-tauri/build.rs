@@ -17,6 +17,8 @@ fn main() {
         "db_close",
         "db_delete",
         "app_quit",
+        "quick_access_close",
+        "open_url",
     ];
     // Read by src/updates.rs with option_env!: a build with only one of them could never update.
     let updater_env = ["LUTREL_UPDATER_ENDPOINT", "LUTREL_UPDATER_PUBKEY"];

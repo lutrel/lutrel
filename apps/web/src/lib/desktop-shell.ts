@@ -9,13 +9,19 @@ import { type LoginBundleStorage, type OpenDatabase, setLoginBundleStorage } fro
 import { createIpcDriver } from "@repo/store/drivers/ipc";
 import { fromBase64, toBase64 } from "@repo/util";
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 /** Sent by the desktop app (`apps/desktop`) when its window closes to the tray: see apps/desktop/CLAUDE.md. */
 export const DESKTOP_LOCK_EVENT = "lutrel:desktop-lock";
 
 /** Sent when the app is asked to quit (tray, Cmd+Q): the page clears a copied secret, then calls `app_quit`. */
 export const DESKTOP_QUIT_EVENT = "lutrel:desktop-quit";
+
+/** The desktop app's quick access panel (apps/desktop/CLAUDE.md, Quick access): its shortcut opens it, Esc,
+ * an action or the shortcut again close it. Blur: the window lost the focus, the page decides whether to close. */
+export const QUICK_ACCESS_OPEN_EVENT = "lutrel:quick-access-open";
+export const QUICK_ACCESS_CLOSE_EVENT = "lutrel:quick-access-close";
+export const QUICK_ACCESS_BLUR_EVENT = "lutrel:quick-access-blur";
 
 /** Tauri marks its webview with `window.isTauri`. */
 export function isDesktopShell(): boolean {
@@ -101,4 +107,26 @@ export function useDesktopLock(lock: () => unknown) {
     window.addEventListener(DESKTOP_LOCK_EVENT, onLock);
     return () => window.removeEventListener(DESKTOP_LOCK_EVENT, onLock);
   }, [lock]);
+}
+
+/** Hides the panel and puts the window back as it was before the shortcut. */
+export const closeQuickAccess = () => invoke("quick_access_close");
+
+/** A website in the default browser; the shell refuses anything but http(s). */
+export const openUrl = (url: string) => invoke("open_url", { url });
+
+/** Whether the shell has the quick access panel open. */
+export function useQuickAccessOpen(): boolean {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const onOpen = () => setOpen(true);
+    const onClose = () => setOpen(false);
+    window.addEventListener(QUICK_ACCESS_OPEN_EVENT, onOpen);
+    window.addEventListener(QUICK_ACCESS_CLOSE_EVENT, onClose);
+    return () => {
+      window.removeEventListener(QUICK_ACCESS_OPEN_EVENT, onOpen);
+      window.removeEventListener(QUICK_ACCESS_CLOSE_EVENT, onClose);
+    };
+  }, []);
+  return open;
 }

@@ -1,7 +1,17 @@
 import { isPrfSupported } from "@repo/crypto";
 import { invoke } from "@tauri-apps/api/core";
+import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { biometricName, biometricSupport, isDesktopShell } from "./desktop-shell";
+import {
+  biometricName,
+  biometricSupport,
+  closeQuickAccess,
+  isDesktopShell,
+  openUrl,
+  QUICK_ACCESS_CLOSE_EVENT,
+  QUICK_ACCESS_OPEN_EVENT,
+  useQuickAccessOpen,
+} from "./desktop-shell";
 
 vi.mock("@repo/crypto", async (importActual) => ({
   ...(await importActual<object>()),
@@ -29,6 +39,20 @@ describe("desktop shell", () => {
     await expect(biometricSupport()).resolves.toBe(false);
     expect(isPrfSupported).not.toHaveBeenCalled();
     expect(biometricName()).toBe("Touch ID");
+  });
+
+  it("follows the shell's quick access panel and asks it to close or open a website", async () => {
+    const { result } = renderHook(() => useQuickAccessOpen());
+    expect(result.current).toBe(false);
+    act(() => void window.dispatchEvent(new Event(QUICK_ACCESS_OPEN_EVENT)));
+    expect(result.current).toBe(true);
+    act(() => void window.dispatchEvent(new Event(QUICK_ACCESS_CLOSE_EVENT)));
+    expect(result.current).toBe(false);
+
+    await closeQuickAccess();
+    expect(invoke).toHaveBeenCalledWith("quick_access_close");
+    await openUrl("https://github.com");
+    expect(invoke).toHaveBeenCalledWith("open_url", { url: "https://github.com" });
   });
 
   it("asks WebAuthn in a browser", async () => {

@@ -4,6 +4,7 @@
 mod os_lock;
 mod biometric_keychain;
 mod databases;
+mod quick_access;
 mod session_keychain;
 #[cfg(target_os = "macos")]
 mod touch_id;
@@ -15,6 +16,7 @@ use biometric_keychain::{
 use databases::{db_close, db_delete, db_exists, db_query, Databases};
 #[cfg(target_os = "macos")]
 use lutrel_desktop::native_messaging;
+use quick_access::{open_url, QuickAccess};
 use session_keychain::{session_clear, session_load, session_store, Keychain};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -24,6 +26,7 @@ use tauri::{
     webview::PageLoadEvent,
     AppHandle, Manager, WebviewWindow, WindowEvent,
 };
+use tauri_plugin_global_shortcut::GlobalShortcutExt;
 
 pub(crate) const MAIN_WINDOW: &str = "main";
 const TRAY_OPEN: &str = "open";
@@ -63,12 +66,16 @@ fn tray_action(id: &str) -> Option<TrayAction> {
     }
 }
 
+pub(crate) fn dispatch_script(event: &str) -> String {
+    format!("window.dispatchEvent(new Event({event:?}));")
+}
+
 fn lock_script() -> String {
-    format!("window.dispatchEvent(new Event({LOCK_EVENT:?}));")
+    dispatch_script(LOCK_EVENT)
 }
 
 fn quit_script() -> String {
-    format!("window.dispatchEvent(new Event({QUIT_EVENT:?}));")
+    dispatch_script(QUIT_EVENT)
 }
 
 /// Exits after the web app has cleared a copied secret still waiting in the clipboard (it calls `app_quit`),
@@ -92,8 +99,23 @@ fn app_quit(app: AppHandle) {
     app.exit(0);
 }
 
+fn toggle_quick_access(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+        app.state::<QuickAccess>().toggle(&window);
+    }
+}
+
+/// Esc, an action or focus loss in the panel: the page asks to close it.
+#[tauri::command]
+fn quick_access_close(app: AppHandle) {
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+        app.state::<QuickAccess>().close(&window, true);
+    }
+}
+
 fn show_main(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+        app.state::<QuickAccess>().close(&window, false);
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
@@ -140,6 +162,15 @@ fn register_native_host(home: &std::path::Path) {
 fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, shortcut, event| {
+                    if quick_access::toggles(shortcut, event.state()) {
+                        toggle_quick_access(app);
+                    }
+                })
+                .build(),
+        )
         .invoke_handler(tauri::generate_handler![
             session_store,
             session_load,
@@ -152,12 +183,19 @@ fn main() {
             db_exists,
             db_close,
             db_delete,
-            app_quit
+            app_quit,
+            quick_access_close,
+            open_url
         ])
         .on_page_load(|webview, payload| {
             // A reload or navigation ends the page that held the connections (every lock reloads).
             if payload.event() == PageLoadEvent::Started {
                 updates::restart_if_pending(webview.app_handle());
+                if webview.label() == MAIN_WINDOW {
+                    if let Some(window) = webview.app_handle().get_webview_window(MAIN_WINDOW) {
+                        webview.app_handle().state::<QuickAccess>().reset(&window);
+                    }
+                }
                 if let Some(databases) = webview.try_state::<Databases>() {
                     databases.reset();
                 }
@@ -165,6 +203,11 @@ fn main() {
         })
         .setup(|app| {
             app.manage(QuitGate::default());
+            app.manage(QuickAccess::default());
+            // Another app may hold the shortcut already: the app runs on without quick access.
+            if let Err(e) = app.global_shortcut().register(quick_access::shortcut()) {
+                eprintln!("registering the quick access shortcut failed: {e}");
+            }
             app.manage(Databases::new(app.path().app_data_dir()?.join("databases")));
             let open = MenuItem::with_id(app, TRAY_OPEN, "Open Lutrel", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, TRAY_QUIT, "Quit Lutrel", true, None::<&str>)?;
@@ -195,11 +238,16 @@ fn main() {
             if window.label() != MAIN_WINDOW {
                 return;
             }
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                if let Some(webview) = window.app_handle().get_webview_window(MAIN_WINDOW) {
+            let Some(webview) = window.app_handle().get_webview_window(MAIN_WINDOW) else {
+                return;
+            };
+            match event {
+                WindowEvent::CloseRequested { api, .. } => {
+                    api.prevent_close();
                     hide_and_lock(&webview);
                 }
+                WindowEvent::Focused(false) => window.app_handle().state::<QuickAccess>().blur(&webview),
+                _ => {}
             }
         })
         .build(tauri::generate_context!())
