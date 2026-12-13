@@ -4,7 +4,16 @@ import {
   flushClipboardClear,
   setBiometricAuthenticator,
 } from "@repo/client";
-import { isPrfSupported, unwrapAccountKeyWithPrf, wipe, wrapAccountKeyWithPrf } from "@repo/crypto";
+import {
+  desktopDeviceKey,
+  desktopDevicePublicKey,
+  isPrfSupported,
+  signDesktopDeviceLogin,
+  unwrapAccountKeyWithPrf,
+  wipe,
+  wrapAccountKeyWithPrf,
+} from "@repo/crypto";
+import { DESKTOP_KEY_ALG } from "@repo/schema";
 import { type LoginBundleStorage, type OpenDatabase, setLoginBundleStorage } from "@repo/store";
 import { createIpcDriver } from "@repo/store/drivers/ipc";
 import { fromBase64, toBase64 } from "@repo/util";
@@ -48,35 +57,51 @@ export const desktopLoginBundleStorage: LoginBundleStorage = {
   clear: (profileId) => invoke("session_clear", { profileId }),
 };
 
-/** Stored as the enrollment's credential id: there is no WebAuthn credential behind it. */
-export const DESKTOP_TOUCH_ID_CREDENTIAL = "desktop-touch-id";
+async function signWithTouchIdSecret(secret: Uint8Array, challenge: Uint8Array) {
+  const deviceKey = await desktopDeviceKey(secret);
+  try {
+    return signDesktopDeviceLogin(deviceKey, challenge);
+  } finally {
+    wipe(deviceKey);
+  }
+}
 
 /**
  * Touch ID in the desktop app (apps/desktop/CLAUDE.md, Touch ID): a random secret per profile in a
  * keychain item only Touch ID opens wraps the account key, as a PRF output does on the web. The
- * wrapped key stays in the profile database, so neither half opens anything alone.
+ * wrapped key stays in the profile database, so neither half opens anything alone. The secret also
+ * derives the device key that signs device logins (ADR 0004); the server holds its public half under
+ * a random credential id.
  */
 export const desktopTouchId: BiometricAuthenticator = {
-  deviceLogin: false,
   async enroll(accountKey, { profileId }) {
     const secret = crypto.getRandomValues(new Uint8Array(32));
+    const deviceKey = await desktopDeviceKey(secret);
     try {
       await invoke("biometric_enroll", { profileId, secret: toBase64(secret) });
-    } catch (e) {
+      const material = await wrapAccountKeyWithPrf(accountKey, {
+        credentialId: toBase64(crypto.getRandomValues(new Uint8Array(32))),
+        prfSalt: "",
+        prfOutput: secret,
+      });
+      const publicKey = desktopDevicePublicKey(deviceKey);
+      return { material, devicePublicKey: { publicKey, algorithm: DESKTOP_KEY_ALG } };
+    } finally {
       wipe(secret);
-      throw e;
+      wipe(deviceKey);
     }
-    const material = await wrapAccountKeyWithPrf(accountKey, {
-      credentialId: DESKTOP_TOUCH_ID_CREDENTIAL,
-      prfSalt: "",
-      prfOutput: secret,
-    });
-    return { material };
   },
-  async authenticate(material, { profileId }) {
-    const secret = await invoke<string | null>("biometric_unlock", { profileId });
-    if (secret === null) throw new BiometricGoneError();
-    return { accountKey: await unwrapAccountKeyWithPrf(material, fromBase64(secret)) };
+  async authenticate(material, { profileId, challenge }) {
+    const encoded = await invoke<string | null>("biometric_unlock", { profileId });
+    if (encoded === null) throw new BiometricGoneError();
+    const secret = fromBase64(encoded);
+    try {
+      const signature = challenge && (await signWithTouchIdSecret(secret, challenge));
+      const accountKey = await unwrapAccountKeyWithPrf(material, secret);
+      return signature ? { accountKey, assertion: { signature } } : { accountKey };
+    } finally {
+      wipe(secret);
+    }
   },
   forget: (profileId) => invoke("biometric_remove", { profileId }),
 };

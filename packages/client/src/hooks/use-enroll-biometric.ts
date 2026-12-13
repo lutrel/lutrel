@@ -8,8 +8,8 @@ import { useConnectServer } from "./use-connect-server";
 
 /**
  * Enroll the biometric unlock of the active profile (web: WebAuthn PRF, desktop app: Touch ID). A
- * linked profile registers a WebAuthn credential with the server, which needs a
- * fresh password login: enrollment follows the unlock. Throws when it fails.
+ * linked profile registers its device credential (WebAuthn, or the desktop device key) with the
+ * server, which needs a fresh password login: enrollment follows the unlock. Throws when it fails.
  */
 export function useEnrollBiometric() {
   const store = useStore();
@@ -20,7 +20,7 @@ export function useEnrollBiometric() {
     const active = requireActive(store);
     if (!canEnrollBiometric(active.profile)) throw new Error("Biometric enrollment unavailable");
     const authenticator = biometricAuthenticator();
-    const linked = active.profile?.mode === "linked" && authenticator.deviceLogin;
+    const linked = active.profile?.mode === "linked";
     if (linked) await ensureOnline();
 
     const accountKey = secretsStore.exportAccountKey();
@@ -36,7 +36,8 @@ export function useEnrollBiometric() {
 
     let material: BiometricKeyMaterial = enrolled.material;
     if (linked) {
-      if (!enrolled.devicePublicKey) throw new Error("The browser didn't hand out the public key");
+      if (!enrolled.devicePublicKey)
+        throw new Error("The authenticator didn't hand out the public key");
       await trpc.user.registerDeviceCredential.mutate({
         credentialId: material.credentialId,
         ...enrolled.devicePublicKey,

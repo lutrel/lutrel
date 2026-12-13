@@ -5,14 +5,22 @@ import {
 } from "@repo/crypto";
 import { fromBase64, toBase64 } from "@repo/util";
 import { TRPCClientError } from "@trpc/client";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ConnectResult, ServerLogin } from "../src/hooks/use-connect-server";
+import { reconnectWithDevice } from "../src/hooks/use-device-login";
 import {
   DeviceLoginRejectedError,
   type LoginTRPCClient,
   LoginUnreachableError,
+  noSecondFactor,
+  type PendingDeviceLogin,
   SecondFactorCancelledError,
   startDeviceLogin,
 } from "../src/login";
+import {
+  type BiometricAuthenticator,
+  setBiometricAuthenticator,
+} from "../src/util/biometric-authenticator";
 import { SUCCESS, trpcError } from "./fixtures/login-answers";
 
 const ASSERTION = { authenticatorData: "YQ==", clientDataJSON: "Yg==", signature: "Yw==" };
@@ -166,6 +174,18 @@ describe("startDeviceLogin", () => {
     expect(login.userId).toBe(SUCCESS.userId);
   });
 
+  it("sends the desktop device key's signature without a WebAuthn envelope", async () => {
+    const { trpc, finished } = fakeServer();
+    const pending = await startDeviceLogin(trpc, "credential-1");
+
+    await pending.finish({ signature: "Yw==" }, noSession, "alice@example.com");
+
+    const [input] = finished;
+    expect(input?.signature).toBe("Yw==");
+    expect(input).not.toHaveProperty("authenticatorData");
+    expect(input).not.toHaveProperty("clientDataJSON");
+  });
+
   it("without a prompt, a challenged login is cancelled", async () => {
     const { trpc } = fakeServer({ twoFactor: true });
     const pending = await startDeviceLogin(trpc, "credential-1");
@@ -173,5 +193,56 @@ describe("startDeviceLogin", () => {
     await expect(pending.finish(ASSERTION, noSession, "alice@example.com")).rejects.toBeInstanceOf(
       SecondFactorCancelledError,
     );
+  });
+});
+
+describe("reconnectWithDevice", () => {
+  afterEach(() => setBiometricAuthenticator(null));
+
+  const MATERIAL = {
+    biometricEncryptedAccountKey: "bak",
+    biometricNonce: "bn",
+    credentialId: "credential-1",
+    prfSalt: "",
+    biometricDeviceLogin: "1",
+  };
+
+  it("signs through the installed authenticator (the desktop app's Touch ID), for the profile", async () => {
+    const accountKey = new Uint8Array(32).fill(1);
+    const authenticate = vi.fn<BiometricAuthenticator["authenticate"]>(async () => ({
+      accountKey,
+      assertion: { signature: "Yw==" },
+    }));
+    setBiometricAuthenticator({ enroll: vi.fn(), authenticate, forget: vi.fn() });
+    const challenge = new Uint8Array(32).fill(3);
+    const { sessionId: _, ...account } = SUCCESS;
+    const finish = vi.fn<PendingDeviceLogin["finish"]>(async () => ({
+      ...account,
+      email: "alice@example.com",
+    }));
+    const login: PendingDeviceLogin = {
+      challenge,
+      startedAt: Date.now(),
+      finish,
+      discard: vi.fn(),
+    };
+    const deviceLogin = {
+      take: vi.fn(async () => login),
+      prepare: vi.fn(),
+      drop: vi.fn(),
+      settle: vi.fn((_login: PendingDeviceLogin, result: ConnectResult) => result),
+    };
+    const connectWithDevice = vi.fn(async (run: ServerLogin) => {
+      await run(noSession, "alice@example.com", noSecondFactor);
+      return "online" as const;
+    });
+
+    const result = await reconnectWithDevice("profile-1", MATERIAL, deviceLogin, connectWithDevice);
+
+    expect(result).toBe("online");
+    expect(authenticate).toHaveBeenCalledWith(MATERIAL, { profileId: "profile-1", challenge });
+    expect(finish.mock.calls[0]?.[0]).toEqual({ signature: "Yw==" });
+    expect(accountKey).toEqual(new Uint8Array(32));
+    expect(login.discard).toHaveBeenCalled();
   });
 });

@@ -86,7 +86,9 @@ The logic runs on a `SecretSlot` trait, so the unit tests never touch the real k
 `com.lutrel.pass.desktop.touch-id`, account = profile id) with `kSecAccessControlBiometryCurrentSet` and
 `WhenPasscodeSetThisDeviceOnly`. The web app makes the secret, wraps the account key with it like a PRF output and
 keeps the wrap in the profile database (`desktopTouchId` in `apps/web/src/lib/desktop-shell.ts`, flow in
-`docs/architecture/auth.md`, Desktop Touch ID unlock); neither half opens anything alone.
+`docs/architecture/auth.md`, Desktop Touch ID unlock); neither half opens anything alone. The page also derives the
+device key from the secret (Ed25519, never stored) and signs device logins with it, so a linked profile is online
+after a Touch ID unlock (ADR 0004); the shell's commands stay as they are.
 
 - Commands: `biometric_available()` (LocalAuthentication can use Touch ID and the app can write and delete a
   throwaway item in the data protection keychain; a read probe passed on unsigned dev builds whose writes then failed),

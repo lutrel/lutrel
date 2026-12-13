@@ -5,6 +5,12 @@ import { finishLoginOutputSchema } from "./login-schema";
 /** COSE algorithm ids (IANA registry) of the device credentials the server can verify. */
 export const COSE_ALG = { ES256: -7, EdDSA: -8, RS256: -257 } as const;
 
+/**
+ * The desktop app's Touch ID device key (ADR 0004): Ed25519 signing the device login challenge
+ * itself, no WebAuthn envelope. In COSE's private-use range, so no WebAuthn credential names it.
+ */
+export const DESKTOP_KEY_ALG = -65537;
+
 /** Offered at enrollment in this order of preference (WebAuthn `pubKeyCredParams`). */
 export const SUPPORTED_COSE_ALGS = [COSE_ALG.ES256, COSE_ALG.EdDSA, COSE_ALG.RS256] as const;
 
@@ -26,8 +32,9 @@ export const startDeviceLoginOutputSchema = z.object({
 export const finishDeviceLoginInputSchema = z.object({
   attemptId: z.uuid(),
   clientPublicKey: key32Schema,
-  authenticatorData: canonicalBase64().max(4096),
-  clientDataJSON: canonicalBase64().max(4096),
+  // A WebAuthn assertion has both; the desktop app's device key signs the challenge alone.
+  authenticatorData: canonicalBase64().max(4096).optional(),
+  clientDataJSON: canonicalBase64().max(4096).optional(),
   signature: canonicalBase64().max(1024),
   authSalt: key32Schema,
 });

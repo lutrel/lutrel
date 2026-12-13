@@ -9,10 +9,10 @@ import {
 /**
  * What a biometric enrollment stands on: WebAuthn PRF by default, the desktop app's Touch ID keychain
  * item once its shell hands that over (`apps/web/src/lib/desktop-shell.ts`, docs/architecture/auth.md).
+ * Either prompt also signs device logins: a linked profile's enrollment registers its
+ * `devicePublicKey` with the server.
  */
 export type BiometricAuthenticator = {
-  /** The prompt also signs device logins: a linked profile's enrollment registers it with the server. */
-  deviceLogin: boolean;
   enroll(
     accountKey: Uint8Array,
     profile: { profileId: string; userName: string },
@@ -35,7 +35,6 @@ export class BiometricGoneError extends Error {
 }
 
 const webAuthn: BiometricAuthenticator = {
-  deviceLogin: true,
   enroll: (accountKey, { userName }) => enrollBiometric(accountKey, { rpName: "Lutrel", userName }),
   authenticate: (material, { challenge }) => authenticateBiometric(material, challenge),
   forget: async () => undefined,

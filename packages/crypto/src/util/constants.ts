@@ -16,6 +16,7 @@ export const hkdfInfo = {
   backupCode: fromString("backup-code"),
   opaquePassword: fromString("lutrel/opaque-password/v1"),
   deviceSessionKey: fromString("lutrel/device-session/v1"),
+  desktopDeviceKey: fromString("lutrel/desktop-device-key/v1"),
   anonymousSealKey: fromString("lutrel/seal/anonymous/v1"),
   deviceNameHashKey: fromString("lutrel/device-name-hash/v1"),
   emailCode: fromString("lutrel/email-code/v1"),

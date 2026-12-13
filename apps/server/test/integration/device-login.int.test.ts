@@ -1,11 +1,14 @@
 import {
+  desktopDeviceKey,
+  desktopDevicePublicKey,
   deviceLoginChallenge,
   deviceSessionKey,
   generateDeviceLoginKeyPair,
   genKey,
+  signDesktopDeviceLogin,
 } from "@repo/crypto";
 import { db, deviceCredentialsTable, usersTable } from "@repo/db";
-import { COSE_ALG } from "@repo/schema";
+import { COSE_ALG, DESKTOP_KEY_ALG } from "@repo/schema";
 import { fromBase64, toBase64 } from "@repo/util";
 import { beforeEach, describe, expect, it } from "vitest";
 import { redis } from "../../src/redis";
@@ -334,5 +337,95 @@ describe("device login (real Postgres + Redis)", () => {
     expect(await redis.get(`loginthrottle:${hash}`)).toBe(String(LOGIN_FREE_ATTEMPTS));
     expect(await redis.exists(`loginlock:${hash}`)).toBe(0);
     expect(await redis.exists(`loginthrottle:device:${hash}`)).toBe(0);
+  });
+});
+
+describe("desktop Touch ID device login (real Postgres + Redis)", () => {
+  /** The desktop app's device key, registered as a password session's credential. */
+  async function enrollDesktop(session: Session) {
+    const deviceKey = await desktopDeviceKey(genKey());
+    const input = {
+      credentialId: toBase64(genKey()),
+      publicKey: desktopDevicePublicKey(deviceKey),
+      algorithm: DESKTOP_KEY_ALG,
+    };
+    const caller = await signed(session, "mutation", "user.registerDeviceCredential", input);
+    await caller.user.registerDeviceCredential(input);
+    return { deviceKey, credentialId: input.credentialId };
+  }
+
+  async function desktopLogin(
+    { deviceKey, credentialId }: { deviceKey: Uint8Array; credentialId: string },
+    extra: Record<string, string> = {},
+  ) {
+    const caller = createCaller(buildTestContext(undefined, "Mac"));
+    const started = await caller.login.startDeviceLogin({ credentialId });
+    const client = generateDeviceLoginKeyPair();
+    const serverPublicKey = fromBase64(started.serverPublicKey);
+    const challenge = deviceLoginChallenge(
+      fromBase64(started.nonce),
+      serverPublicKey,
+      client.publicKey,
+    );
+    const authSalt = genKey();
+    const finished = await caller.login.finishDeviceLogin({
+      attemptId: started.attemptId,
+      clientPublicKey: toBase64(client.publicKey),
+      signature: signDesktopDeviceLogin(deviceKey, challenge),
+      authSalt: toBase64(authSalt),
+      ...extra,
+    });
+    if ("secondFactorRequired" in finished) throw new Error("second factor required");
+    const sessionKey = await deviceSessionKey(client.privateKey, serverPublicKey, challenge);
+    return { sessionId: finished.sessionId, authKey: await deriveAuthKey(sessionKey, authSalt) };
+  }
+
+  it("logs in with the device key's signature alone, any number of times", async () => {
+    await register(email, password);
+    const desktop = await enrollDesktop(await loginAndGetAuthKey(email, password));
+
+    for (const _ of [1, 2]) {
+      const session = await desktopLogin(desktop);
+      const caller = await signed(session, "query", "user.heartbeat");
+      await expect(caller.user.heartbeat()).resolves.toEqual({ ok: true });
+    }
+    const [row] = await db.select().from(deviceCredentialsTable);
+    expect(row).toMatchObject({ algorithm: DESKTOP_KEY_ALG, signCount: 0 });
+  });
+
+  it("refuses a WebAuthn envelope around the desktop key's signature", async () => {
+    await register(email, password);
+    const desktop = await enrollDesktop(await loginAndGetAuthKey(email, password));
+
+    await expect(
+      desktopLogin(desktop, {
+        authenticatorData: toBase64(new Uint8Array(37)),
+        clientDataJSON: "e30=",
+      }),
+    ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+  });
+
+  it("refuses a signature by another key", async () => {
+    await register(email, password);
+    const desktop = await enrollDesktop(await loginAndGetAuthKey(email, password));
+    const other = await desktopDeviceKey(genKey());
+
+    await expect(desktopLogin({ ...desktop, deviceKey: other })).rejects.toMatchObject({
+      code: "UNAUTHORIZED",
+    });
+  });
+
+  it("revoking the Mac's session from another device ends its device logins", async () => {
+    await register(email, password);
+    const desktop = await enrollDesktop(await loginAndGetAuthKey(email, password, "Mac"));
+    const phone = await loginAndGetAuthKey(email, password, "Phone");
+
+    const list = await (await signed(phone, "query", "session.list")).session.list();
+    const input = { id: list.find((s) => s.deviceName === "Mac")?.id };
+    await (await signed(phone, "mutation", "session.revoke", input)).session.revoke(
+      input as { id: string },
+    );
+
+    await expect(desktopLogin(desktop)).rejects.toMatchObject({ code: "UNAUTHORIZED" });
   });
 });

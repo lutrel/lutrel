@@ -1,4 +1,5 @@
-import { logError, useEnrollBiometric, useStore } from "@repo/client";
+import { logError, useEnrollBiometric, useStore, useTRPCClient } from "@repo/client";
+import { secretsStore } from "@repo/store";
 import { toast } from "@repo/ui";
 import { useEffect, useState } from "react";
 import { biometricSupport, isDesktopShell } from "@/lib/desktop-shell";
@@ -15,6 +16,7 @@ export function TouchIdSetting() {
 function TouchIdRow() {
   const store = useStore();
   const { enroll } = useEnrollBiometric();
+  const trpc = useTRPCClient();
   const [available, setAvailable] = useState(false);
   const [busy, setBusy] = useState(false);
   const enrolled = store.biometricKeyMaterial !== null;
@@ -36,7 +38,7 @@ function TouchIdRow() {
     setBusy(true);
     try {
       if (on) await enroll();
-      else await store.forgetQuickUnlock(undefined, { keepSession: true });
+      else await turnOff();
       // Off stays off: the unlock no longer offers it.
       store.setBiometricDismissed(!on);
     } catch (e) {
@@ -44,6 +46,18 @@ function TouchIdRow() {
       toast.error(on ? "Setting up Touch ID didn't work" : "Turning off Touch ID didn't work");
     } finally {
       setBusy(false);
+    }
+  }
+
+  /** The device key goes with the keychain item; online, the server forgets its public half too. */
+  async function turnOff() {
+    const material = store.biometricKeyMaterial;
+    await store.forgetQuickUnlock(undefined, { keepSession: true });
+    if (material?.biometricDeviceLogin === undefined || !secretsStore.hasServerSession) return;
+    try {
+      await trpc.user.removeDeviceCredential.mutate({ credentialId: material.credentialId });
+    } catch (e) {
+      logError("Removing the device credential failed", e);
     }
   }
 

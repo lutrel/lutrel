@@ -1,4 +1,4 @@
-import { authenticateBiometric, type BiometricKeyMaterial, wipe } from "@repo/crypto";
+import { type BiometricKeyMaterial, wipe } from "@repo/crypto";
 import { DEVICE_LOGIN_TTL_MS } from "@repo/schema";
 import { secretsStore } from "@repo/store";
 import { logError } from "@repo/util";
@@ -6,6 +6,7 @@ import { useContext, useEffect, useRef } from "react";
 import { DeviceLoginRejectedError, type PendingDeviceLogin, startDeviceLogin } from "../login";
 import { SessionContext } from "../providers/SessionProvider";
 import { useStore } from "../providers/StoreProvider";
+import { biometricAuthenticator } from "../util/biometric-authenticator";
 import { useTRPCClient } from "../util/trpc";
 import type { ConnectResult, useConnectServer } from "./use-connect-server";
 
@@ -86,6 +87,7 @@ export function useDeviceLogin() {
  * opens isn't needed: it's wiped.
  */
 export async function reconnectWithDevice(
+  profileId: string,
   material: BiometricKeyMaterial,
   deviceLogin: ReturnType<typeof useDeviceLogin>,
   connectWithDevice: ReturnType<typeof useConnectServer>["connectWithDevice"],
@@ -93,7 +95,10 @@ export async function reconnectWithDevice(
   const login = await deviceLogin.take(material.credentialId);
   if (!login) return "unreachable";
   try {
-    const { accountKey, assertion } = await authenticateBiometric(material, login.challenge);
+    const { accountKey, assertion } = await biometricAuthenticator().authenticate(material, {
+      profileId,
+      challenge: login.challenge,
+    });
     wipe(accountKey);
     if (!assertion) return "unreachable";
     const result = await connectWithDevice((session, email, ask) =>

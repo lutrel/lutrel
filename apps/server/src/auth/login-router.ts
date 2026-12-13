@@ -53,7 +53,7 @@ import { memberVaults } from "../vault/access";
 import { protectedProcedure } from "./auth-middleware";
 import { fakeRegistrationRecord } from "./fake-record";
 import { checkSecondFactor, hasTotp } from "./two-factor";
-import { verifyAssertion } from "./webauthn";
+import { verifyDeviceProof } from "./webauthn";
 
 type LoginLog = {
   error: (obj: object, msg: string) => void;
@@ -99,6 +99,10 @@ function denyThrottled(log: LoginLog | undefined, emailHash: string, lockMs: num
     code: "TOO_MANY_REQUESTS",
     message: `too many login attempts, retry in ${Math.ceil(lockMs / 1000)}s`,
   });
+}
+
+function optionalBytes(base64: string | undefined): Uint8Array | undefined {
+  return base64 === undefined ? undefined : fromBase64(base64);
 }
 
 type LoginStage = "finishLogin" | "finishDeviceLogin" | "verifySecondFactor";
@@ -353,8 +357,8 @@ export const loginRouter = router({
       });
     }),
 
-  // The WebAuthn challenge covers the nonce and both X25519 keys, so the assertion vouches for the
-  // key agreement the session key comes from; see docs/architecture/auth.md (device login).
+  // The WebAuthn challenge (or the desktop key's signed one) covers the nonce and both X25519 keys,
+  // so the proof vouches for the key agreement; see docs/architecture/auth.md (device login).
   startDeviceLogin: loggedProcedure
     .input(startDeviceLoginInputSchema)
     .output(startDeviceLoginOutputSchema)
@@ -410,10 +414,10 @@ export const loginRouter = router({
         fromBase64(attempt.serverPublicKey),
         clientPublicKey,
       );
-      const verified = verifyAssertion(
+      const verified = verifyDeviceProof(
         {
-          authenticatorData: fromBase64(input.authenticatorData),
-          clientDataJSON: fromBase64(input.clientDataJSON),
+          authenticatorData: optionalBytes(input.authenticatorData),
+          clientDataJSON: optionalBytes(input.clientDataJSON),
           signature: fromBase64(input.signature),
         },
         {

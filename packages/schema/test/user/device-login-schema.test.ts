@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type z from "zod";
 import {
   COSE_ALG,
+  DESKTOP_KEY_ALG,
   finishDeviceLoginInputSchema,
   registerDeviceCredentialInputSchema,
   SUPPORTED_COSE_ALGS,
@@ -21,6 +22,23 @@ describe("COSE algorithms", () => {
 
   it("lists every named algorithm once, ES256 first", () => {
     expect(SUPPORTED_COSE_ALGS).toEqual([-7, -8, -257]);
+  });
+
+  it("puts the desktop device key in COSE's private-use range, never offered to WebAuthn", () => {
+    expect(DESKTOP_KEY_ALG).toBeLessThan(-65536);
+    expect(SUPPORTED_COSE_ALGS).not.toContain(DESKTOP_KEY_ALG);
+  });
+});
+
+describe("finishDeviceLoginInputSchema", () => {
+  it("takes the desktop device key's signature without a WebAuthn envelope", () => {
+    const input = {
+      attemptId: crypto.randomUUID(),
+      clientPublicKey: b64(32),
+      signature: b64(64),
+      authSalt: b64(32),
+    };
+    expect(finishDeviceLoginInputSchema.parse(input)).toEqual(input);
   });
 });
 

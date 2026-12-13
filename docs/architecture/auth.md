@@ -61,15 +61,31 @@ the unlock card's "Unlock with Touch ID") on another `BiometricAuthenticator` (`
 `setBiometricAuthenticator`, installed by `installDesktopShell`: `desktopTouchId` in `apps/web/src/lib/desktop-shell.ts`).
 Enrolling makes a random 32-byte secret, hands it to the app's keychain (`biometric_enroll`: an item only Touch ID
 opens, `kSecAccessControlBiometryCurrentSet`, apps/desktop/CLAUDE.md, Touch ID) and stores the account key wrapped with
-it as the PRF output would be (`wrapAccountKeyWithPrf`; credential id `desktop-touch-id`, no PRF salt) in the
-profile database. Unlocking reads the secret behind the Touch ID prompt (`biometric_unlock`) and unwraps. It never
-logs in (`deviceLogin: false`): no device credential, no server step in enrollment, so a linked profile enrolls
-offline and `biometricComplete` needs no `biometricDeviceLogin`; after a Touch ID unlock a linked profile is `offline`
-until it signs in again with the password (`useReconnect`), as after a mobile session expiry. An item the OS dropped
-(the enrolled fingerprints changed) comes back `null`: `BiometricGoneError`, `useUnlock` forgets the enrollment
+it as the PRF output would be (`wrapAccountKeyWithPrf`; a random 32-byte credential id, no PRF salt) in the
+profile database. Unlocking reads the secret behind the Touch ID prompt (`biometric_unlock`) and unwraps.
+
+Device login (ADR 0004): the secret also derives the **device key**, an Ed25519 key (`desktopDeviceKey`, HKDF
+`lutrel/desktop-device-key/v1`), never stored. A linked profile's enrollment registers its public half like a WebAuthn
+credential (`user.registerDeviceCredential`, fresh password login, algorithm `DESKTOP_KEY_ALG`, -65537 in COSE's
+private-use range), so it needs the server as on the web (`canEnrollBiometric`); an enrollment from before it (no
+`biometricDeviceLogin`) is offered again. The unlock's one prompt then also signs the device login: `desktopTouchId`
+signs `desktopDeviceLoginMessage(challenge)` (`lutrel/desktop-device-login/v1` + the `deviceLoginChallenge` of the
+web flow, so the signature covers both X25519 keys) and sends the signature alone, no `authenticatorData` /
+`clientDataJSON`. The server (`verifyDeviceProof`, `apps/server/src/auth/webauthn.ts`) takes only that form for a
+`DESKTOP_KEY_ALG` credential and only a full assertion for a WebAuthn one; there is no counter (`signCount` stays 0).
+Everything after is the web device login: session key from the X25519 agreement, `passwordless` (never fresh auth),
+two-factor, `SESSION_MAX_AGE_MS` since the last password login, `useLinkDeviceCredential`, so a linked profile is
+`online` after a Touch ID unlock and syncs and streams without the password; `useReconnect` reconnects through the
+prompt (`reconnectWithDevice`, through the installed `BiometricAuthenticator`). Revoking the Mac's session (Settings →
+Devices & activity, on any device), revoke-others, a password change or recovery delete its credential: the next
+device login is refused, `useDeviceLogin` forgets the enrollment, the vault opens `offline` and the password is next.
+
+An item the OS dropped (the enrolled fingerprints changed) comes back `null`: the device key is gone with it, so the
+server's credential can never sign again. `BiometricGoneError`, `useUnlock` forgets the enrollment
 (`forgetQuickUnlock`, offered again after the next password unlock) and the card falls back to the password; a
 cancelled or failed prompt keeps it. `forgetQuickUnlock` (Settings off, password change, recovery) and profile
-removal also delete the keychain item (`BiometricAuthenticator.forget`).
+removal also delete the keychain item (`BiometricAuthenticator.forget`); Settings off and profile removal, online,
+also remove the server's credential (`user.removeDeviceCredential`).
 
 ## Registration and login
 

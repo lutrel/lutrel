@@ -197,25 +197,18 @@ export function requireActive(store: Pick<StoreContextValue, "current">): Active
   return active;
 }
 
-/** A linked profile's WebAuthn enrollment whose credential the server doesn't hold (made while local)
- * can't log in after a biometric unlock: offered again. Touch ID (desktop app) never logs in. */
+/** A linked profile's enrollment whose credential the server doesn't hold (made while local, or a
+ * desktop Touch ID one from before its device login) can't log in after a biometric unlock: offered again. */
 function biometricComplete({ profile, biometricKeyMaterial }: ActiveProfile) {
   if (!biometricKeyMaterial) return false;
-  return (
-    profile?.mode !== "linked" ||
-    !biometricAuthenticator().deviceLogin ||
-    biometricKeyMaterial.biometricDeviceLogin !== undefined
-  );
+  return profile?.mode !== "linked" || biometricKeyMaterial.biometricDeviceLogin !== undefined;
 }
 
-/** A linked profile's WebAuthn enrollment registers its credential with the server: it needs server
+/** A linked profile's enrollment registers its credential with the server: it needs server
  * auth, attached or reachable with the OPAQUE password in memory. */
 export function canEnrollBiometric(profile: LocalProfile | null): boolean {
   return (
-    profile?.mode === "local" ||
-    (profile !== null && !biometricAuthenticator().deviceLogin) ||
-    secretsStore.hasServerSession ||
-    secretsStore.hasOpaquePassword
+    profile?.mode === "local" || secretsStore.hasServerSession || secretsStore.hasOpaquePassword
   );
 }
 

@@ -245,8 +245,8 @@ export function useUnlock() {
 
   /**
    * Unlock the active profile with the account key behind the platform
-   * authenticator (web: WebAuthn PRF, desktop app: Touch ID). A linked profile's WebAuthn prompt also
-   * signs a device login (`hasDeviceLogin`), which attaches server auth afterwards; without the server
+   * authenticator (web: WebAuthn PRF, desktop app: Touch ID). A linked profile's prompt (WebAuthn or Touch ID)
+   * also signs a device login (`hasDeviceLogin`), which attaches server auth afterwards; without the server
    * the vault opens `offline`. An enrollment the OS dropped is forgotten (`BiometricGoneError`).
    */
   async function biometricUnlock() {

@@ -166,6 +166,13 @@ describe("SyncStatusPopup", () => {
       prfSalt: "prf",
       biometricDeviceLogin: "1",
     };
+    const profile: LocalProfile = {
+      profileId: "profile-alice",
+      mode: "linked",
+      email: "alice@example.com",
+      userId: "user-alice",
+    };
+    Object.assign(store, { profiles: [profileEntry(profile)], profile });
     status = { ...status, phase: "offline" };
     renderMenu("offline");
     await userEvent.click(screen.getByRole("button", { name: /^Sync status:/ }));
