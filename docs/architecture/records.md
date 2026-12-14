@@ -102,7 +102,8 @@ It awaits the write and resolves `false` on failure (the caller shows an error, 
 Clear clipboard preference (Settings → Security) clears after the delay, one pending clear at a time. The clear
 leaves newer content alone: it reads the clipboard back where that doesn't prompt (web with `clipboard-read`
 granted, Android in the foreground: a background app reads it empty, which counts as unreadable), and on web a `copy` / `cut` in the page drops it; iOS and web without the permission clear
-unread. A lock runs the pending clear at once (`flushClipboardClear`; web before its reload, which would cancel the
+unread. The desktop app clears through the shell, which needs no focus and leaves another app's newer copy alone
+(`ClipboardAccess.clear`, apps/desktop/CLAUDE.md, Clipboard auto-clear). A lock runs the pending clear at once (`flushClipboardClear`; web before its reload, which would cancel the
 timer). Lint enforces the single path: `no-restricted-properties` on `writeText` (`.oxlintrc.base.json`), and on
 mobile `no-restricted-imports` of `expo-clipboard` outside `lib/clipboard.ts`.
 Non-secret copies (error details) use the platform clipboard's plain `write`, without the auto-clear.

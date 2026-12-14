@@ -7,6 +7,8 @@ import { useTRPCClient } from "../util/trpc";
 import { ACCOUNT_ACTIVITY_KEY } from "./use-account-activity";
 
 const SESSIONS_KEY = "account-sessions";
+/** Another device signing in or out shows up without a reload. */
+const SESSIONS_REFRESH_MS = 30_000;
 
 /**
  * The account's signed-in devices (server sessions), this one first. Only
@@ -22,6 +24,9 @@ export function useSessions() {
   const { data, isPending, error } = useQuery({
     queryKey: [SESSIONS_KEY],
     enabled: online,
+    // Always stale: opening the page again or coming back to the app refetches it.
+    staleTime: 0,
+    refetchInterval: SESSIONS_REFRESH_MS,
     queryFn: async (): Promise<SessionInfo[]> => {
       const sessions = await trpc.session.list.query();
       return [...sessions].sort((a, b) => Number(b.current) - Number(a.current));

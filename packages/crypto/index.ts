@@ -14,6 +14,7 @@ export * from "./src/user-key-pair";
 export * from "./src/user-keys";
 export {
   DEVICE_NAME_HEADER,
+  DEVICE_NAME_MAX_LENGTH,
   hkdfInfo,
   OPAQUE_SERVER_IDENTITY,
   SESSION_ID_HEADER,

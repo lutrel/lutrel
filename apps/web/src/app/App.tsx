@@ -14,14 +14,16 @@ import { ErrorBoundary } from "react-error-boundary";
 import { onSignedOutElsewhere, SecondFactorPromptRoot } from "@/features/auth";
 import { usePreferencesStore } from "@/hooks/use-preferences-store";
 import { useProfileStore } from "@/hooks/use-profile-store";
-import { biometricSupport } from "@/lib/desktop-shell";
+import { biometricSupport, desktopDeviceName, isDesktopShell } from "@/lib/desktop-shell";
 import { reportWebError } from "@/lib/error-report";
 import ErrorFallback from "./ErrorFallback";
 import Routes from "./routes";
 import { SessionRestore } from "./SessionRestore";
 import { useGlobalErrorToast } from "./use-global-error-toast";
 
-const DEVICE_NAME = deviceNameFromUserAgent(navigator.userAgent);
+const DEVICE_NAME = isDesktopShell()
+  ? desktopDeviceName()
+  : deviceNameFromUserAgent(navigator.userAgent);
 
 /** Phones: toasts sit above the vault's bottom dock (`MobileVault`). */
 const PHONE_TOAST_BOTTOM = "calc(var(--dock-inset) + var(--dock-height) + 0.75rem)";

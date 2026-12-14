@@ -51,13 +51,15 @@ your keychain, listed in `docs/ops/desktop-releases.md` (Apple signing). The sig
 
 ## Security
 
-- The web content gets the session keychain, Touch ID, database and quick access commands and nothing else:
-  `capabilities/main.json` grants `allow-session-store` / `-load` / `-clear`, `allow-biometric-available` / `-enroll` /
-  `-unlock` / `-remove`, `allow-db-query` / `-exists` / `-close` / `-delete`, `allow-app-quit` and
-  `allow-quick-access-close` / `allow-open-url` (declared in `build.rs`, `AppManifest::commands`); no plugin
+- The web content gets the session keychain, Touch ID, database, quick access, clipboard and device name commands
+  and nothing else: `capabilities/main.json` grants `allow-session-store` / `-load` / `-clear`,
+  `allow-biometric-available` / `-enroll` / `-unlock` / `-remove`, `allow-db-query` / `-exists` / `-close` / `-delete`,
+  `allow-app-quit`, `allow-quick-access-close` / `allow-open-url`, `allow-clipboard-change-count` / `-clear` and
+  `allow-device-name` (declared in `build.rs`, `AppManifest::commands`); no plugin
   permission is granted (the updater and the global shortcut run in Rust only), no `withGlobalTauri`
   (`@tauri-apps/api` `invoke` uses Tauri's internal bridge). `test/shell-config.test.mjs` pins the list in the
-  capability, `build.rs`, `generate_handler!`, the web shell's keychain, Touch ID and quick access calls and the
+  capability, `build.rs`, `generate_handler!`, the web shell's keychain, Touch ID, quick access, clipboard and device
+  name calls and the
   store's IPC driver's database calls. A new
   command needs its own permission, that test's list changed, and a Rust unit test.
 - CSP, COOP and `nosniff` mirror the `Caddyfile` (CSP pinned by `test/shell-config.test.mjs`), except that
@@ -142,6 +144,27 @@ directory 0700, files 0600 (SQLite gives `-wal` / `-shm` the same mode). WAL, `s
   (about 1.4 ms per call, mostly the yield), the read 8-13 ms against 5-9 ms. Tauri's real per-call latency is
   unmeasured (needs the running app): an import costs about 3,002 times it. Batch the import's statements if too slow.
 
+## Clipboard auto-clear
+
+`src/clipboard.rs`: the page copies through the web clipboard API, but WebKit refuses its write while another app is
+in front, so the auto-clear (Settings → Security, Clear clipboard) would leave the secret there. The desktop clipboard
+(`desktopClipboard` in `apps/web/src/lib/clipboard.ts`) reads the pasteboard's change count right after each copy
+(`clipboard_change_count`) and clears through the shell (`clipboard_clear(changeCount)`), which empties the general
+pasteboard only while that count is unchanged, so another app's newer copy stays. No change count (the command failed):
+the page's own `writeText("")` as on web. The lock and the quit flush take the same path; the sleep wipe stays
+unconditional (above). Manual check: set the clear to 15 seconds, copy a password, switch to another app, wait 15
+seconds, paste: nothing pastes; copy text in another app within the 15 seconds: it still pastes after them.
+
+## Device name
+
+`src/device_name.rs`: `device_name()` returns the Mac's computer name (`SCDynamicStoreCopyComputerName`, the name in
+System Settings → General → About) or `null`. The page names the device `<computer name> (Lutrel Desktop)`
+(`@repo/client` `deviceNameFromComputerName`, "Mac" without a name, the name shortened to fit the server's 64
+characters) and sends it with every login, password or Touch ID device login (`desktopDeviceName` in
+`apps/web/src/lib/desktop-shell.ts`, passed to `ClientProvider` by `App.tsx`), so two Macs differ in Settings →
+Devices & activity. The window's focus drives react-query's `focusManager` (`installDesktopShell`): switching apps never
+hides the page, so the device list refetches on the window's focus instead.
+
 ## Updates
 
 `src/updates.rs` (`tauri-plugin-updater`): checks at startup and every 6 hours, installs a newer build only when its
@@ -187,7 +210,7 @@ extension's channel to the app; framing, messages, registration and the caller c
 - Sleep (`NSWorkspaceWillSleepNotification`) does not wait for the page: a suspended page may run its lock only
   after wake. `wipe_before_sleep` drops the keychain session and reloads the webview at once, so the page holding
   the keys is gone before the Mac sleeps; the new page finds no session and shows the unlock screen. The page's
-  own lock steps are skipped. The clipboard is cleared in Rust (`os_lock::clear_clipboard`, unconditionally: the
+  own lock steps are skipped. The clipboard is cleared in Rust (`clipboard::clear_clipboard`, unconditionally: the
   page copies through the web clipboard API, so Rust cannot tell a Lutrel copy from another app's). The server session
   is not ended, by decision: sleep must stay instant and offline-safe, and the session expires on its own (threat
   model, Desktop login bundle). Manual check (smoke test, PB-173): copy a password in the app (or any text in another

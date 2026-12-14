@@ -1,4 +1,5 @@
 import { type ClipboardAccess, useCopyToClipboard } from "@repo/client";
+import { clearClipboardIfUnchanged, clipboardChangeCount, isDesktopShell } from "./desktop-shell";
 
 /**
  * The browser's clipboard. Reads only once the user has granted
@@ -31,7 +32,27 @@ export const webClipboard = {
   },
 } satisfies ClipboardAccess;
 
+/** The pasteboard's change count after the last copy; unknown when the shell could not tell. */
+let copiedChangeCount: number | undefined;
+
+/**
+ * The desktop app: WebKit refuses `writeText` while another app is in front,
+ * so the clear goes through the shell, which needs no focus. It clears only
+ * while the pasteboard is unchanged since the copy, so another app's copy stays.
+ */
+export const desktopClipboard = {
+  write: async (text: string) => {
+    await webClipboard.write(text);
+    copiedChangeCount = await clipboardChangeCount().catch(() => undefined);
+  },
+  watch: webClipboard.watch,
+  clear: async () => {
+    if (copiedChangeCount === undefined) return webClipboard.write("");
+    await clearClipboardIfUnchanged(copiedChangeCount);
+  },
+} satisfies ClipboardAccess;
+
 /** Copies with the user's auto-clear preference; resolves `false` when the copy failed. */
 export function useCopySecret() {
-  return useCopyToClipboard(webClipboard);
+  return useCopyToClipboard(isDesktopShell() ? desktopClipboard : webClipboard);
 }

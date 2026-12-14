@@ -19,6 +19,9 @@ fn main() {
         "app_quit",
         "quick_access_close",
         "open_url",
+        "clipboard_change_count",
+        "clipboard_clear",
+        "device_name",
     ];
     // Read by src/updates.rs with option_env!: a build with only one of them could never update.
     let updater_env = ["LUTREL_UPDATER_ENDPOINT", "LUTREL_UPDATER_PUBKEY"];

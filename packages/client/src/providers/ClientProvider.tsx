@@ -60,9 +60,10 @@ type ClientProviderProps = {
   eventSource?: EventSourceLike.AnyConstructor;
   /**
    * How this device is named in the account's session list ("Firefox on
-   * macOS"). Sent with each login.
+   * macOS"). Sent with each login, password or device; a promise for a name
+   * the platform looks up (the desktop app's computer name).
    */
-  deviceName?: string;
+  deviceName?: string | Promise<string>;
 };
 
 export default function ClientProvider({

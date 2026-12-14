@@ -1,6 +1,7 @@
 import {
   type BiometricAuthenticator,
   BiometricGoneError,
+  deviceNameFromComputerName,
   flushClipboardClear,
   setBiometricAuthenticator,
 } from "@repo/client";
@@ -17,6 +18,7 @@ import { DESKTOP_KEY_ALG } from "@repo/schema";
 import { type LoginBundleStorage, type OpenDatabase, setLoginBundleStorage } from "@repo/store";
 import { createIpcDriver } from "@repo/store/drivers/ipc";
 import { fromBase64, logError, toBase64 } from "@repo/util";
+import { focusManager } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 
@@ -132,10 +134,38 @@ export function installBlankLinkHandler(): () => void {
   };
 }
 
+/** "MacBook Pro von Basti (Lutrel Desktop)": the Mac's computer name, or "Mac" when the shell has none. */
+export const desktopDeviceName = (): Promise<string> =>
+  invoke<string | null>("device_name")
+    .catch(() => null)
+    .then(deviceNameFromComputerName);
+
+/** The pasteboard's change count right after a copy: `clearClipboardIfUnchanged` takes it. */
+export const clipboardChangeCount = () => invoke<number>("clipboard_change_count");
+
+/** Empties the pasteboard unless something was copied since `changeCount`; works with another app in front. */
+export const clearClipboardIfUnchanged = (changeCount: number) =>
+  invoke<boolean>("clipboard_clear", { changeCount });
+
+/** Switching to another app never hides the page, so react-query hears of it from the window's focus. */
+function installWindowFocus() {
+  focusManager.setEventListener((setFocused) => {
+    const onFocus = () => setFocused(true);
+    const onBlur = () => setFocused(false);
+    window.addEventListener("focus", onFocus);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("blur", onBlur);
+    };
+  });
+}
+
 /** Before the first render: the session restore reads it on start. */
 export function installDesktopShell() {
   if (!isDesktopShell()) return;
   installBlankLinkHandler();
+  installWindowFocus();
   setLoginBundleStorage(desktopLoginBundleStorage);
   setBiometricAuthenticator(desktopTouchId);
 }

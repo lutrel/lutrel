@@ -23,8 +23,13 @@ const DATABASE_COMMANDS = ["db_close", "db_delete", "db_exists", "db_query"];
 const QUIT_COMMANDS = ["app_quit"];
 // Cmd+O opens only http(s) URLs (`web_url` in quick_access.rs).
 const QUICK_ACCESS_COMMANDS = ["open_url", "quick_access_close"];
+// The clear leaves a newer copy alone (`clear_if_unchanged` in clipboard.rs).
+const CLIPBOARD_COMMANDS = ["clipboard_change_count", "clipboard_clear"];
+const DEVICE_COMMANDS = ["device_name"];
 const COMMANDS = [
+  ...CLIPBOARD_COMMANDS,
   ...DATABASE_COMMANDS,
+  ...DEVICE_COMMANDS,
   ...KEYCHAIN_COMMANDS,
   ...QUICK_ACCESS_COMMANDS,
   ...QUIT_COMMANDS,
@@ -69,7 +74,14 @@ test("the shell declares and handles exactly the granted commands, the web shell
   const web = read("../../web/src/lib/desktop-shell.ts");
   assert.deepEqual(
     [...new Set([...web.matchAll(/invoke(?:<[^>]+>)?\("(\w+)"/g)].map((match) => match[1]))].sort(),
-    [...KEYCHAIN_COMMANDS, ...QUICK_ACCESS_COMMANDS, ...QUIT_COMMANDS, ...TOUCH_ID_COMMANDS].sort(),
+    [
+      ...CLIPBOARD_COMMANDS,
+      ...DEVICE_COMMANDS,
+      ...KEYCHAIN_COMMANDS,
+      ...QUICK_ACCESS_COMMANDS,
+      ...QUIT_COMMANDS,
+      ...TOUCH_ID_COMMANDS,
+    ].sort(),
   );
   const driver = read("../../../packages/store/src/drivers/ipc.ts");
   assert.deepEqual(

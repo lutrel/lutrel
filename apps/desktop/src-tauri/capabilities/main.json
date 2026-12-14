@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "The bundled web app may only keep its session in the OS keychain, unlock with Touch ID and run SQL on its own databases, say it is ready to quit, close the quick access panel and open a record's http(s) website in the browser: no filesystem, shell or window access",
+  "description": "The bundled web app may only keep its session in the OS keychain, unlock with Touch ID and run SQL on its own databases, say it is ready to quit, close the quick access panel, open a record's http(s) website in the browser, clear the clipboard unless something newer was copied and read the Mac's computer name: no filesystem, shell or window access",
   "windows": ["main"],
   "permissions": [
     "allow-session-store",
@@ -17,6 +17,9 @@
     "allow-db-delete",
     "allow-app-quit",
     "allow-quick-access-close",
-    "allow-open-url"
+    "allow-open-url",
+    "allow-clipboard-change-count",
+    "allow-clipboard-clear",
+    "allow-device-name"
   ]
 }

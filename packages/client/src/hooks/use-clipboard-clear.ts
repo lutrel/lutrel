@@ -7,6 +7,8 @@ export type ClipboardAccess = {
   write: (text: string) => void | Promise<void>;
   /** The clipboard's text, or `undefined` when it can't be read without asking the user. */
   read?: () => Promise<string | undefined>;
+  /** Empties it where `write("")` can't (desktop: WebKit refuses a write while another app is in front). */
+  clear?: () => Promise<void>;
   /** Calls `onChange` when the user copies something else; returns the unsubscribe. */
   watch?: (onChange: () => void) => () => void;
 };
@@ -40,7 +42,7 @@ async function clearIfUnchanged({ value, clipboard }: PendingClear): Promise<voi
   try {
     const current = clipboard.read ? await clipboard.read().catch(() => undefined) : undefined;
     if (current !== undefined && current !== value) return;
-    await clipboard.write("");
+    await (clipboard.clear ? clipboard.clear() : clipboard.write(""));
   } catch {
     // The clipboard stays as it is.
   }

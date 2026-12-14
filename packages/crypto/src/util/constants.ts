@@ -34,6 +34,8 @@ export const SESSION_NONCE_HEADER = "x-nonce";
 // Unsigned label of the client ("Firefox on macOS"), stored with a new session
 // so the session list can tell devices apart. Display only.
 export const DEVICE_NAME_HEADER = "x-device-name";
+// The server cuts a longer name; clients shorten their own so the end that tells devices apart stays.
+export const DEVICE_NAME_MAX_LENGTH = 64;
 // UNAUTHORIZED message for a session signed out from elsewhere (another device
 // revoked it, or the password changed): the client locks instead of going offline.
 export const SESSION_SIGNED_OUT = "session_signed_out";

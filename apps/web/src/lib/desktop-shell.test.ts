@@ -1,4 +1,5 @@
 import { isPrfSupported } from "@repo/crypto";
+import { focusManager } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -6,6 +7,7 @@ import {
   biometricName,
   biometricSupport,
   closeQuickAccess,
+  desktopDeviceName,
   installBlankLinkHandler,
   installDesktopShell,
   isDesktopShell,
@@ -111,5 +113,25 @@ describe("desktop shell", () => {
   it("asks WebAuthn in a browser", async () => {
     vi.mocked(isPrfSupported).mockResolvedValue(true);
     await expect(biometricSupport()).resolves.toBe(true);
+  });
+
+  it("names the device by the Mac's computer name", async () => {
+    vi.mocked(invoke).mockResolvedValueOnce("MacBook Pro von Basti");
+    await expect(desktopDeviceName()).resolves.toBe("MacBook Pro von Basti (Lutrel Desktop)");
+    expect(invoke).toHaveBeenCalledWith("device_name");
+    vi.mocked(invoke).mockRejectedValueOnce(new Error("no app"));
+    await expect(desktopDeviceName()).resolves.toBe("Mac (Lutrel Desktop)");
+  });
+
+  // Switching apps never hides the page, so visibility alone would never tell queries to refetch.
+  it("tells queries the app has the focus when its window has it", () => {
+    vi.stubGlobal("isTauri", true);
+    vi.mocked(invoke).mockResolvedValue(undefined);
+    installDesktopShell();
+    window.dispatchEvent(new Event("blur"));
+    expect(focusManager.isFocused()).toBe(false);
+    window.dispatchEvent(new Event("focus"));
+    expect(focusManager.isFocused()).toBe(true);
+    focusManager.setFocused(undefined);
   });
 });

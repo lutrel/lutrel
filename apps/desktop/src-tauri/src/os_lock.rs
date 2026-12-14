@@ -6,7 +6,7 @@ use std::{ptr::NonNull, rc::Rc};
 use block2::RcBlock;
 use objc2::{rc::Retained, Message};
 use objc2_app_kit::{
-    NSPasteboard, NSWorkspace, NSWorkspaceScreensDidSleepNotification,
+    NSWorkspace, NSWorkspaceScreensDidSleepNotification,
     NSWorkspaceSessionDidResignActiveNotification, NSWorkspaceWillSleepNotification,
 };
 use objc2_foundation::{
@@ -78,28 +78,6 @@ impl OsEvent {
     }
 }
 
-/// Empties the general pasteboard. Lutrel cannot tell its own copy from another app's (the page copies
-/// through the web clipboard API), so whatever is on it goes.
-pub fn clear_clipboard() {
-    clear_pasteboard(&AppKitPasteboard(NSPasteboard::generalPasteboard()));
-}
-
-trait Pasteboard {
-    fn clear(&self);
-}
-
-struct AppKitPasteboard(Retained<NSPasteboard>);
-
-impl Pasteboard for AppKitPasteboard {
-    fn clear(&self) {
-        self.0.clearContents();
-    }
-}
-
-fn clear_pasteboard(pasteboard: &impl Pasteboard) {
-    pasteboard.clear();
-}
-
 /// Call on the main thread: every notification arrives on its run loop.
 pub fn on_os_lock(lock: impl Fn(Lock) + 'static) {
     let lock = Rc::new(lock);
@@ -131,35 +109,6 @@ pub fn on_os_lock(lock: impl Fn(Lock) + 'static) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn clearing_empties_the_pasteboard() {
-        struct Fake(std::cell::RefCell<Option<String>>);
-        impl Pasteboard for Fake {
-            fn clear(&self) {
-                *self.0.borrow_mut() = None;
-            }
-        }
-        let board = Fake(std::cell::RefCell::new(Some("secret".into())));
-        clear_pasteboard(&board);
-        assert_eq!(*board.0.borrow(), None);
-    }
-
-    // A private pasteboard, so the test never touches the developer's clipboard; the sleep wipe runs the same
-    // AppKitPasteboard::clear on the general one (manual check: apps/desktop/CLAUDE.md, Window, tray and lock).
-    #[test]
-    fn the_real_nspasteboard_is_empty_after_clearing() {
-        use objc2_app_kit::NSPasteboardTypeString;
-        let board = AppKitPasteboard(NSPasteboard::pasteboardWithUniqueName());
-        // SAFETY: AppKit's pasteboard type is an immutable static.
-        let kind = unsafe { NSPasteboardTypeString };
-        let secret = NSString::from_str("secret");
-        assert!(board.0.setString_forType(&secret, kind));
-        assert!(board.0.stringForType(kind).is_some());
-        clear_pasteboard(&board);
-        assert_eq!(board.0.stringForType(kind), None);
-        assert!(board.0.types().map_or(true, |types| types.is_empty()));
-    }
 
     #[test]
     fn only_sleep_reloads_from_rust() {

@@ -1,7 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod biometric_keychain;
+mod clipboard;
 mod databases;
+mod device_name;
 #[cfg(target_os = "macos")]
 mod os_lock;
 mod quick_access;
@@ -13,7 +15,9 @@ mod updates;
 use biometric_keychain::{
     biometric_available, biometric_enroll, biometric_remove, biometric_unlock,
 };
+use clipboard::{clipboard_change_count, clipboard_clear};
 use databases::{db_close, db_delete, db_exists, db_query, Databases};
+use device_name::device_name;
 #[cfg(target_os = "macos")]
 use lutrel_desktop::native_messaging;
 use quick_access::{open_url, QuickAccess};
@@ -142,7 +146,7 @@ fn wipe_before_sleep(app: &AppHandle) {
         eprintln!("clearing the keychain session failed: {e}");
     }
     // The page's pending auto-clear dies with the reload, so a copied secret would outlive it.
-    os_lock::clear_clipboard();
+    clipboard::clear_clipboard();
     let window = app.get_webview_window(MAIN_WINDOW);
     session_keychain::reload_or_fall_back(
         &app.state::<SessionGate>(),
@@ -215,7 +219,10 @@ fn main() {
             db_delete,
             app_quit,
             quick_access_close,
-            open_url
+            open_url,
+            clipboard_change_count,
+            clipboard_clear,
+            device_name
         ])
         .on_page_load(|webview, payload| {
             // A reload or navigation ends the page that held the connections (every lock reloads).

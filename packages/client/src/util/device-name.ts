@@ -1,3 +1,5 @@
+import { DEVICE_NAME_MAX_LENGTH } from "@repo/crypto";
+
 // Order matters: Edge and Opera also claim Chrome, Chrome also claims Safari.
 const BROWSERS: [RegExp, string][] = [
   [/Edg(e|A|iOS)?\//, "Edge"],
@@ -37,4 +39,18 @@ export type NativePlatform = { os: string; version: string | number; release?: s
 export function deviceNameFromPlatform({ os, version, release }: NativePlatform): string {
   if (os === "ios") return `iPhone (iOS ${version})`;
   return `Android (Android ${release ?? version})`;
+}
+
+const DESKTOP_SUFFIX = " (Lutrel Desktop)";
+
+/**
+ * How the desktop app is named in the account's session list: the Mac's
+ * computer name ("MacBook Pro von Basti (Lutrel Desktop)"), so two Macs differ.
+ * The name is cut, not the suffix, to fit what the server keeps.
+ */
+export function deviceNameFromComputerName(computerName: string | null | undefined): string {
+  const name = computerName?.trim() || "Mac";
+  const room = DEVICE_NAME_MAX_LENGTH - DESKTOP_SUFFIX.length;
+  const fitted = name.length > room ? `${name.slice(0, room - 1).trimEnd()}…` : name;
+  return fitted + DESKTOP_SUFFIX;
 }
