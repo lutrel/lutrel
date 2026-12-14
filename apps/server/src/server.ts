@@ -8,7 +8,7 @@ import { db } from "@repo/db";
 import { MAX_REQUEST_BYTES } from "@repo/schema";
 import { sql } from "drizzle-orm";
 import { registerActiveUsersGauge } from "./active-users";
-import { registerHealthRoutes } from "./health";
+import { registerHealthRoutes, registerPublicHealthRoute } from "./health";
 import { logRedact, logSerializers } from "./log-options";
 import { metricsRegistry, recordRateLimited } from "./metrics";
 import { rateLimitOptions } from "./rate-limit";
@@ -72,6 +72,12 @@ registerHealthRoutes(opsServer, {
       redis.status === "ready" ? redis.ping() : Promise.reject(new Error(`redis ${redis.status}`)),
   },
   registry: metricsRegistry,
+});
+
+// Under PREFIX, which the web Caddy already forwards (`/trpc/*`); a bare path would need its own Caddy handle.
+registerPublicHealthRoute(server, {
+  path: `${serverEnv.PREFIX ?? ""}/health`,
+  check: () => db.execute(sql`select 1`),
 });
 
 registerActiveUsersGauge(metricsRegistry, (err) =>

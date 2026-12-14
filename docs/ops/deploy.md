@@ -166,7 +166,7 @@ Internet
 ```
 
 - **web** (Caddy) serves the pre-built React app and proxies `/trpc/*` to the server, and the landing page on `:8081`.
-- **server** (Bun + Fastify + tRPC) handles the API on `:3000`; `/health` and `/metrics` are on `:3001` only.
+- **server** (Bun + Fastify + tRPC) handles the API on `:3000`; `/health` and `/metrics` are on `:3001` only (plus `/trpc/health` on `:3000`, a database check for the status page).
 - **migrate** is a one-shot run of the server image (`profiles: [migrate]`).
 - **postgres** stores accounts, key sets, vaults and every record version (`postgres_data` volume).
 - **redis** stores login state and sessions (`redis_data` volume).

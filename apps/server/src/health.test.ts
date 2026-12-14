@@ -3,7 +3,12 @@ import { db } from "@repo/db";
 import { sql } from "drizzle-orm";
 import fastify from "fastify";
 import { afterAll, describe, expect, it } from "vitest";
-import { type HealthCheck, registerHealthRoutes, runHealthChecks } from "./health";
+import {
+  type HealthCheck,
+  registerHealthRoutes,
+  registerPublicHealthRoute,
+  runHealthChecks,
+} from "./health";
 import { metricsRegistry, recordTrpcCall } from "./metrics";
 import { redis } from "./redis";
 
@@ -48,6 +53,37 @@ describe("GET /health", () => {
     expect(res.statusCode).toBe(503);
     expect(res.json()).toEqual({ status: "error", checks: { db: "ok", redis: "error" } });
     expect(res.body).not.toContain("ECONNREFUSED");
+  });
+});
+
+describe("GET <prefix>/health (public)", () => {
+  function buildPublic(check: HealthCheck, cacheMs?: number) {
+    const app = fastify();
+    registerPublicHealthRoute(app, { path: "/trpc/health", check, cacheMs });
+    return app;
+  }
+
+  it("answers 200 ok with no details", async () => {
+    const res = await buildPublic(async () => {}).inject({ method: "GET", url: "/trpc/health" });
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toBe("ok");
+    expect(res.headers["cache-control"]).toBe("no-store");
+  });
+
+  it("answers 503 not ok without the error", async () => {
+    const app = buildPublic(() => Promise.reject(new Error("ECONNREFUSED 10.0.0.5:5432")));
+    const res = await app.inject({ method: "GET", url: "/trpc/health?x=1" });
+    expect(res.statusCode).toBe(503);
+    expect(res.body).toBe("not ok");
+  });
+
+  it("shares one check between requests within the cache window", async () => {
+    let calls = 0;
+    const app = buildPublic(async () => {
+      calls++;
+    }, 60_000);
+    await Promise.all([1, 2, 3].map(() => app.inject({ method: "GET", url: "/trpc/health" })));
+    expect(calls).toBe(1);
   });
 });
 

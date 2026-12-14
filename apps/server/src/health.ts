@@ -41,6 +41,45 @@ export async function runHealthChecks(
   };
 }
 
+export const PUBLIC_HEALTH_CACHE_MS = 5_000;
+
+/**
+ * The status page's probe on the public listener: one database check, answered `ok` or `not ok` and nothing else.
+ * The result is shared for a few seconds so a flood of requests costs one query, not one each.
+ */
+export function registerPublicHealthRoute(
+  app: FastifyInstance,
+  {
+    path,
+    check,
+    cacheMs = PUBLIC_HEALTH_CACHE_MS,
+    timeoutMs = HEALTH_CHECK_TIMEOUT_MS,
+  }: { path: string; check: HealthCheck; cacheMs?: number; timeoutMs?: number },
+) {
+  let cached: { at: number; result: Promise<boolean> } | undefined;
+
+  const probe = async (log: FastifyInstance["log"]) => {
+    try {
+      await withTimeout(check, timeoutMs);
+      return true;
+    } catch (err) {
+      log.warn({ err }, "health.public_failed");
+      return false;
+    }
+  };
+
+  app.get(path, { config: { rateLimit: false }, logLevel: "warn" }, async (req, reply) => {
+    const now = Date.now();
+    if (!cached || now - cached.at >= cacheMs) cached = { at: now, result: probe(req.log) };
+    const ok = await cached.result;
+    return reply
+      .code(ok ? 200 : 503)
+      .header("cache-control", "no-store")
+      .type("text/plain")
+      .send(ok ? "ok" : "not ok");
+  });
+}
+
 export function registerHealthRoutes(
   app: FastifyInstance,
   { checks, registry }: { checks: Record<string, HealthCheck>; registry: Registry },

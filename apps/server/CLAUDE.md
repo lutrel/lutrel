@@ -63,6 +63,8 @@ on the public `PORT`):
 (Prometheus, `@prometheus-io/client` registry in `src/metrics.ts`; `loggedProcedure`, which every procedure builds on, records each call;
 domain counters for logins, auth failures, recovery, rate limits and email verification, plus the `lutrel_active_users`
 gauge from per-day Redis HyperLogLogs (`src/active-users.ts`); labels never a user / vault / email / IP).
+The public listener has one narrow probe for the status page, `GET <PREFIX>/health` (`registerPublicHealthRoute`: Postgres
+`select 1`, cached 5 s, plain `ok` / `not ok`, 200 / 503, no rate limit, no details).
 In prod the host's monitoring stack scrapes them over the external `lutrel_metrics_network` (alias `lutrel-server`); dashboards
 and alerts live in that stack's repo, see `docs/ops/monitoring.md`.
 

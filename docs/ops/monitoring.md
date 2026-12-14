@@ -18,7 +18,11 @@ docker network create lutrel_metrics_network  # Prometheus + Gatus → server /m
 `server` sits on `lutrel_metrics_network` with the alias `lutrel-server`; Prometheus scrapes `lutrel-server:3001/metrics`
 (job `lutrel`, 15 s) and Gatus checks `lutrel-server:3001/health`. Both routes are served only on the ops listener
 (`OPS_PORT`, 3001), never on port 3000, which the public proxy forwards to, and no host port is published, so they are
-not reachable from the internet. Only Prometheus and Gatus may join `lutrel_metrics_network`: a Docker network exposes the server's whole port 3000,
+not reachable from the internet. The public status page uses a narrower route instead: `GET <PREFIX>/health`
+(`https://<PUBLIC_HOSTNAME>/trpc/health`) on the public listener, which the web Caddy already forwards with `/trpc/*`.
+It runs one Postgres `select 1` (2 s timeout, result shared for 5 s, outside the rate limit so it needs no Redis) and
+answers `200 ok` or `503 not ok` as plain text; details go to the server log only (`health.public_failed`). Only
+Prometheus and Gatus may join `lutrel_metrics_network`: a Docker network exposes the server's whole port 3000,
 including `/trpc` past Caddy, and with `TRUST_PROXY=uniquelocal` its members count as trusted proxies (they could set
 `X-Forwarded-For` and dodge the per-IP rate limit). Check after a
 deploy: `curl -i https://<PUBLIC_HOSTNAME>/metrics` must not return Prometheus text.
