@@ -3,6 +3,7 @@ import { secretsStore } from "@repo/store";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { useContext } from "react";
 import { SessionContext } from "../providers/SessionProvider";
+import { liveQueryOptions } from "../util/live-query-options";
 import { useTRPCClient } from "../util/trpc";
 
 export const ACCOUNT_ACTIVITY_KEY = "account-activity";
@@ -33,6 +34,7 @@ export function useAccountActivity() {
     useInfiniteQuery({
       queryKey: [ACCOUNT_ACTIVITY_KEY],
       enabled: online,
+      ...liveQueryOptions,
       initialPageParam: undefined as number | undefined,
       queryFn: async ({ pageParam }) => {
         const page = await trpc.activity.list.query(
