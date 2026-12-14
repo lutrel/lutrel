@@ -16,7 +16,7 @@ import {
 import { DESKTOP_KEY_ALG } from "@repo/schema";
 import { type LoginBundleStorage, type OpenDatabase, setLoginBundleStorage } from "@repo/store";
 import { createIpcDriver } from "@repo/store/drivers/ipc";
-import { fromBase64, toBase64 } from "@repo/util";
+import { fromBase64, logError, toBase64 } from "@repo/util";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 
@@ -110,9 +110,24 @@ export const desktopTouchId: BiometricAuthenticator = {
  * them in memory on `tauri://`, which has no `SharedArrayBuffer`. */
 export const openDesktopDatabase: OpenDatabase = (name) => createIpcDriver(name, invoke);
 
+/** The webview has no new-window handler: an http(s) `_blank` link goes to the browser through `open_url`. */
+export function installBlankLinkHandler(): () => void {
+  // Bubble phase on purpose: a React handler that calls preventDefault keeps its click.
+  const onClick = (event: MouseEvent) => {
+    if (event.defaultPrevented || !(event.target instanceof Element)) return;
+    const link = event.target.closest("a");
+    if (link?.target !== "_blank" || !/^https?:$/.test(link.protocol)) return;
+    event.preventDefault();
+    void openUrl(link.href).catch((e: unknown) => logError("Opening the link failed", e));
+  };
+  document.addEventListener("click", onClick);
+  return () => document.removeEventListener("click", onClick);
+}
+
 /** Before the first render: the session restore reads it on start. */
 export function installDesktopShell() {
   if (!isDesktopShell()) return;
+  installBlankLinkHandler();
   setLoginBundleStorage(desktopLoginBundleStorage);
   setBiometricAuthenticator(desktopTouchId);
 }

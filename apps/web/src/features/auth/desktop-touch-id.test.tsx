@@ -1,5 +1,6 @@
 import { createPublicKey, verify } from "node:crypto";
 import { SessionContext, SessionProvider, ShortcutProvider } from "@repo/client";
+import { staleDeviceCredentialKey } from "@repo/client/src/preferences/preference-keys";
 import { setBiometricAuthenticator } from "@repo/client/src/util/biometric-authenticator";
 import {
   createUserKeyPair,
@@ -100,7 +101,10 @@ const trpcClient = {
     },
     logout: { mutate: vi.fn() },
   },
-  user: { linkDeviceCredential: { mutate: vi.fn(async () => ({ ok: true })) } },
+  user: {
+    linkDeviceCredential: { mutate: vi.fn(async () => ({ ok: true })) },
+    removeDeviceCredential: { mutate: vi.fn(async () => ({ ok: true })) },
+  },
 };
 
 const ALICE: LocalProfile = {
@@ -351,6 +355,19 @@ describe("desktop app unlock with Touch ID, linked profile", () => {
     expect(secretsStore.hasServerSession).toBe(false);
     expect(trpcClient.login.finishDeviceLogin.mutate).not.toHaveBeenCalled();
     expect(store.forgetQuickUnlock).toHaveBeenCalledWith(BOB.profileId, { keepSession: true });
+  });
+
+  it("notes the dropped enrollment's device credential for the next password unlock", async () => {
+    await enrolledLinkedVault();
+    const [credentialId] = server.credentials.keys();
+    touchId.clear();
+    openUnlock();
+
+    await userEvent.click(screen.getByRole("button", { name: "Unlock with Touch ID" }));
+    await screen.findByText(/Use your password instead/);
+
+    expect(localStorage.getItem(staleDeviceCredentialKey(BOB.profileId))).toBe(credentialId);
+    expect(trpcClient.user.removeDeviceCredential.mutate).not.toHaveBeenCalled();
   });
 
   it("refuses a signature by a key other than the registered one", async () => {

@@ -6,6 +6,8 @@ import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { rekeyLocalIfBelowFloor } from "../account/rekey-password-keys";
 import { storeRekeyedWrap } from "../account/store-rekeyed-wrap";
 import type { SecondFactorPrompt } from "../login";
+import { staleDeviceCredentialKey } from "../preferences/preference-keys";
+import { usePreferences } from "../providers/PreferencesProvider";
 import { useSecondFactorPrompt } from "../providers/SecondFactorPromptProvider";
 import { SessionContext } from "../providers/SessionProvider";
 import { type ActiveProfile, useStore } from "../providers/StoreProvider";
@@ -13,6 +15,7 @@ import { BiometricGoneError, biometricAuthenticator } from "../util/biometric-au
 import { derivePasswordKek, unwrapAccountKeyWithPassword } from "../util/derive-password-kek";
 import { endServerSession } from "../util/end-server-session";
 import { persistSession } from "../util/persist-session";
+import { removeStaleDeviceCredential } from "../util/remove-stale-device-credential";
 import { useTRPCClient } from "../util/trpc";
 import {
   type ConnectResult,
@@ -38,6 +41,7 @@ export function useUnlock() {
   const { connect, connectWithDevice } = useConnectServer();
   const deviceLogin = useDeviceLogin();
   const trpc = useTRPCClient();
+  const preferences = usePreferences();
 
   /**
    * After an online login (`loginUser`, server session attached): open the
@@ -90,6 +94,7 @@ export function useUnlock() {
     await persistSession(opened.entry.profileId);
 
     void storeRekeyedWrap(trpc, store, opened.entry.profileId, password, material);
+    void removeStaleDeviceCredential(trpc, preferences, opened.entry.profileId);
     return true;
   }
 
@@ -124,7 +129,11 @@ export function useUnlock() {
       await persistSession(active.entry.profileId);
       if (profile.mode === "local") void rekeyLocal(active, password, material);
       if (profile.mode === "linked" && !networkOffline)
-        void connect(password).then(releaseIfDone(active));
+        void connect(password).then((result) => {
+          releaseIfDone(active)(result);
+          if (result === "online")
+            void removeStaleDeviceCredential(trpc, preferences, active.entry.profileId);
+        });
       return true;
     }
     if (opaquePassword) wipe(opaquePassword);
@@ -269,8 +278,12 @@ export function useUnlock() {
     } catch (e) {
       login?.discard();
       // Offered again after the next password unlock.
-      if (e instanceof BiometricGoneError)
+      if (e instanceof BiometricGoneError) {
+        // The material goes with the enrollment; the id is what the server still holds.
+        if (hasDeviceLogin(biometricKeyMaterial))
+          preferences.set(staleDeviceCredentialKey(profileId), biometricKeyMaterial.credentialId);
         await store.forgetQuickUnlock(profileId, { keepSession: true });
+      }
       throw e;
     }
     const { accountKey, assertion } = unlocked;

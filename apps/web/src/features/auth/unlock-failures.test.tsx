@@ -118,6 +118,16 @@ vi.mock("@repo/client/src/providers/StoreProvider", async (importActual) => ({
   useStore: () => store,
 }));
 
+const preferences = new Map<string, string>();
+vi.mock("@repo/client/src/providers/PreferencesProvider", async (importActual) => ({
+  ...(await importActual<object>()),
+  usePreferences: () => ({
+    get: (key: string) => preferences.get(key) ?? null,
+    set: (key: string, value: string) => void preferences.set(key, value),
+    remove: (key: string) => void preferences.delete(key),
+  }),
+}));
+
 const B64_32 = toBase64(new Uint8Array(32));
 
 function keyring() {

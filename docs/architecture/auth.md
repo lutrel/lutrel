@@ -93,6 +93,11 @@ cancelled or failed prompt keeps it. `forgetQuickUnlock` (Settings off, password
 removal also delete the keychain item (`BiometricAuthenticator.forget`); Settings off and profile removal, online,
 also remove the server's credential (`user.removeDeviceCredential`).
 
+The credential the server still holds after `BiometricGoneError` is noted per profile in the device preferences
+(`staleDeviceCredentialKey`). The next online password unlock (`useUnlock`: `unlock`, or `unlockLocal` once its
+background connect is `online`) removes it with `removeStaleDeviceCredential` and drops the note; an offline unlock
+or a failed call leaves the note for the next one.
+
 ## Registration and login
 
 Registration:

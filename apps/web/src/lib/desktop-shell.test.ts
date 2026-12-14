@@ -6,6 +6,8 @@ import {
   biometricName,
   biometricSupport,
   closeQuickAccess,
+  installBlankLinkHandler,
+  installDesktopShell,
   isDesktopShell,
   openUrl,
   QUICK_ACCESS_CLOSE_EVENT,
@@ -21,6 +23,41 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+describe("_blank links", () => {
+  function clickLink(href: string, target = "_blank") {
+    const a = document.createElement("a");
+    a.href = href;
+    a.target = target;
+    document.body.append(a);
+    const event = new MouseEvent("click", { bubbles: true, cancelable: true });
+    a.dispatchEvent(event);
+    a.remove();
+    return event;
+  }
+
+  it("opens an http(s) link in the browser and keeps the webview where it is", () => {
+    vi.mocked(invoke).mockResolvedValue(undefined);
+    vi.mocked(invoke).mockClear();
+    const uninstall = installBlankLinkHandler();
+    const event = clickLink("https://example.com/login");
+    expect(event.defaultPrevented).toBe(true);
+    expect(invoke).toHaveBeenCalledWith("open_url", { url: "https://example.com/login" });
+
+    vi.mocked(invoke).mockClear();
+    expect(clickLink("https://example.com/", "_self").defaultPrevented).toBe(false);
+    expect(clickLink("mailto:a@example.com").defaultPrevented).toBe(false);
+    expect(invoke).not.toHaveBeenCalled();
+    uninstall();
+  });
+
+  it("is left alone in the plain web app", () => {
+    vi.mocked(invoke).mockClear();
+    installDesktopShell();
+    expect(clickLink("https://example.com/").defaultPrevented).toBe(false);
+    expect(invoke).not.toHaveBeenCalled();
+  });
 });
 
 describe("desktop shell", () => {

@@ -17,6 +17,8 @@ export const PREF_KEYS = {
   biometricDismissed: "biometric-dismissed",
   /** Per profile: see `backupReminderSnoozedKey`. */
   backupReminderSnoozed: "backup-reminder-snoozed",
+  /** Per profile: see `staleDeviceCredentialKey`. */
+  staleDeviceCredential: "stale-device-credential",
   recentRecords: "search.recent-records",
   /** Web categories sidebar, from `lg` up (narrower it is always collapsed). */
   sidebarCollapsed: "lutrel-sidebar-collapsed",
@@ -40,6 +42,11 @@ export type PreferenceKey = (typeof PREF_KEYS)[keyof typeof PREF_KEYS];
 /** The user declined biometric unlock for this profile (ADR 0001 D2: per profile). */
 export function biometricDismissedKey(profileId: string): string {
   return `${PREF_KEYS.biometricDismissed}:${profileId}`;
+}
+
+/** The server-side device credential of a biometric unlock the OS dropped, until a password unlock removes it. */
+export function staleDeviceCredentialKey(profileId: string): string {
+  return `${PREF_KEYS.staleDeviceCredential}:${profileId}`;
 }
 
 /** When the user last put off the backup reminder for this profile (ADR 0001 D12). */

@@ -31,7 +31,11 @@ import {
 } from "react";
 import { verifyServerKeyring } from "../account/verify-server-keyring";
 import { useLock } from "../hooks/use-lock";
-import { backupReminderSnoozedKey, biometricDismissedKey } from "../preferences/preference-keys";
+import {
+  backupReminderSnoozedKey,
+  biometricDismissedKey,
+  staleDeviceCredentialKey,
+} from "../preferences/preference-keys";
 import { RecordRepository } from "../records/record-repository";
 import { resolveRecordConflict } from "../records/resolve-record-conflict";
 import { SyncManager } from "../sync-manager";
@@ -725,6 +729,7 @@ export function StoreProvider({
   function forgetProfilePreferences(profileId: string) {
     preferences.remove(biometricDismissedKey(profileId));
     preferences.remove(backupReminderSnoozedKey(profileId));
+    preferences.remove(staleDeviceCredentialKey(profileId));
   }
 
   async function removeAllProfiles() {
