@@ -113,15 +113,23 @@ export const openDesktopDatabase: OpenDatabase = (name) => createIpcDriver(name,
 /** The webview has no new-window handler: an http(s) `_blank` link goes to the browser through `open_url`. */
 export function installBlankLinkHandler(): () => void {
   // Bubble phase on purpose: a React handler that calls preventDefault keeps its click.
-  const onClick = (event: MouseEvent) => {
+  const open = (event: MouseEvent, onlyBlank: boolean) => {
     if (event.defaultPrevented || !(event.target instanceof Element)) return;
     const link = event.target.closest("a");
-    if (link?.target !== "_blank" || !/^https?:$/.test(link.protocol)) return;
+    if (!link || !/^https?:$/.test(link.protocol) || (onlyBlank && link.target !== "_blank"))
+      return;
     event.preventDefault();
     void openUrl(link.href).catch((e: unknown) => logError("Opening the link failed", e));
   };
+  const onClick = (event: MouseEvent) => open(event, true);
+  // A middle-click fires auxclick, not click, and opens a new window for any link, not just _blank.
+  const onAuxClick = (event: MouseEvent) => event.button === 1 && open(event, false);
   document.addEventListener("click", onClick);
-  return () => document.removeEventListener("click", onClick);
+  document.addEventListener("auxclick", onAuxClick);
+  return () => {
+    document.removeEventListener("click", onClick);
+    document.removeEventListener("auxclick", onAuxClick);
+  };
 }
 
 /** Before the first render: the session restore reads it on start. */

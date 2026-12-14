@@ -26,12 +26,12 @@ afterEach(() => {
 });
 
 describe("_blank links", () => {
-  function clickLink(href: string, target = "_blank") {
+  function clickLink(href: string, target = "_blank", type = "click", button = 0) {
     const a = document.createElement("a");
     a.href = href;
     a.target = target;
     document.body.append(a);
-    const event = new MouseEvent("click", { bubbles: true, cancelable: true });
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true, button });
     a.dispatchEvent(event);
     a.remove();
     return event;
@@ -52,9 +52,25 @@ describe("_blank links", () => {
     uninstall();
   });
 
+  it("opens a middle-clicked http(s) link in the browser", () => {
+    vi.mocked(invoke).mockResolvedValue(undefined);
+    vi.mocked(invoke).mockClear();
+    const uninstall = installBlankLinkHandler();
+    const event = clickLink("https://example.com/a", "_self", "auxclick", 1);
+    expect(event.defaultPrevented).toBe(true);
+    expect(invoke).toHaveBeenCalledWith("open_url", { url: "https://example.com/a" });
+
+    vi.mocked(invoke).mockClear();
+    expect(clickLink("https://example.com/", "_self", "auxclick", 2).defaultPrevented).toBe(false);
+    expect(clickLink("mailto:a@example.com", "_blank", "auxclick", 1).defaultPrevented).toBe(false);
+    expect(invoke).not.toHaveBeenCalled();
+    uninstall();
+  });
+
   it("is left alone in the plain web app", () => {
     vi.mocked(invoke).mockClear();
     installDesktopShell();
+    expect(clickLink("https://example.com/", "_blank", "auxclick", 1).defaultPrevented).toBe(false);
     expect(clickLink("https://example.com/").defaultPrevented).toBe(false);
     expect(invoke).not.toHaveBeenCalled();
   });

@@ -222,7 +222,8 @@ another app holding it only logs) toggles a search panel over the vault from any
   one-time code (computed for the selected login beforehand, so the copy stays in the key press for WebKit's user
   activation), Cmd+O opens the first http(s) website: `open_url` refuses any other URL and runs `/usr/bin/open`.
   The webview has no new-window handler, so `installBlankLinkHandler` (`apps/web/src/lib/desktop-shell.ts`) sends a
-  click on an http(s) `target="_blank"` link to `open_url` instead of navigating.
+  click on an http(s) `target="_blank"` link, or a middle-click on any http(s) link, to `open_url` instead of
+  navigating.
   Copies go through `useCopySecret` (the auto-clear and the quit flush apply).
 - Closing: Esc, a finished action or focus loss call `quick_access_close`; the shortcut again closes it in Rust. Focus
   loss is `WindowEvent::Focused(false)` sent to the page as `lutrel:quick-access-blur`, which it ignores while an
