@@ -1,8 +1,12 @@
 //! The browser extension's native messaging host: docs/architecture/native-messaging.md.
 
+pub mod app;
+pub mod channel;
+pub mod extension;
 pub mod extension_ids;
 pub mod host;
 pub mod manifests;
+pub mod protocol;
 
 /// The name the extension connects to (`runtime.connectNative`) and the manifests' file name.
 pub const HOST_NAME: &str = "com.lutrel.pass";

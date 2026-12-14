@@ -34,6 +34,11 @@ export const QUICK_ACCESS_OPEN_EVENT = "lutrel:quick-access-open";
 export const QUICK_ACCESS_CLOSE_EVENT = "lutrel:quick-access-close";
 export const QUICK_ACCESS_BLUR_EVENT = "lutrel:quick-access-blur";
 
+/** The browser extension asks to pair with the desktop app (docs/architecture/native-messaging.md, Pairing):
+ * the shell opens the sheet with `NATIVE_PAIRING_EVENT` and ends it with `NATIVE_PAIRING_END_EVENT`. */
+export const NATIVE_PAIRING_EVENT = "lutrel:native-pairing";
+export const NATIVE_PAIRING_END_EVENT = "lutrel:native-pairing-end";
+
 /** Tauri marks its webview with `window.isTauri`. */
 export function isDesktopShell(): boolean {
   return (globalThis as { isTauri?: unknown }).isTauri === true;
@@ -185,6 +190,57 @@ export function useDesktopLock(lock: () => unknown) {
     window.addEventListener(DESKTOP_LOCK_EVENT, onLock);
     return () => window.removeEventListener(DESKTOP_LOCK_EVENT, onLock);
   }, [lock]);
+}
+
+export type PairingRequest = { pairing: string; browser: string };
+
+/** The browser label the shell's host passes on ("chrome", "firefox"), as the UI names it. */
+export function browserName(browser: string): string {
+  if (browser === "chrome") return "Chrome";
+  if (browser === "firefox") return "Firefox";
+  return "Browser";
+}
+
+export type PairedExtension = { key: string; profileId: string; browser: string; pairedAt: number };
+
+/** Why `confirmPairing` paired nothing (the shell's `native_messaging::app` constants): the pairing is over. */
+export type PairingFailure =
+  | "no_pairing"
+  | "code_mismatch"
+  | "not_confirmed"
+  | "not_stored"
+  | "locked";
+
+/** The code the extension shows, then the shell's own Touch ID prompt; rejects with a `PairingFailure`. */
+export const confirmPairing = (pairing: string, code: string) =>
+  invoke("native_pairing_confirm", { pairing, code });
+
+export const cancelPairing = (pairing: string) => invoke("native_pairing_cancel", { pairing });
+
+/** The extensions paired while this profile's vault was open: the only ones it unlocks. */
+export const listPairedExtensions = (profileId: string) =>
+  invoke<PairedExtension[]>("native_pairings_list", { profileId });
+
+export const revokePairedExtension = (profileId: string, key: string) =>
+  invoke("native_pairing_revoke", { profileId, key });
+
+/** The pairing the shell asks the user to confirm, until it ends (confirmed, refused or timed out). */
+export function usePairingRequest(): PairingRequest | null {
+  const [request, setRequest] = useState<PairingRequest | null>(null);
+  useEffect(() => {
+    const onRequest = (event: Event) => setRequest((event as CustomEvent<PairingRequest>).detail);
+    const onEnd = (event: Event) => {
+      const { pairing } = (event as CustomEvent<{ pairing: string }>).detail;
+      setRequest((current) => (current?.pairing === pairing ? null : current));
+    };
+    window.addEventListener(NATIVE_PAIRING_EVENT, onRequest);
+    window.addEventListener(NATIVE_PAIRING_END_EVENT, onEnd);
+    return () => {
+      window.removeEventListener(NATIVE_PAIRING_EVENT, onRequest);
+      window.removeEventListener(NATIVE_PAIRING_END_EVENT, onEnd);
+    };
+  }, []);
+  return request;
 }
 
 /** Hides the panel and puts the window back as it was before the shortcut. */

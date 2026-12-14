@@ -4,6 +4,7 @@ mod biometric_keychain;
 mod clipboard;
 mod databases;
 mod device_name;
+mod native_pairing;
 #[cfg(target_os = "macos")]
 mod os_lock;
 mod quick_access;
@@ -20,6 +21,9 @@ use databases::{db_close, db_delete, db_exists, db_query, Databases};
 use device_name::device_name;
 #[cfg(target_os = "macos")]
 use lutrel_desktop::native_messaging;
+use native_pairing::{
+    native_pairing_cancel, native_pairing_confirm, native_pairing_revoke, native_pairings_list,
+};
 use quick_access::{open_url, QuickAccess};
 use session_keychain::{session_clear, session_load, session_store, Keychain, SessionGate};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -222,7 +226,11 @@ fn main() {
             open_url,
             clipboard_change_count,
             clipboard_clear,
-            device_name
+            device_name,
+            native_pairing_confirm,
+            native_pairing_cancel,
+            native_pairings_list,
+            native_pairing_revoke
         ])
         .on_page_load(|webview, payload| {
             // A reload or navigation ends the page that held the connections (every lock reloads).
@@ -278,7 +286,9 @@ fn main() {
                     os_lock::Lock::InPage => lock_vault(&handle),
                     os_lock::Lock::Reload => wipe_before_sleep(&handle),
                 });
-                register_native_host(&app.path().home_dir()?);
+                let home = app.path().home_dir()?;
+                register_native_host(&home);
+                native_pairing::start(app.handle(), &home);
             }
             updates::start(app.handle());
             Ok(())

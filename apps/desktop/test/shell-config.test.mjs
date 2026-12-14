@@ -26,11 +26,20 @@ const QUICK_ACCESS_COMMANDS = ["open_url", "quick_access_close"];
 // The clear leaves a newer copy alone (`clear_if_unchanged` in clipboard.rs).
 const CLIPBOARD_COMMANDS = ["clipboard_change_count", "clipboard_clear"];
 const DEVICE_COMMANDS = ["device_name"];
+// Confirming a pairing needs the code the extension shows and the shell's own Touch ID prompt
+// (native_messaging/app.rs `confirm`).
+const PAIRING_COMMANDS = [
+  "native_pairing_cancel",
+  "native_pairing_confirm",
+  "native_pairing_revoke",
+  "native_pairings_list",
+];
 const COMMANDS = [
   ...CLIPBOARD_COMMANDS,
   ...DATABASE_COMMANDS,
   ...DEVICE_COMMANDS,
   ...KEYCHAIN_COMMANDS,
+  ...PAIRING_COMMANDS,
   ...QUICK_ACCESS_COMMANDS,
   ...QUIT_COMMANDS,
   ...TOUCH_ID_COMMANDS,
@@ -78,6 +87,7 @@ test("the shell declares and handles exactly the granted commands, the web shell
       ...CLIPBOARD_COMMANDS,
       ...DEVICE_COMMANDS,
       ...KEYCHAIN_COMMANDS,
+      ...PAIRING_COMMANDS,
       ...QUICK_ACCESS_COMMANDS,
       ...QUIT_COMMANDS,
       ...TOUCH_ID_COMMANDS,
@@ -142,8 +152,10 @@ test("the native messaging host lets in the extension's gecko id and the Chrome 
   assert.ok(readdirSync(new URL("../src-tauri/src/bin/", import.meta.url)).includes(`${host}.rs`));
 });
 
-test("the keychain services are named after the app's bundle id", () => {
+test("the keychain services and the host's socket are named after the app's bundle id", () => {
   const service = (path) => read(path).match(/const SERVICE: &str = "([^"]+)";/)[1];
+  const channel = read("../src-tauri/src/native_messaging/channel.rs");
+  assert.equal(channel.match(/pub const APP_IDENTIFIER: &str = "([^"]+)";/)[1], conf.identifier);
   assert.equal(service("../src-tauri/src/session_keychain.rs"), conf.identifier);
   assert.equal(service("../src-tauri/src/touch_id.rs"), `${conf.identifier}.touch-id`);
 });
@@ -239,6 +251,21 @@ test("the shell sends the lock event the web app listens for", () => {
     /export const DESKTOP_LOCK_EVENT = "([^"]+)";/,
   )[1];
   assert.equal(rust, web);
+});
+
+test("the shell sends the pairing events the web app listens for", () => {
+  const rust = read("../src-tauri/src/native_pairing.rs");
+  const web = read("../../web/src/lib/desktop-shell.ts");
+  for (const [name, constant] of [
+    ["PAIRING_EVENT", "NATIVE_PAIRING_EVENT"],
+    ["PAIRING_END_EVENT", "NATIVE_PAIRING_END_EVENT"],
+  ]) {
+    assert.equal(
+      rust.match(new RegExp(`const ${name}: &str = "([^"]+)";`))?.[1],
+      web.match(new RegExp(`export const ${constant} = "([^"]+)";`))?.[1],
+      constant,
+    );
+  }
 });
 
 test("the shell sends the quick access events the web app listens for", () => {

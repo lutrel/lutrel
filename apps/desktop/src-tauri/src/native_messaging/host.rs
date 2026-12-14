@@ -4,7 +4,7 @@
 use std::fmt;
 use std::io::{self, Read, Write};
 
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use super::extension_ids::FIREFOX_EXTENSION_ID;
 
@@ -12,12 +12,25 @@ use super::extension_ids::FIREFOX_EXTENSION_ID;
 /// before it is read.
 pub const MAX_MESSAGE: usize = 1024 * 1024;
 
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
+
+/// Requests the host passes on to the running app (`channel`); it answers `ping` itself.
+pub const APP_REQUESTS: [&str; 3] = ["pair_request", "pair_confirm", "unlock"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Caller {
     Chrome(String),
     Firefox(String),
+}
+
+impl Caller {
+    /// Passed on to the app as a label for the pairing sheet and the settings list, never as a credential.
+    pub fn browser(&self) -> &'static str {
+        match self {
+            Self::Chrome(_) => "chrome",
+            Self::Firefox(_) => "firefox",
+        }
+    }
 }
 
 /// Chrome passes the caller's origin `chrome-extension://<id>/` first (plus `--parent-window` on Windows),
@@ -102,28 +115,57 @@ pub fn write_message(output: &mut impl Write, message: &Value) -> Result<(), Hos
     Ok(())
 }
 
-/// The answer to one request. A request the host can't read gets an error answer and the port stays open.
-pub fn respond(request: &[u8]) -> Value {
+/// A request's fields and its `id`, or the error answer for a request that can't be read.
+pub fn parse(request: &[u8]) -> Result<(Map<String, Value>, Option<Value>), Value> {
     let Ok(Value::Object(request)) = serde_json::from_slice::<Value>(request) else {
-        return error("bad_request", None);
+        return Err(error("bad_request", None));
     };
     let id = match request.get("id") {
         None => None,
         Some(id @ (Value::String(_) | Value::Number(_))) => Some(id.clone()),
-        Some(_) => return error("bad_request", None),
+        Some(_) => return Err(error("bad_request", None)),
     };
-    match request.get("type").and_then(Value::as_str) {
+    Ok((request, id))
+}
+
+/// What the extension hears when no app answers: an app that is not running has no open vault.
+fn app_unavailable(kind: &str) -> Value {
+    let kind = if kind == "unlock" { "unlock" } else { "pair" };
+    json!({ "type": kind, "status": "locked" })
+}
+
+/// The answer to one request. A request the host can't read gets an error answer and the port stays open.
+/// `relay` passes a request to the running app; `None` when no app answers.
+pub fn respond(
+    request: &[u8],
+    caller: &Caller,
+    relay: &mut impl FnMut(&Value) -> Option<Value>,
+) -> Value {
+    let (mut fields, id) = match parse(request) {
+        Ok(parsed) => parsed,
+        Err(answer) => return answer,
+    };
+    match fields.get("type").and_then(Value::as_str) {
         Some("ping") => with_id(json!({ "type": "pong", "protocol": PROTOCOL_VERSION }), id),
+        Some(kind) if APP_REQUESTS.contains(&kind) => {
+            let unavailable = app_unavailable(kind);
+            fields.insert("browser".into(), caller.browser().into());
+            match relay(&Value::Object(fields)) {
+                Some(answer @ Value::Object(_)) => with_id(answer, id),
+                _ => with_id(unavailable, id),
+            }
+        }
         Some(_) => error("unknown_type", id),
         None => error("bad_request", id),
     }
 }
 
-fn error(code: &str, id: Option<Value>) -> Value {
+pub fn error(code: &str, id: Option<Value>) -> Value {
     with_id(json!({ "type": "error", "error": code }), id)
 }
 
-fn with_id(mut response: Value, id: Option<Value>) -> Value {
+/// The request's `id`, set by the host over whatever the app put there.
+pub fn with_id(mut response: Value, id: Option<Value>) -> Value {
     if let (Some(id), Some(fields)) = (id, response.as_object_mut()) {
         fields.insert("id".into(), id);
     }
@@ -137,6 +179,7 @@ pub fn run(
     chrome_ids: &[String],
     mut input: impl Read,
     mut output: impl Write,
+    mut relay: impl FnMut(&Value) -> Option<Value>,
 ) -> Result<(), HostError> {
     let caller = caller(args).ok_or_else(|| {
         HostError::Refused(format!("no extension origin in the arguments {args:?}"))
@@ -145,7 +188,7 @@ pub fn run(
         return Err(HostError::Refused(format!("{caller:?} may not connect")));
     }
     while let Some(request) = read_message(&mut input)? {
-        write_message(&mut output, &respond(&request))?;
+        write_message(&mut output, &respond(&request, &caller, &mut relay))?;
     }
     Ok(())
 }
@@ -185,8 +228,16 @@ mod tests {
     }
 
     fn serve(args: &[String], input: Vec<u8>) -> (Result<(), HostError>, Vec<u8>) {
+        serve_with(args, input, |_| None)
+    }
+
+    fn serve_with(
+        args: &[String],
+        input: Vec<u8>,
+        relay: impl FnMut(&Value) -> Option<Value>,
+    ) -> (Result<(), HostError>, Vec<u8>) {
         let mut output = Vec::new();
-        let result = run(args, &chrome_ids(), Cursor::new(input), &mut output);
+        let result = run(args, &chrome_ids(), Cursor::new(input), &mut output, relay);
         (result, output)
     }
 
@@ -244,7 +295,7 @@ mod tests {
             result.unwrap();
             assert_eq!(
                 read_all(&output),
-                [json!({ "type": "pong", "protocol": 1, "id": 7 })]
+                [json!({ "type": "pong", "protocol": 2, "id": 7 })]
             );
         }
     }
@@ -269,6 +320,7 @@ mod tests {
         let input = frames(&[
             r#"{"type":"ping","id":"a"}"#,
             r#"{"type":"unlock","id":"b"}"#,
+            r#"{"type":"open","id":"b2"}"#,
             r#"{"id":"c"}"#,
             "not json",
             "[]",
@@ -280,13 +332,69 @@ mod tests {
         assert_eq!(
             read_all(&output),
             [
-                json!({ "type": "pong", "protocol": 1, "id": "a" }),
-                json!({ "type": "error", "error": "unknown_type", "id": "b" }),
+                json!({ "type": "pong", "protocol": 2, "id": "a" }),
+                json!({ "type": "unlock", "status": "locked", "id": "b" }),
+                json!({ "type": "error", "error": "unknown_type", "id": "b2" }),
                 json!({ "type": "error", "error": "bad_request", "id": "c" }),
                 json!({ "type": "error", "error": "bad_request" }),
                 json!({ "type": "error", "error": "bad_request" }),
                 json!({ "type": "error", "error": "bad_request" }),
-                json!({ "type": "pong", "protocol": 1 }),
+                json!({ "type": "pong", "protocol": 2 }),
+            ]
+        );
+    }
+
+    #[test]
+    fn passes_app_requests_on_with_the_browser_and_keeps_the_request_id() {
+        let chrome = format!("chrome-extension://{CHROME_ID}/");
+        let mut seen = Vec::new();
+        let (result, output) = serve_with(
+            &args(&[&chrome]),
+            frames(&[
+                r#"{"type":"unlock","id":3,"key":"k"}"#,
+                r#"{"type":"pair_request","id":4}"#,
+                r#"{"type":"ping","id":5}"#,
+            ]),
+            |request| {
+                seen.push(request.clone());
+                Some(json!({ "type": "unlock", "status": "not_paired", "id": "forged" }))
+            },
+        );
+        result.unwrap();
+        assert_eq!(
+            seen,
+            [
+                json!({ "type": "unlock", "id": 3, "key": "k", "browser": "chrome" }),
+                json!({ "type": "pair_request", "id": 4, "browser": "chrome" }),
+            ]
+        );
+        assert_eq!(
+            read_all(&output),
+            [
+                json!({ "type": "unlock", "status": "not_paired", "id": 3 }),
+                json!({ "type": "unlock", "status": "not_paired", "id": 4 }),
+                json!({ "type": "pong", "protocol": 2, "id": 5 }),
+            ]
+        );
+    }
+
+    #[test]
+    fn without_an_app_answer_the_extension_hears_locked() {
+        let firefox = args(&["/manifest.json", "lutrel@lutrel.com"]);
+        let (result, output) = serve_with(
+            &firefox,
+            frames(&[
+                r#"{"type":"unlock","id":1}"#,
+                r#"{"type":"pair_confirm","id":2}"#,
+            ]),
+            |_| Some(json!("not an object")),
+        );
+        result.unwrap();
+        assert_eq!(
+            read_all(&output),
+            [
+                json!({ "type": "unlock", "status": "locked", "id": 1 }),
+                json!({ "type": "pair", "status": "locked", "id": 2 }),
             ]
         );
     }
@@ -354,7 +462,7 @@ mod tests {
         assert!(matches!(result, Err(HostError::TooLarge(_))));
         assert_eq!(
             read_all(&output),
-            [json!({ "type": "pong", "protocol": 1 })]
+            [json!({ "type": "pong", "protocol": 2 })]
         );
     }
 }

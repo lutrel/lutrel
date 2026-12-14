@@ -10,6 +10,7 @@ import Link from "@repo/ui/components/Link";
 import { useIsMobile } from "@repo/ui/hooks/use-is-mobile";
 import { settingsPaths } from "@/app/route-paths";
 import { websiteIconsHint } from "@/lib/website-icons";
+import { BrowserExtensionsSetting } from "./BrowserExtensionsSetting";
 import { ErrorReportsSettings } from "./ErrorReportsSettings";
 import { SettingsChoiceRow } from "./SettingsChoiceRow";
 import { SettingsGroup } from "./SettingsGroup";
@@ -83,6 +84,7 @@ export default function SecuritySettingsPage() {
         <ChoiceSetting label="Lock when idle" hint={LOCK_HINT} preference={AUTO_LOCK_PREFERENCE} />
       </SettingsGroup>
       <TouchIdSetting />
+      <BrowserExtensionsSetting />
       <SettingsGroup
         label="Secrets on screen"
         footnote={

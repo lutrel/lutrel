@@ -3,6 +3,7 @@ import { Suspense } from "react";
 import { Route, Router, Switch } from "wouter";
 import { RouteErrorBoundary } from "@/components/RouteErrorBoundary";
 import { lazyPreload } from "@/lib/lazy-preload";
+import { DesktopExtensionPairing } from "./DesktopExtensionPairing";
 import { DesktopQuickAccess } from "./DesktopQuickAccess";
 import { OverlayReturnTracker } from "./overlay-return";
 import { PageTransitions, usePageLocation, usePageSearch } from "./page-transitions";
@@ -21,6 +22,7 @@ function Routes() {
       <OverlayReturnTracker />
       <VaultLock />
       <DesktopQuickAccess />
+      <DesktopExtensionPairing />
       <Suspense fallback={null}>
         <DrawerProvider>
           <Switch>

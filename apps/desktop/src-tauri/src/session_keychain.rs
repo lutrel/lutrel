@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicU8, Ordering};
 
-const SERVICE: &str = "com.lutrel.pass.desktop";
+pub(crate) const SERVICE: &str = "com.lutrel.pass.desktop";
 /// One item for every profile: only one is unlocked at a time, and an OS lock drops it without
 /// asking the web app which one it is.
 const ACCOUNT: &str = "session";
@@ -99,6 +99,11 @@ pub fn load(slot: &impl SecretSlot, profile_id: &str) -> Result<Option<String>, 
         .map(|stored| stored.bundle))
 }
 
+/// The profile whose session is stored: the one whose vault is open (every lock drops the item).
+pub fn current_profile(slot: &impl SecretSlot) -> Result<Option<String>, String> {
+    Ok(read_stored(slot)?.map(|stored| stored.profile_id))
+}
+
 /// Leaves another profile's session alone.
 pub fn clear(slot: &impl SecretSlot, profile_id: &str) -> Result<(), String> {
     check_profile_id(profile_id)?;
@@ -149,7 +154,7 @@ impl SessionGate {
                 .compare_exchange(GATE_LOADING, GATE_OPEN, Ordering::SeqCst, Ordering::SeqCst);
     }
 
-    fn is_closed(&self) -> bool {
+    pub(crate) fn is_closed(&self) -> bool {
         self.0.load(Ordering::SeqCst) != GATE_OPEN
     }
 }
@@ -244,6 +249,16 @@ mod tests {
         let slot = Memory::default();
         store(&slot, "p-alice", BUNDLE).unwrap();
         assert_eq!(load(&slot, "p-alice").unwrap().as_deref(), Some(BUNDLE));
+    }
+
+    #[test]
+    fn names_the_profile_whose_session_is_stored() {
+        let slot = Memory::default();
+        assert_eq!(current_profile(&slot).unwrap(), None);
+        store(&slot, "p-alice", BUNDLE).unwrap();
+        assert_eq!(current_profile(&slot).unwrap().as_deref(), Some("p-alice"));
+        clear_any(&slot).unwrap();
+        assert_eq!(current_profile(&slot).unwrap(), None);
     }
 
     #[test]

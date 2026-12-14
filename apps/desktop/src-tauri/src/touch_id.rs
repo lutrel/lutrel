@@ -1,11 +1,16 @@
 //! The macOS side of `biometric_keychain`: data protection keychain items with
 //! `kSecAccessControlBiometryCurrentSet`, and LocalAuthentication for whether Touch ID can be used.
 
+use std::sync::mpsc;
+use std::time::Duration;
+
+use block2::RcBlock;
 use core_foundation::base::{CFType, TCFType};
 use core_foundation::string::{CFString, CFStringRef};
 use objc2::msg_send;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyClass, AnyObject};
+use objc2::runtime::{AnyClass, AnyObject, Bool};
+use objc2_foundation::NSString;
 use security_framework::access_control::{ProtectionMode, SecAccessControl};
 use security_framework::passwords::{
     delete_generic_password_options, generic_password, set_generic_password_options,
@@ -24,6 +29,8 @@ const ERR_SEC_ITEM_NOT_FOUND: i32 = -25300;
 const PROBE_ACCOUNT: &str = "probe";
 /// `LAPolicyDeviceOwnerAuthenticationWithBiometrics`: Touch ID only, no password fallback.
 const LA_POLICY_BIOMETRICS: isize = 1;
+/// "Lutrel is trying to <PAIR_PROMPT>."
+const PAIR_PROMPT: &str = "pair a browser extension";
 
 #[link(name = "LocalAuthentication", kind = "framework")]
 extern "C" {}
@@ -50,17 +57,36 @@ fn with_query(mut options: PasswordOptions, key: CFStringRef, value: CFType) -> 
     options
 }
 
+fn la_context() -> Option<Retained<AnyObject>> {
+    let class = AnyClass::get(c"LAContext")?;
+    unsafe { msg_send![class, new] }
+}
+
 fn touch_id_usable() -> bool {
-    let Some(class) = AnyClass::get(c"LAContext") else {
-        return false;
-    };
-    let context: Option<Retained<AnyObject>> = unsafe { msg_send![class, new] };
-    let Some(context) = context else {
+    let Some(context) = la_context() else {
         return false;
     };
     unsafe {
         msg_send![&*context, canEvaluatePolicy: LA_POLICY_BIOMETRICS, error: std::ptr::null_mut::<*mut AnyObject>()]
     }
+}
+
+/// A Touch ID prompt of its own, no keychain item behind it (pairing a browser extension): true only for a
+/// match within `timeout` (the pairing's time left). Blocks until then, so never on the main thread.
+pub fn confirm_owner(timeout: Duration) -> bool {
+    let Some(context) = la_context() else {
+        return false;
+    };
+    let (sender, receiver) = mpsc::channel();
+    let reply = RcBlock::new(move |matched: Bool, _error: *mut AnyObject| {
+        let _ = sender.send(matched.as_bool());
+    });
+    let reason = NSString::from_str(PAIR_PROMPT);
+    unsafe {
+        let _: () = msg_send![&*context, evaluatePolicy: LA_POLICY_BIOMETRICS, localizedReason: &*reason, reply: &*reply];
+    }
+    // `context` lives until the answer: releasing it would cancel the prompt.
+    receiver.recv_timeout(timeout).unwrap_or(false)
 }
 
 /// Only an app signed with an application identifier its provisioning profile allows may use the data

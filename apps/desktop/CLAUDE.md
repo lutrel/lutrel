@@ -51,11 +51,12 @@ your keychain, listed in `docs/ops/desktop-releases.md` (Apple signing). The sig
 
 ## Security
 
-- The web content gets the session keychain, Touch ID, database, quick access, clipboard and device name commands
-  and nothing else: `capabilities/main.json` grants `allow-session-store` / `-load` / `-clear`,
-  `allow-biometric-available` / `-enroll` / `-unlock` / `-remove`, `allow-db-query` / `-exists` / `-close` / `-delete`,
-  `allow-app-quit`, `allow-quick-access-close` / `allow-open-url`, `allow-clipboard-change-count` / `-clear` and
-  `allow-device-name` (declared in `build.rs`, `AppManifest::commands`); no plugin
+- The web content gets the session keychain, Touch ID, database, quick access, clipboard, device name and
+  extension pairing commands and nothing else: `capabilities/main.json` grants `allow-session-store` / `-load` /
+  `-clear`, `allow-biometric-available` / `-enroll` / `-unlock` / `-remove`, `allow-db-query` / `-exists` / `-close` /
+  `-delete`, `allow-app-quit`, `allow-quick-access-close` / `allow-open-url`, `allow-clipboard-change-count` / `-clear`,
+  `allow-device-name`, `allow-native-pairing-confirm` / `-cancel` / `-revoke`, `allow-native-pairings-list` (declared in
+  `build.rs`, `AppManifest::commands`); no plugin
   permission is granted (the updater and the global shortcut run in Rust only), no `withGlobalTauri`
   (`@tauri-apps/api` `invoke` uses Tauri's internal bridge). `test/shell-config.test.mjs` pins the list in the
   capability, `build.rs`, `generate_handler!`, the web shell's keychain, Touch ID, quick access, clipboard and device
@@ -185,8 +186,8 @@ window is hidden). Key handling, the manifest and the release job: `docs/ops/des
 ## Native messaging host
 
 `src/bin/lutrel-native-host.rs` (logic in `src/native_messaging/`, the crate's lib, `src/lib.rs`): the browser
-extension's channel to the app; framing, messages, registration and the caller check:
-`docs/architecture/native-messaging.md`. Today it answers a ping; unlock through the app is PB-100.
+extension's channel to the app; framing, messages, registration, the caller check, the socket, pairing and unlock:
+`docs/architecture/native-messaging.md`. It answers a ping and relays pairing and unlock to the running app.
 
 - A second binary in the crate (`default-run` keeps `cargo tauri dev` on the app); `cargo tauri build` builds
   every bin and bundles it in `Contents/MacOS`. `register_native_host` in `src/main.rs` writes the Chrome and
@@ -194,7 +195,15 @@ extension's channel to the app; framing, messages, registration and the caller c
 - Firefox's id `lutrel@lutrel.com` is built in (pinned against the extension's manifest by
   `test/shell-config.test.mjs`); Chrome ids come from `LUTREL_CHROME_EXTENSION_IDS` at build time (`build.rs`
   refuses a malformed one). Without it no Chrome extension may connect and no Chrome manifest is written.
-- No capability involved: the web content never reaches the host, and the host runs outside the app's process.
+- The app's side (`src/native_pairing.rs`, logic in `native_messaging/app.rs` on `PairingSlot` / `OpenVault` /
+  `PairingSheet` traits, so the unit tests never touch the keychain or a window): `setup` binds the socket and serves
+  it on its own threads; the paired keys are one keychain item (account `native-messaging-pairings`); the vault counts
+  as open while the session keychain holds its profile and the `SessionGate` is open. The sheet is
+  `lutrel:native-pairing` / `lutrel:native-pairing-end` (`CustomEvent`s with a JSON `detail`, pinned by the
+  config test) to `DesktopExtensionPairing`; the page calls `native_pairing_confirm(pairing, code)` (async: the
+  shell compares the code, then runs its own Touch ID prompt, `touch_id::confirm_owner`) or `native_pairing_cancel`.
+  Settings → Security lists and revokes (`native_pairings_list(profileId)`, `native_pairing_revoke(profileId, key)`).
+- The host itself needs no capability: the web content never reaches it, and it runs outside the app's process.
 
 ## Window, tray and lock
 

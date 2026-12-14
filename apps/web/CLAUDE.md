@@ -191,7 +191,9 @@ The desktop app bundles this build (apps/desktop/CLAUDE.md): `lib/desktop-shell.
 (`desktopTouchId`, Settings → Security `TouchIdSetting`) and turns off the service worker there, locks on
 `DESKTOP_LOCK_EVENT` (`VaultLock`) and keeps the session in the OS keychain
 (`installDesktopShell`, restored by `app/SessionRestore.tsx`; `useLockVault` drops it). Its quick access panel
-(`features/quick-access`, `app/DesktopQuickAccess.tsx`) is apps/desktop/CLAUDE.md, Quick access.
+(`features/quick-access`, `app/DesktopQuickAccess.tsx`) is apps/desktop/CLAUDE.md, Quick access; pairing the browser
+extension (`app/DesktopExtensionPairing.tsx`, Settings → Security `BrowserExtensionsSetting`) is
+`docs/architecture/native-messaging.md`, Pairing.
 
 Updates (`src/register-sw.ts`): navigations are served cache-first, so a release found during a visit installs in the
 background and is offered by a "New version available" toast (Reload locks the vault); never activated mid-session

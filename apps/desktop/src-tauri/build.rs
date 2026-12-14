@@ -22,6 +22,10 @@ fn main() {
         "clipboard_change_count",
         "clipboard_clear",
         "device_name",
+        "native_pairing_confirm",
+        "native_pairing_cancel",
+        "native_pairings_list",
+        "native_pairing_revoke",
     ];
     // Read by src/updates.rs with option_env!: a build with only one of them could never update.
     let updater_env = ["LUTREL_UPDATER_ENDPOINT", "LUTREL_UPDATER_PUBKEY"];
