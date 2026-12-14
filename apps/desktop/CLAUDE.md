@@ -190,13 +190,15 @@ extension's channel to the app; framing, messages, registration and the caller c
   own lock steps are skipped. The clipboard is cleared in Rust (`os_lock::clear_clipboard`, unconditionally: the
   page copies through the web clipboard API, so Rust cannot tell a Lutrel copy from another app's). The server session
   is not ended, by decision: sleep must stay instant and offline-safe, and the session expires on its own (threat
-  model, Desktop login bundle). The keychain clear is atomic against the old page: `wipe_and_close` closes a
-  `SessionGate` that makes `session_store` refuse (a late `persistSession` after a 401) until the reloaded page
-  has loaded: only a load that started after the close opens it (one already in flight does not). A reload that
-  fails is retried once, then the page's own lock runs (its reload opens the gate); with no main window the gate
-  opens at once; if even the lock script fails it stays closed (fail-safe). `lock_vault` and the other OS-lock paths
-  (close to tray, screen lock, fast user switching, display sleep) need no gate: the page is alive and runs its lock,
-  whose last step clears the keychain after the keys are wiped, so a store in between is cleared by it.
+  model, Desktop login bundle). Manual check (smoke test, PB-173): copy a password in the app (or any text in another
+  app), sleep the Mac from the Apple menu, wake it, paste into a text field: nothing pastes. A unit test runs the real
+  `NSPasteboard::clearContents` on a private pasteboard. The keychain clear is atomic against the old page:
+  `wipe_and_close` closes a `SessionGate` that makes `session_store` refuse (a late `persistSession` after a 401) until
+  the reloaded page has loaded: only a load that started after the close opens it (one already in flight does not). A
+  reload that fails is retried once, then the page's own lock runs (its reload opens the gate); with no main window the
+  gate opens at once; if even the lock script fails it stays closed (fail-safe). `lock_vault` and the other OS-lock
+  paths (close to tray, screen lock, fast user switching, display sleep) need no gate: the page is alive and runs its
+  lock, whose last step clears the keychain after the keys are wiped, so a store in between is cleared by it.
 - Quit (tray or Cmd+Q, `RunEvent::ExitRequested`) does not exit at once: `request_quit` dispatches
   `lutrel:desktop-quit` (`DESKTOP_QUIT_EVENT`, drift fails the config test). The web app (`useDesktopQuit`, mounted in
   `VaultLock`, locked or not) runs `flushClipboardClear` (clears a copied secret only while the clipboard still holds

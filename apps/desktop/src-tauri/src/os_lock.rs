@@ -81,18 +81,18 @@ impl OsEvent {
 /// Empties the general pasteboard. Lutrel cannot tell its own copy from another app's (the page copies
 /// through the web clipboard API), so whatever is on it goes.
 pub fn clear_clipboard() {
-    clear_pasteboard(&GeneralPasteboard);
+    clear_pasteboard(&AppKitPasteboard(NSPasteboard::generalPasteboard()));
 }
 
 trait Pasteboard {
     fn clear(&self);
 }
 
-struct GeneralPasteboard;
+struct AppKitPasteboard(Retained<NSPasteboard>);
 
-impl Pasteboard for GeneralPasteboard {
+impl Pasteboard for AppKitPasteboard {
     fn clear(&self) {
-        NSPasteboard::generalPasteboard().clearContents();
+        self.0.clearContents();
     }
 }
 
@@ -143,6 +143,22 @@ mod tests {
         let board = Fake(std::cell::RefCell::new(Some("secret".into())));
         clear_pasteboard(&board);
         assert_eq!(*board.0.borrow(), None);
+    }
+
+    // A private pasteboard, so the test never touches the developer's clipboard; the sleep wipe runs the same
+    // AppKitPasteboard::clear on the general one (manual check: apps/desktop/CLAUDE.md, Window, tray and lock).
+    #[test]
+    fn the_real_nspasteboard_is_empty_after_clearing() {
+        use objc2_app_kit::NSPasteboardTypeString;
+        let board = AppKitPasteboard(NSPasteboard::pasteboardWithUniqueName());
+        // SAFETY: AppKit's pasteboard type is an immutable static.
+        let kind = unsafe { NSPasteboardTypeString };
+        let secret = NSString::from_str("secret");
+        assert!(board.0.setString_forType(&secret, kind));
+        assert!(board.0.stringForType(kind).is_some());
+        clear_pasteboard(&board);
+        assert_eq!(board.0.stringForType(kind), None);
+        assert!(board.0.types().map_or(true, |types| types.is_empty()));
     }
 
     #[test]
