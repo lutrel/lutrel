@@ -2,6 +2,7 @@
 //! (docs/architecture/auth.md, Session modes; threat model: docs/security/threat-model-inputs.md).
 
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const SERVICE: &str = "com.lutrel.pass.desktop";
 /// One item for every profile: only one is unlocked at a time, and an OS lock drops it without
@@ -109,9 +110,50 @@ pub fn clear_any(slot: &impl SecretSlot) -> Result<(), String> {
     slot.delete()
 }
 
+/// Closed from the sleep wipe until the reloaded page has loaded: the old page may still call
+/// `session_store` (a late `persistSession`) between the keychain clear and the reload taking effect.
+#[derive(Default)]
+pub struct SessionGate(AtomicBool);
+
+impl SessionGate {
+    pub fn close(&self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+
+    pub fn open(&self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+
+    fn is_closed(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+/// Closes the gate before it clears, so no store lands between the two.
+pub fn wipe_and_close(gate: &SessionGate, slot: &impl SecretSlot) -> Result<(), String> {
+    gate.close();
+    clear_any(slot)
+}
+
+pub fn store_through(
+    gate: &SessionGate,
+    slot: &impl SecretSlot,
+    profile_id: &str,
+    bundle: &str,
+) -> Result<(), String> {
+    if gate.is_closed() {
+        return Err("the vault is locking".into());
+    }
+    store(slot, profile_id, bundle)
+}
+
 #[tauri::command]
-pub fn session_store(profile_id: String, bundle: String) -> Result<(), String> {
-    store(&Keychain, &profile_id, &bundle)
+pub fn session_store(
+    gate: tauri::State<'_, SessionGate>,
+    profile_id: String,
+    bundle: String,
+) -> Result<(), String> {
+    store_through(&gate, &Keychain, &profile_id, &bundle)
 }
 
 #[tauri::command]
@@ -193,6 +235,19 @@ mod tests {
         store(&slot, "p-alice", BUNDLE).unwrap();
         clear_any(&slot).unwrap();
         assert_eq!(slot.read().unwrap(), None);
+    }
+
+    #[test]
+    fn a_late_store_after_the_sleep_wipe_leaves_the_item_empty() {
+        let slot = Memory::default();
+        let gate = SessionGate::default();
+        store_through(&gate, &slot, "p-alice", BUNDLE).unwrap();
+        wipe_and_close(&gate, &slot).unwrap();
+        assert!(store_through(&gate, &slot, "p-alice", BUNDLE).is_err());
+        assert_eq!(slot.read().unwrap(), None);
+        gate.open();
+        store_through(&gate, &slot, "p-alice", BUNDLE).unwrap();
+        assert_eq!(load(&slot, "p-alice").unwrap().as_deref(), Some(BUNDLE));
     }
 
     #[test]

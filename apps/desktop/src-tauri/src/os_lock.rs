@@ -6,7 +6,7 @@ use std::{ptr::NonNull, rc::Rc};
 use block2::RcBlock;
 use objc2::{rc::Retained, Message};
 use objc2_app_kit::{
-    NSWorkspace, NSWorkspaceScreensDidSleepNotification,
+    NSPasteboard, NSWorkspace, NSWorkspaceScreensDidSleepNotification,
     NSWorkspaceSessionDidResignActiveNotification, NSWorkspaceWillSleepNotification,
 };
 use objc2_foundation::{
@@ -78,6 +78,28 @@ impl OsEvent {
     }
 }
 
+/// Empties the general pasteboard. Lutrel cannot tell its own copy from another app's (the page copies
+/// through the web clipboard API), so whatever is on it goes.
+pub fn clear_clipboard() {
+    clear_pasteboard(&GeneralPasteboard);
+}
+
+trait Pasteboard {
+    fn clear(&self);
+}
+
+struct GeneralPasteboard;
+
+impl Pasteboard for GeneralPasteboard {
+    fn clear(&self) {
+        NSPasteboard::generalPasteboard().clearContents();
+    }
+}
+
+fn clear_pasteboard(pasteboard: &impl Pasteboard) {
+    pasteboard.clear();
+}
+
 /// Call on the main thread: every notification arrives on its run loop.
 pub fn on_os_lock(lock: impl Fn(Lock) + 'static) {
     let lock = Rc::new(lock);
@@ -109,6 +131,19 @@ pub fn on_os_lock(lock: impl Fn(Lock) + 'static) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clearing_empties_the_pasteboard() {
+        struct Fake(std::cell::RefCell<Option<String>>);
+        impl Pasteboard for Fake {
+            fn clear(&self) {
+                *self.0.borrow_mut() = None;
+            }
+        }
+        let board = Fake(std::cell::RefCell::new(Some("secret".into())));
+        clear_pasteboard(&board);
+        assert_eq!(*board.0.borrow(), None);
+    }
 
     #[test]
     fn only_sleep_reloads_from_rust() {

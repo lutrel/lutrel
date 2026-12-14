@@ -17,7 +17,7 @@ use databases::{db_close, db_delete, db_exists, db_query, Databases};
 #[cfg(target_os = "macos")]
 use lutrel_desktop::native_messaging;
 use quick_access::{open_url, QuickAccess};
-use session_keychain::{session_clear, session_load, session_store, Keychain};
+use session_keychain::{session_clear, session_load, session_store, Keychain, SessionGate};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tauri::{
@@ -135,11 +135,14 @@ fn lock_vault(app: &AppHandle) {
 
 /// Before the Mac sleeps: the reload ends the page that holds the keys at once, where the page's own lock
 /// may run only after wake. The reloaded page finds no keychain session and shows the unlock screen.
+/// The session gate stays closed until that page has loaded (`on_page_load`).
 #[cfg(target_os = "macos")]
 fn wipe_before_sleep(app: &AppHandle) {
-    if let Err(e) = session_keychain::clear_any(&Keychain) {
+    if let Err(e) = session_keychain::wipe_and_close(&app.state::<SessionGate>(), &Keychain) {
         eprintln!("clearing the keychain session failed: {e}");
     }
+    // The page's pending auto-clear dies with the reload, so a copied secret would outlive it.
+    os_lock::clear_clipboard();
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         if let Err(e) = window.reload() {
             eprintln!("reloading before sleep failed: {e}");
@@ -204,6 +207,11 @@ fn main() {
         ])
         .on_page_load(|webview, payload| {
             // A reload or navigation ends the page that held the connections (every lock reloads).
+            if payload.event() == PageLoadEvent::Finished {
+                if let Some(gate) = webview.try_state::<SessionGate>() {
+                    gate.open();
+                }
+            }
             if payload.event() == PageLoadEvent::Started {
                 updates::restart_if_pending(webview.app_handle());
                 if webview.label() == MAIN_WINDOW {
@@ -218,6 +226,7 @@ fn main() {
         })
         .setup(|app| {
             app.manage(QuitGate::default());
+            app.manage(SessionGate::default());
             app.manage(QuickAccess::default());
             // Another app may hold the shortcut already: the app runs on without quick access.
             if let Err(e) = app.global_shortcut().register(quick_access::shortcut()) {

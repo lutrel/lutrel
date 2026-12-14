@@ -187,7 +187,12 @@ extension's channel to the app; framing, messages, registration and the caller c
 - Sleep (`NSWorkspaceWillSleepNotification`) does not wait for the page: a suspended page may run its lock only
   after wake. `wipe_before_sleep` drops the keychain session and reloads the webview at once, so the page holding
   the keys is gone before the Mac sleeps; the new page finds no session and shows the unlock screen. The page's
-  own lock steps are skipped: the server session is not ended (it expires) and a pending clipboard clear is lost.
+  own lock steps are skipped. The clipboard is cleared in Rust (`os_lock::clear_clipboard`, unconditionally: the
+  page copies through the web clipboard API, so Rust cannot tell a Lutrel copy from another app's). The server session
+  is not ended, by decision: sleep must stay instant and offline-safe, and the session expires on its own (threat
+  model, Desktop login bundle). The keychain clear is atomic against the old page: `wipe_and_close` closes a
+  `SessionGate` that makes `session_store` refuse (a late `persistSession` after a 401) until the reloaded page
+  has loaded.
 - Quit (tray or Cmd+Q, `RunEvent::ExitRequested`) does not exit at once: `request_quit` dispatches
   `lutrel:desktop-quit` (`DESKTOP_QUIT_EVENT`, drift fails the config test). The web app (`useDesktopQuit`, mounted in
   `VaultLock`, locked or not) runs `flushClipboardClear` (clears a copied secret only while the clipboard still holds
