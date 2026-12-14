@@ -14,7 +14,14 @@ describe("createManifest", () => {
       version: "1.2.3",
       minimum_chrome_version: "130",
       background: { service_worker: ENTRY.background, type: "module" },
-      permissions: ["offscreen", "storage", "alarms", "activeTab", "clipboardWrite"],
+      permissions: [
+        "offscreen",
+        "storage",
+        "alarms",
+        "activeTab",
+        "clipboardWrite",
+        "nativeMessaging",
+      ],
     });
     expect(manifest).not.toHaveProperty("browser_specific_settings");
   });
@@ -25,7 +32,7 @@ describe("createManifest", () => {
       manifest_version: 3,
       version: "1.2.3",
       background: { scripts: [ENTRY.background], type: "module" },
-      permissions: ["storage", "alarms", "activeTab", "clipboardWrite"],
+      permissions: ["storage", "alarms", "activeTab", "clipboardWrite", "nativeMessaging"],
       browser_specific_settings: { gecko: { id: expect.any(String) } },
     });
     expect(manifest.background).not.toHaveProperty("service_worker");

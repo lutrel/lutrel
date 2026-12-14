@@ -132,7 +132,8 @@ the shared secret with the extension key's X25519 form (Ed25519 to Montgomery), 
 never logs it; the app wipes its copy after sealing, with the ephemeral secret and the shared point. Not wiped:
 the copies of the ephemeral secret that curve25519-dalek takes by value and keeps in its own stack frames while it
 multiplies; they live for that call only, in the app's process. `src/native_messaging/extension.rs` is the
-extension's side as the tests drive it, the reference for PB-100's.
+extension's side as the tests drive it; the extension's own is `apps/extension/src/background/desktop.ts` on
+`@repo/crypto` `native-pairing.ts` (`apps/extension/CLAUDE.md`, Desktop app unlock).
 
 One key signs and decrypts: the extension keeps one key pair per browser profile, as the decision asks; converting
 Ed25519 to X25519 is the usual way (libsodium, age) and the two uses never share a message format.

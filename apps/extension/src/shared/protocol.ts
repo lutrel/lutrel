@@ -100,6 +100,34 @@ export type SaveOffer =
   | { kind: "update"; recordId: string; title: string }
   | { kind: "choose"; logins: SaveChoice[] };
 
+/**
+ * The desktop app link as the popup sees it. `available`: the app's native messaging host answers
+ * (the app is installed); `code`: a pairing waits for the user to type it into the app;
+ * `outcome`: how the last pairing ended, told once.
+ */
+export type DesktopStatus = {
+  available: boolean;
+  paired: boolean;
+  code?: string;
+  outcome?: DesktopPairingOutcome;
+};
+
+/**
+ * `locked`: the app has no open vault (or isn't running); `busy`: another pairing runs there;
+ * `timeout`: the app didn't answer in time; `unavailable`: the host didn't answer.
+ */
+export type DesktopPairingOutcome =
+  | "paired"
+  | "refused"
+  | "locked"
+  | "busy"
+  | "timeout"
+  | "unavailable"
+  | "failed";
+
+/** Why an unlock through the desktop app didn't open the vault; `not_paired` dropped the pairing. */
+export type DesktopUnlockError = "locked" | "not_paired" | "unavailable" | "failed";
+
 /** A save offer as the popup and the save prompt show it: never the password. */
 export type SaveOfferView = SaveOffer & { host: string; username: string };
 
@@ -132,7 +160,12 @@ export type PopupRequest =
       publicKey?: string;
       algorithm?: number;
     }
-  | { type: "removeBiometric" };
+  | { type: "removeBiometric" }
+  | { type: "desktopStatus" }
+  | { type: "desktopPair" }
+  | { type: "desktopPairCancel" }
+  | { type: "desktopUnlock"; profileId: string }
+  | { type: "desktopForget" };
 
 export type PopupReply = {
   status: VaultStatus;
@@ -148,6 +181,9 @@ export type PopupReply = {
   saved?: boolean;
   /** A `biometricPrompt`'s answer; missing for a profile without an enrollment. */
   biometricPrompt?: BiometricPrompt;
+  /** The desktop app link, for its requests (`desktop*`). */
+  desktop?: DesktopStatus;
+  desktopError?: DesktopUnlockError;
 };
 
 /**
@@ -256,6 +292,11 @@ const POPUP_REQUEST_FIELDS: Record<PopupRequest["type"], FieldChecks> = {
     algorithm: isOptionalNumber,
   },
   removeBiometric: {},
+  desktopStatus: {},
+  desktopPair: {},
+  desktopPairCancel: {},
+  desktopUnlock: { profileId: isString },
+  desktopForget: {},
 };
 
 /** A request of one of the table's types, with exactly its fields. */

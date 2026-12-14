@@ -3,7 +3,13 @@
 import { ENTRY } from "../shared/entry";
 import { type HostReply, isHostReply } from "../shared/protocol";
 import { createBackground, type HostLink } from "./controller";
-import { AUTO_LOCK_MS, CLIPBOARD_CLEAR_MS, chromeBackgroundApi, listen } from "./runtime";
+import {
+  AUTO_LOCK_MS,
+  CLIPBOARD_CLEAR_MS,
+  chromeBackgroundApi,
+  chromeDesktop,
+  listen,
+} from "./runtime";
 
 let creating: Promise<void> | null = null;
 
@@ -34,4 +40,12 @@ const offscreenHost: HostLink = {
   },
 };
 
-listen(createBackground(chromeBackgroundApi(), offscreenHost, AUTO_LOCK_MS, CLIPBOARD_CLEAR_MS));
+listen(
+  createBackground(
+    chromeBackgroundApi(),
+    offscreenHost,
+    AUTO_LOCK_MS,
+    CLIPBOARD_CLEAR_MS,
+    chromeDesktop(),
+  ),
+);

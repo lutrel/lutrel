@@ -15,8 +15,8 @@ export const ICON_SIZES = [16, 32, 48, 128];
 const ICONS = Object.fromEntries(ICON_SIZES.map((size) => [size, `icons/${size}.png`]));
 
 // activeTab: the popup reads the current tab's URL; clipboardWrite: the vault host clears a copied
-// password without focus.
-const PERMISSIONS = ["storage", "alarms", "activeTab", "clipboardWrite"];
+// password without focus; nativeMessaging: the desktop app's unlock (runtime.connectNative).
+const PERMISSIONS = ["storage", "alarms", "activeTab", "clipboardWrite", "nativeMessaging"];
 
 const WEB_PAGES = ["https://*/*", "http://*/*"];
 

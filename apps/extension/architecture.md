@@ -53,10 +53,10 @@ apps/extension/
 
 | Folder | Runs in | What it does |
 | --- | --- | --- |
-| `background/` | Chrome service worker / Firefox event page | `index.ts` (Chrome entry), `event-page.ts` (Firefox entry), `controller.ts` (`createBackground`: request handling, one at a time, auto-lock, pending login, clipboard clear), `runtime.ts` (browser API wrapper), `frames.ts` (frame/sender checks, menu tokens) |
+| `background/` | Chrome service worker / Firefox event page | `index.ts` (Chrome entry), `event-page.ts` (Firefox entry), `controller.ts` (`createBackground`: request handling, one at a time, auto-lock, pending login, clipboard clear), `runtime.ts` (browser API wrapper), `frames.ts` (frame/sender checks, menu tokens), `desktop.ts` (desktop app pairing and unlock over native messaging), `pairing-store.ts` (its key, IndexedDB) |
 | `host/` | Offscreen doc (Chrome) / event page (Firefox) | `VaultHost.tsx` (headless providers), `start-host.tsx`, `host-api.ts` (request handler: sign in, unlock, logins, credentials, TOTP), `logins.ts` (list/match), `save-login.ts` (save/update offer), `biometric.ts`, `clipboard.ts`, `first-sync.ts`, `unlocked-report.ts` |
 | `offscreen/` | Chrome only | HTML + `main.ts` that start the host |
-| `popup/` | Toolbar popup | React UI: `Popup.tsx` (shell), `UnlockView`, `LoginsView`, `PendingLogin`, `GeneratorView`, `AppearanceView`, `BiometricView`; `vault-client.ts` (`askBackground`), `clipboard.ts`, `biometric.ts`, `page.ts` (tab/permissions) |
+| `popup/` | Toolbar popup | React UI: `Popup.tsx` (shell), `UnlockView`, `LoginsView`, `PendingLogin`, `GeneratorView`, `AppearanceView`, `BiometricView`, `DesktopView` (desktop app unlock and pairing); `vault-client.ts` (`askBackground`), `clipboard.ts`, `biometric.ts`, `page.ts` (tab/permissions) |
 | `menu/` | Iframe in web pages | Inline login menu under a login field (`Menu.tsx`) |
 | `save/` | Iframe in the top page | "Save/update login" prompt (`SavePrompt.tsx`) |
 | `content/` | Every http(s) frame | `index.ts` (entry), `fields.ts` (login field detection), `inline-menu.ts` (menu iframe + placement), `capture.ts` (submitted logins), `save-prompt.ts`, `fill.ts` (fill login/TOTP), `frame.ts` (iframe styling, shown-and-unobscured check) |
@@ -72,6 +72,7 @@ Tests sit next to the code as `*.test.ts(x)`.
 | Change what the vault answers (logins, TOTP, credentials) | `host/host-api.ts`, `host/logins.ts` |
 | Change unlock, lock, auto-lock | `background/controller.ts`, `host/VaultHost.tsx` |
 | Change Touch ID unlock | `popup/biometric.ts`, `popup/BiometricView.tsx`, `host/biometric.ts` |
+| Change the desktop app unlock | `background/desktop.ts`, `popup/DesktopView.tsx`, `@repo/crypto` `native-pairing.ts` |
 | Change the popup UI | `popup/*View.tsx`, styled with `@repo/ui` |
 | Change which fields get the inline menu | `content/fields.ts`, `content/inline-menu.ts`, `menu/Menu.tsx` |
 | Change how a page is filled | `content/fill.ts` |

@@ -64,6 +64,11 @@ describe("isPopupRequest", () => {
       algorithm: -7,
     },
     { type: "removeBiometric" },
+    { type: "desktopStatus" },
+    { type: "desktopPair" },
+    { type: "desktopPairCancel" },
+    { type: "desktopUnlock", profileId: "p1" },
+    { type: "desktopForget" },
   ])("accepts %o", (request) => {
     expect(isPopupRequest(request)).toBe(true);
   });
@@ -119,6 +124,11 @@ describe("isPopupRequest", () => {
     ["a host-only save offer", { type: "saveOffer", login: { origin: "https://a.example" } }],
     ["a host-only save", { type: "saveLogin", login: { origin: "https://a.example" } }],
     ["a save naming its own origin", { type: "savePending", origin: "https://a.example" }],
+    ["a desktop unlock without its profile", { type: "desktopUnlock" }],
+    [
+      "a desktop unlock carrying a bundle",
+      { type: "desktopUnlock", profileId: "p1", bundle: { accountKeyB64: "a2V5" } },
+    ],
     ["no type", {}],
     ["not an object", "status"],
   ])("rejects %s", (_, request) => {

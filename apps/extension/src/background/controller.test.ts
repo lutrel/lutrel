@@ -26,6 +26,7 @@ import {
   PENDING_LOGIN_ALARM,
   PENDING_LOGIN_MS,
 } from "./controller";
+import type { Desktop, DesktopUnlockResult } from "./desktop";
 import type { LoginFrame } from "./frames";
 
 const AUTO_LOCK_MS = 15 * 60_000;
@@ -205,14 +206,34 @@ function fakeHost() {
   return { link, state, calls };
 }
 
+/** The desktop app link, paired; `result`: what its next unlock gives. */
+function fakeDesktop() {
+  const state = {
+    paired: true,
+    result: { bundle: UNLOCKED.bundle } as DesktopUnlockResult,
+  };
+  const link: Desktop = {
+    status: async () => ({ available: true, paired: state.paired }),
+    pair: async () => ({ available: true, paired: false, code: "123456" }),
+    cancelPairing: () => {},
+    unlock: async () => state.result,
+    forget: async () => {
+      state.paired = false;
+    },
+  };
+  return { link, state };
+}
+
 let env: ReturnType<typeof fakeApi>;
 let host: ReturnType<typeof fakeHost>;
+let desktop: ReturnType<typeof fakeDesktop>;
 let background: ReturnType<typeof createBackground>;
 
 beforeEach(() => {
   env = fakeApi();
   host = fakeHost();
-  background = createBackground(env.api, host.link, AUTO_LOCK_MS, CLIPBOARD_CLEAR_MS);
+  desktop = fakeDesktop();
+  background = createBackground(env.api, host.link, AUTO_LOCK_MS, CLIPBOARD_CLEAR_MS, desktop.link);
 });
 
 /** The menu or save prompt iframe a request comes from: its tab, and its own frame. */
@@ -279,7 +300,13 @@ describe("background", () => {
     await unlock();
     host.state.running = false;
     host.state.unlocked = null;
-    const restarted = createBackground(env.api, host.link, AUTO_LOCK_MS, CLIPBOARD_CLEAR_MS);
+    const restarted = createBackground(
+      env.api,
+      host.link,
+      AUTO_LOCK_MS,
+      CLIPBOARD_CLEAR_MS,
+      desktop.link,
+    );
 
     expect((await restarted.handlePopup({ type: "status" })).status.unlocked).toBe(true);
   });
@@ -299,6 +326,7 @@ describe("background", () => {
       link,
       AUTO_LOCK_MS,
       CLIPBOARD_CLEAR_MS,
+      desktop.link,
     ).handlePopup({
       type: "status",
     });
@@ -397,7 +425,13 @@ describe("background", () => {
         return { status: open, unlocked: other, seq: host.state.seq - 1 };
       },
     };
-    background = createBackground(env.api, switching, AUTO_LOCK_MS, CLIPBOARD_CLEAR_MS);
+    background = createBackground(
+      env.api,
+      switching,
+      AUTO_LOCK_MS,
+      CLIPBOARD_CLEAR_MS,
+      desktop.link,
+    );
 
     await background.handlePopup({ type: "unlock", profileId: "p2", password: "right" });
     await Promise.all(reports);
@@ -425,7 +459,7 @@ describe("background", () => {
         return await host.link.call(request);
       },
     };
-    const serial = createBackground(env.api, slow, AUTO_LOCK_MS, CLIPBOARD_CLEAR_MS);
+    const serial = createBackground(env.api, slow, AUTO_LOCK_MS, CLIPBOARD_CLEAR_MS, desktop.link);
     await Promise.all([
       serial.handlePopup({ type: "unlock", profileId: "p1", password: "right" }),
       serial.handlePopup({ type: "status" }),
@@ -468,7 +502,13 @@ describe("logins and the clipboard", () => {
         return await host.link.call(request);
       },
     };
-    background = createBackground(env.api, watching, AUTO_LOCK_MS, CLIPBOARD_CLEAR_MS);
+    background = createBackground(
+      env.api,
+      watching,
+      AUTO_LOCK_MS,
+      CLIPBOARD_CLEAR_MS,
+      desktop.link,
+    );
 
     await background.handlePopup({ type: "credentials", recordId: "r1", purpose: "copyPassword" });
 
@@ -494,7 +534,13 @@ describe("logins and the clipboard", () => {
         return await host.link.call(request);
       },
     };
-    background = createBackground(env.api, watching, AUTO_LOCK_MS, CLIPBOARD_CLEAR_MS);
+    background = createBackground(
+      env.api,
+      watching,
+      AUTO_LOCK_MS,
+      CLIPBOARD_CLEAR_MS,
+      desktop.link,
+    );
 
     expect(await background.handlePopup({ type: "totp", recordId: "r1", purpose: "copy" })).toEqual(
       { status: open, totp: { code: "123456", expiresIn: 12 } },
@@ -1513,5 +1559,69 @@ describe("passkey sign-in requests", () => {
       { target: "content", passkeyResult: { token, result: { native: true } } },
       { target: "content", passkeyResult: { token: second, result: { error: "NotAllowedError" } } },
     ]);
+  });
+});
+
+describe("unlock through the desktop app", () => {
+  it("opens the profile with the app's bundle and keeps it like a password unlock, never in the reply", async () => {
+    const reply = await background.handlePopup({ type: "desktopUnlock", profileId: "p1" });
+
+    expect(reply).toEqual({ status: open, desktop: { available: true, paired: true } });
+    expect(JSON.stringify(reply)).not.toContain(UNLOCKED.bundle.accountKeyB64);
+    expect(host.calls).toContainEqual({ type: "restore", unlocked: UNLOCKED });
+    expect(env.session.get("unlocked")).toEqual({
+      unlocked: UNLOCKED,
+      lockAt: 1_000 + AUTO_LOCK_MS,
+    });
+    expect(env.alarms.get(AUTO_LOCK_ALARM)).toBe(1_000 + AUTO_LOCK_MS);
+  });
+
+  it("stays locked and says why when the app doesn't unlock", async () => {
+    desktop.state.result = { error: "locked" };
+    expect(await background.handlePopup({ type: "desktopUnlock", profileId: "p1" })).toEqual({
+      status: locked,
+      desktop: { available: true, paired: true },
+      desktopError: "locked",
+    });
+
+    desktop.state.paired = false;
+    desktop.state.result = { error: "not_paired" };
+    const reply = await background.handlePopup({ type: "desktopUnlock", profileId: "p1" });
+    expect(reply.desktopError).toBe("not_paired");
+    expect(reply.desktop?.paired).toBe(false);
+    expect(env.session.has("unlocked")).toBe(false);
+    expect(host.calls.some((call) => call.type === "restore")).toBe(false);
+  });
+
+  it("fails when the bundle doesn't open the profile", async () => {
+    const refusing: HostLink = {
+      ...host.link,
+      call: async (request) =>
+        request.type === "restore"
+          ? { status: locked, unlocked: null, seq: 0 }
+          : await host.link.call(request),
+    };
+    background = createBackground(
+      env.api,
+      refusing,
+      AUTO_LOCK_MS,
+      CLIPBOARD_CLEAR_MS,
+      desktop.link,
+    );
+    const reply = await background.handlePopup({ type: "desktopUnlock", profileId: "p1" });
+    expect(reply.desktopError).toBe("failed");
+    expect(env.session.has("unlocked")).toBe(false);
+  });
+
+  it("answers the pairing and forget requests from the link, asking the host only for the status", async () => {
+    expect(await background.handlePopup({ type: "desktopPair" })).toEqual({
+      status: locked,
+      desktop: { available: true, paired: false, code: "123456" },
+    });
+    expect(await background.handlePopup({ type: "desktopForget" })).toEqual({
+      status: locked,
+      desktop: { available: true, paired: false },
+    });
+    expect(host.calls.map((call) => call.type)).toEqual(["status", "status"]);
   });
 });

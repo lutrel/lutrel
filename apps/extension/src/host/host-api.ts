@@ -284,6 +284,11 @@ export function createHostApi(deps: HostDeps) {
       case "pendingLogin":
       case "savePending":
       case "dismissPending":
+      case "desktopStatus":
+      case "desktopPair":
+      case "desktopPairCancel":
+      case "desktopUnlock":
+      case "desktopForget":
         return await reply();
       case "biometricPrompt": {
         // Picking a profile needs a locked vault; an open one has nothing to prompt for.

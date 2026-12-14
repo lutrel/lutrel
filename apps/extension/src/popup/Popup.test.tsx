@@ -11,6 +11,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
+  DesktopStatus,
+  DesktopUnlockError,
   FillReply,
   LoginItem,
   PopupReply,
@@ -19,6 +21,7 @@ import type {
   VaultStatus,
 } from "../shared/protocol";
 import { RELEASE_ORIGINS, verifyWebApp } from "../shared/web-verify";
+import { DESKTOP_POLL_MS } from "./DesktopView";
 import { SYNC_POLL_MS } from "./LoginsView";
 import { Popup } from "./Popup";
 import { askBackground } from "./vault-client";
@@ -70,6 +73,9 @@ let permitted: boolean;
 let tabUrl: string;
 let fillReply: FillReply;
 let pending: SaveOfferView | undefined;
+/** The desktop app link as the background reports it; `unlock`: what its next unlock answers. */
+let desktop: DesktopStatus;
+let desktopUnlock: DesktopUnlockError | undefined;
 /** The device login the host starts for a Touch ID prompt, and whether it asks for a code. */
 let deviceLogin: { challenge: string; twoFactor: boolean } | undefined;
 let root: Root;
@@ -118,6 +124,28 @@ function answer(request: PopupRequest): PopupReply {
       status = rest;
       return { status };
     }
+    case "desktopStatus": {
+      const reply = { status, desktop };
+      const { outcome: _, ...rest } = desktop;
+      desktop = rest;
+      return reply;
+    }
+    case "desktopPair":
+      desktop = { ...desktop, code: "042137" };
+      return { status, desktop };
+    case "desktopPairCancel":
+      desktop = { available: desktop.available, paired: false };
+      return { status, desktop };
+    case "desktopForget":
+      desktop = { ...desktop, paired: false };
+      return { status, desktop };
+    case "desktopUnlock":
+      if (desktopUnlock) {
+        if (desktopUnlock === "not_paired") desktop = { ...desktop, paired: false };
+        return { status, desktop, desktopError: desktopUnlock };
+      }
+      status = open;
+      return { status, desktop };
     case "unlock":
       if (request.secondFactorCode !== "123456")
         return {
@@ -141,6 +169,8 @@ beforeEach(() => {
   fillReply = { filled: true };
   pending = undefined;
   deviceLogin = undefined;
+  desktop = { available: false, paired: false };
+  desktopUnlock = undefined;
   vi.mocked(askBackground).mockImplementation(async (request) => {
     requests.push(request);
     steps.push(step(request));
@@ -572,6 +602,88 @@ describe("unlock", () => {
       secondFactorCode: "123456",
     });
     expect(container.querySelector("input[type=search]")).not.toBeNull();
+  });
+});
+
+describe("desktop app", () => {
+  const desktopButton = () =>
+    [...container.querySelectorAll("button")].find(
+      (el) => el.textContent === "Unlock with desktop app",
+    );
+
+  it("offers no desktop unlock when the app's host doesn't answer", async () => {
+    status = locked;
+    await render();
+    expect(requests).toContainEqual({ type: "desktopStatus" });
+    expect(desktopButton()).toBeUndefined();
+  });
+
+  it("unlocks a paired browser through the app", async () => {
+    status = locked;
+    desktop = { available: true, paired: true };
+    await render();
+    await click(desktopButton()!);
+    expect(requests).toContainEqual({ type: "desktopUnlock", profileId: "p1" });
+    expect(container.querySelector("input[type=search]")).not.toBeNull();
+  });
+
+  it("says the app is locked and keeps the password, and pairs again once the app forgot it", async () => {
+    status = locked;
+    desktop = { available: true, paired: true };
+    desktopUnlock = "locked";
+    await render();
+    await click(desktopButton()!);
+    expect(container.textContent).toContain("The desktop app is locked.");
+    expect(button("Unlock")).toBeTruthy();
+
+    desktopUnlock = "not_paired";
+    await click(desktopButton()!);
+    expect(container.textContent).toContain("The desktop app no longer knows this browser.");
+    await click(desktopButton()!);
+    expect(requests.at(-1)).toEqual({ type: "desktopPair" });
+  });
+
+  it("pairs on first use: shows the code, waits for the app, then unlocks", async () => {
+    status = locked;
+    desktop = { available: true, paired: false };
+    await render();
+    await click(desktopButton()!);
+    expect(container.querySelector("[aria-label='Pairing code']")?.textContent).toBe("042137");
+
+    desktop = { available: true, paired: true, outcome: "paired" };
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, DESKTOP_POLL_MS + 50));
+    });
+    await settle();
+    expect(requests).toContainEqual({ type: "desktopUnlock", profileId: "p1" });
+    expect(container.querySelector("input[type=search]")).not.toBeNull();
+  });
+
+  it("cancels a pairing", async () => {
+    status = locked;
+    desktop = { available: true, paired: false };
+    await render();
+    await click(desktopButton()!);
+    await click(button("Cancel pairing"));
+    expect(requests.at(-1)).toEqual({ type: "desktopPairCancel" });
+    expect(container.querySelector("[aria-label='Pairing code']")).toBeNull();
+    expect(desktopButton()).toBeDefined();
+  });
+
+  it("says why a pairing failed", async () => {
+    status = locked;
+    desktop = { available: true, paired: false, outcome: "refused" };
+    await render();
+    expect(container.textContent).toContain("didn't confirm the pairing");
+  });
+
+  it("forgets the pairing from the settings", async () => {
+    desktop = { available: true, paired: true };
+    await render();
+    await click(button("Desktop app"));
+    await click(button("Forget desktop pairing"));
+    expect(requests.at(-1)).toEqual({ type: "desktopForget" });
+    expect(container.textContent).toContain("Not paired.");
   });
 });
 

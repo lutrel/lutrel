@@ -6,6 +6,7 @@ import { type FormEvent, useId, useState } from "react";
 import type { PopupReply, ProfileSummary, SignInError } from "../shared/protocol";
 import { BiometricUnlockButton } from "./BiometricView";
 import { relyingParty } from "./biometric";
+import { DesktopUnlockButton } from "./DesktopView";
 import { IconButton } from "./IconButton";
 import type { Send } from "./Popup";
 import { asksForCode, SIGN_IN_ERRORS } from "./sign-in-errors";
@@ -42,12 +43,15 @@ function OpenForm({
   send,
   autoFocus,
   biometric,
+  desktop,
 }: {
   profile?: ProfileSummary;
   send: Send;
   autoFocus: boolean;
   /** The profile has a Touch ID unlock. */
   biometric?: boolean;
+  /** Offer the unlock through the desktop app (the active profile). */
+  desktop?: boolean;
 }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -119,6 +123,7 @@ function OpenForm({
           onSecondFactor={settle}
         />
       )}
+      {profile && desktop && <DesktopUnlockButton profileId={profile.profileId} send={send} />}
     </form>
   );
 }
@@ -159,6 +164,7 @@ export function UnlockView({
             relyingParty() !== null &&
             !touchIdBlocked
           }
+          desktop={profile.profileId === activeProfileId}
         />
       ))}
       {signingIn ? (

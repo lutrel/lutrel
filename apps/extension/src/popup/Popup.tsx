@@ -8,6 +8,7 @@ import type { PopupReply, PopupRequest } from "../shared/protocol";
 import { AppearanceView } from "./AppearanceView";
 import { BiometricView, BiometricWindow } from "./BiometricView";
 import { biometricActionOf } from "./biometric";
+import { DesktopView } from "./DesktopView";
 import { GeneratorView } from "./GeneratorView";
 import { LoginsView } from "./LoginsView";
 import { UnlockView } from "./UnlockView";
@@ -20,7 +21,9 @@ export type Send = (request: PopupRequest) => Promise<PopupReply | undefined>;
 export function Popup() {
   const [reply, setReply] = useState<PopupReply | null>(null);
   const [failed, setFailed] = useState(false);
-  const [view, setView] = useState<"main" | "generator" | "appearance" | "biometric">("main");
+  const [view, setView] = useState<"main" | "generator" | "appearance" | "biometric" | "desktop">(
+    "main",
+  );
   const [biometricAction] = useState(() => biometricActionOf(window.location.hash));
   const webMismatch = useWebAppMismatch();
   const back = () => setView("main");
@@ -87,6 +90,8 @@ export function Popup() {
         <GeneratorView send={send} onBack={back} />
       ) : view === "biometric" ? (
         <BiometricView status={reply.status} send={send} onBack={back} />
+      ) : view === "desktop" ? (
+        <DesktopView send={send} onBack={back} />
       ) : (
         <LoginsView
           status={reply.status}
@@ -94,6 +99,7 @@ export function Popup() {
           onGenerate={() => setView("generator")}
           onAppearance={openAppearance}
           onBiometric={() => setView("biometric")}
+          onDesktop={() => setView("desktop")}
         />
       )}
     </PreferencesProvider>

@@ -1,6 +1,7 @@
 import type {
   CapturedLogin,
   Credentials,
+  DesktopUnlockError,
   FillMessage,
   FramedPage,
   FrameShownMessage,
@@ -39,6 +40,7 @@ import type {
   PasskeyGetRequest,
   PasskeyResult,
 } from "../shared/webauthn-bridge";
+import type { Desktop } from "./desktop";
 import { type FramedPageSender, type LoginFrame, onCapturedSite } from "./frames";
 import { passkeyGetRpId, passkeyRequestRpId } from "./passkey-request";
 
@@ -196,6 +198,12 @@ const PENDING_REQUESTS = new Set<PopupRequest["type"]>([
   "dismissPending",
 ]);
 
+type DesktopRequest = Extract<PopupRequest, { type: `desktop${string}` }>;
+
+function isDesktopRequest(request: PopupRequest): request is DesktopRequest {
+  return request.type.startsWith("desktop");
+}
+
 /** A request that puts a secret on the clipboard: a password or a TOTP code from the host, or a generated password. */
 function copiesSecret(request: PopupRequest): boolean {
   if (request.type === "credentials") return request.purpose === "copyPassword";
@@ -210,7 +218,8 @@ function copiesSecret(request: PopupRequest): boolean {
 function forHost(request: PopupRequest): HostRequest {
   return request.type === "lock" ||
     request.type === "armClipboardClear" ||
-    PENDING_REQUESTS.has(request.type)
+    PENDING_REQUESTS.has(request.type) ||
+    isDesktopRequest(request)
     ? { type: "status" }
     : request;
 }
@@ -252,13 +261,15 @@ export type Background = ReturnType<typeof createBackground>;
  * The background's state: the unlocked vault lives in the host's memory and, so a host or a
  * background that was stopped can come back unlocked, in `storage.session` (memory only, gone with
  * the browser). Locks `autoLockMs` after the popup was last used, and clears a copied secret from
- * the clipboard `clipboardClearMs` after the copy. See apps/extension/CLAUDE.md.
+ * the clipboard `clipboardClearMs` after the copy. `desktop`: the link to the desktop app, which
+ * unlocks with its login bundle. See apps/extension/CLAUDE.md.
  */
 export function createBackground(
   api: BackgroundApi,
   host: HostLink,
   autoLockMs: number,
   clipboardClearMs: number,
+  desktop: Desktop,
 ) {
   // One at a time: a lock must not interleave with an unlock writing its state.
   let queue: Promise<unknown> = Promise.resolve();
@@ -384,6 +395,31 @@ export function createBackground(
     if (stored && stored.lockAt <= api.now()) await lock();
   }
 
+  /**
+   * Opens the profile with the login bundle the desktop app sent, as a restore does: the bundle
+   * goes from the desktop link to the host and `storage.session`, never to the popup.
+   */
+  async function unlockThroughDesktop(profileId: string): Promise<DesktopUnlockError | undefined> {
+    const result = await desktop.unlock();
+    if ("error" in result) return result.error;
+    const reply = await host.call({
+      type: "restore",
+      unlocked: { profileId, bundle: result.bundle },
+    });
+    seen(reply);
+    return reply.unlocked?.profileId === profileId ? undefined : "failed";
+  }
+
+  async function handleDesktop(request: DesktopRequest): Promise<Partial<PopupReply>> {
+    let desktopError: DesktopUnlockError | undefined;
+    if (request.type === "desktopPair") return { desktop: await desktop.pair() };
+    if (request.type === "desktopPairCancel") desktop.cancelPairing();
+    if (request.type === "desktopForget") await desktop.forget();
+    if (request.type === "desktopUnlock")
+      desktopError = await unlockThroughDesktop(request.profileId);
+    return { desktop: await desktop.status(), ...(desktopError && { desktopError }) };
+  }
+
   async function handlePopup(request: PopupRequest): Promise<PopupReply> {
     return await serial(async () => {
       // A missed alarm (the browser slept) must not leave the vault open.
@@ -391,13 +427,14 @@ export function createBackground(
       if (request.type === "lock") await lock();
       if (copiesSecret(request)) await armClipboardClear();
       await readyHost();
+      const desktopReply = isDesktopRequest(request) ? await handleDesktop(request) : undefined;
       const reply = await host.call(forHost(request));
       seen(reply);
       // Every popup request is activity: it restarts the auto-lock timer.
       await keep(reply.unlocked);
       if (reply.unlocked && PENDING_REQUESTS.has(request.type))
         return await handlePending(request, popupReply(reply));
-      return popupReply(reply);
+      return { ...popupReply(reply), ...desktopReply };
     });
   }
 

@@ -20,6 +20,7 @@ import { TotpRing } from "@repo/ui/components/TotpRing";
 import {
   FingerprintPatternIcon,
   KeyRoundIcon,
+  LaptopIcon,
   LockIcon,
   PaletteIcon,
   ShieldCheckIcon,
@@ -155,12 +156,14 @@ export function LoginsView({
   onGenerate,
   onAppearance,
   onBiometric,
+  onDesktop,
 }: {
   status: VaultStatus;
   send: Send;
   onGenerate: () => void;
   onAppearance: () => void;
   onBiometric: () => void;
+  onDesktop: () => void;
 }) {
   // undefined while the tab is read; null for a page that can't be filled.
   const [page, setPage] = useState<Page | null>();
@@ -308,6 +311,7 @@ export function LoginsView({
         {relyingParty() && (
           <IconButton label="Touch ID" icon={<FingerprintPatternIcon />} onClick={onBiometric} />
         )}
+        <IconButton label="Desktop app" icon={<LaptopIcon />} onClick={onDesktop} />
         <IconButton label="Lock" icon={<LockIcon />} onClick={() => void send({ type: "lock" })} />
       </header>
       <PendingLogin send={send} />

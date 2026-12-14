@@ -157,7 +157,7 @@ document or Firefox's event page; the unlocked state (account key + server sessi
 only, so it survives the browser stopping the background, and locks after the web app's default auto-lock without popup
 use and on browser close (`apps/extension/CLAUDE.md`, Vault host, unlock and lock). The desktop app can hand a paired
 extension that same bundle while its vault is open (native messaging, `docs/architecture/native-messaging.md`,
-Pairing and Unlock; the extension's side is PB-100).
+Pairing and Unlock; the extension's side: `apps/extension/CLAUDE.md`, Desktop app unlock).
 
 ## Demo vault unlock
 

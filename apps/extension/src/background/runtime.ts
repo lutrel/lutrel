@@ -17,7 +17,9 @@ import {
   isUnlockedState,
 } from "../shared/protocol";
 import type { Background, BackgroundApi } from "./controller";
+import { createDesktop, type Desktop, NATIVE_HOST, type NativePort } from "./desktop";
 import { framedPageOf, loginFrameOf } from "./frames";
+import { pairingStore } from "./pairing-store";
 
 /** The web app's default auto-lock: the extension locks after as long without the popup. */
 export const AUTO_LOCK_MS = AUTO_LOCK_PREFERENCE.fallback * 60_000;
@@ -47,6 +49,26 @@ export function chromeBackgroundApi(): BackgroundApi {
       if (text) await chrome.action.setBadgeBackgroundColor({ color: BADGE_COLOR });
     },
   };
+}
+
+function connectNative(): NativePort {
+  const port = chrome.runtime.connectNative(NATIVE_HOST);
+  return {
+    postMessage: (message) => port.postMessage(message),
+    onMessage: (listener) => port.onMessage.addListener(listener),
+    onDisconnect: (listener) =>
+      port.onDisconnect.addListener(() => {
+        // A missing host is the expected case: reading the error keeps it off the console.
+        void chrome.runtime.lastError;
+        listener();
+      }),
+    disconnect: () => port.disconnect(),
+  };
+}
+
+/** The desktop app link over `runtime.connectNative`, its pairing in the extension's IndexedDB. */
+export function chromeDesktop(): Desktop {
+  return createDesktop({ connect: connectNative, pairing: pairingStore });
 }
 
 /**

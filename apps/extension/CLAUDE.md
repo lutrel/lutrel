@@ -133,6 +133,35 @@ see docs/architecture/auth.md, Web biometric unlock and device login).
   taken in by the next login here); so does a rewrap of a wrap below the Argon2 floor. The credential stays in
   the OS's passkey store (iCloud Keychain): nothing in the extension can delete it.
 
+## Desktop app unlock
+
+Unlock through the macOS desktop app while its vault is open, Chrome and Firefox: pairing and unlock over the app's
+native messaging host (`com.lutrel.pass`, permission `nativeMessaging`); messages, cryptography and the app's side in
+docs/architecture/native-messaging.md. The background holds the link (`background/desktop.ts` `createDesktop`, one
+`runtime.connectNative` port per exchange; the crypto is `@repo/crypto` `native-pairing.ts`).
+
+- **Shown.** The locked popup's active profile gets "Unlock with desktop app" (`DesktopUnlockButton`) only when the
+  host answers a `ping` with protocol 2 (`desktopStatus`): no app, an old one, or no permission hides it.
+- **Pairing.** The first click pairs (`desktopPair`): a new Ed25519 key and nonce, `pair_request`, then
+  `pair_confirm` once the app's challenge came; the popup shows the 6-digit code to type into the app. The port stays
+  open in the background until the app answers (up to 2 minutes, `PAIRING_TIMEOUT_MS`; Chrome keeps the service
+  worker alive while a native port is open), since the popup closes when the user clicks into the app. Opened again,
+  the popup shows the code while it waits (it asks every `DESKTOP_POLL_MS`) and unlocks once paired. The key is
+  stored only on the app's `ok`: a cancel (`desktopPairCancel`, closes the port), a refusal or the timeout keeps
+  nothing. The outcome is told once.
+- **Key storage.** The pairing (the Ed25519 secret key and the last unlock counter) lives in IndexedDB of the
+  extension's origin (`background/pairing-store.ts`): content scripts can't read it (unlike `storage.local`), it never
+  leaves the background. Not a non-extractable WebCrypto key: the same key must open the answer through its X25519
+  form, which WebCrypto can't derive from an Ed25519 key.
+- **Unlock.** `desktopUnlock` (profile id): `unlock` with the next counter, stored before it is sent, signed. On
+  `ok` the background opens the sealed bundle and hands it to the host as a `restore` of that profile, then keeps it
+  in `storage.session` as after a password unlock; a bundle that doesn't open the profile (another account's vault
+  in the app) is `failed`. `locked`: the popup says so and keeps the password and Touch ID. `not_paired` (revoked in
+  the app): the pairing is dropped and the next click pairs again. The bundle never reaches the popup or a content
+  script and is never logged (a parse error, which quotes its input, included).
+- **Forget.** The unlocked popup's Desktop app view (`DesktopView`, laptop icon): "Forget desktop pairing"
+  (`desktopForget`) drops the stored key. The app lists the pairing until it is revoked there too.
+
 ## Web app check
 
 `shared/web-verify.ts` `verifyWebApp(origin)`: fetches the web origin's `/` and `/sw.js`, hashes the decoded bytes
