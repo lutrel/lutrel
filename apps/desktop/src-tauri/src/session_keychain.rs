@@ -2,7 +2,7 @@
 //! (docs/architecture/auth.md, Session modes; threat model: docs/security/threat-model-inputs.md).
 
 use serde::{Deserialize, Serialize};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 
 const SERVICE: &str = "com.lutrel.pass.desktop";
 /// One item for every profile: only one is unlocked at a time, and an OS lock drops it without
@@ -110,22 +110,66 @@ pub fn clear_any(slot: &impl SecretSlot) -> Result<(), String> {
     slot.delete()
 }
 
+const GATE_OPEN: u8 = 0;
+/// Closed; waits for the reload's load to start (a load already in flight must not reopen it).
+const GATE_LOCKING: u8 = 1;
+/// Closed; the reload's load has started and opens the gate when it finishes.
+const GATE_LOADING: u8 = 2;
+
 /// Closed from the sleep wipe until the reloaded page has loaded: the old page may still call
 /// `session_store` (a late `persistSession`) between the keychain clear and the reload taking effect.
 #[derive(Default)]
-pub struct SessionGate(AtomicBool);
+pub struct SessionGate(AtomicU8);
 
 impl SessionGate {
     pub fn close(&self) {
-        self.0.store(true, Ordering::SeqCst);
+        self.0.store(GATE_LOCKING, Ordering::SeqCst);
     }
 
     pub fn open(&self) {
-        self.0.store(false, Ordering::SeqCst);
+        self.0.store(GATE_OPEN, Ordering::SeqCst);
+    }
+
+    /// A page load started: the first one after `close` is the reload's.
+    pub fn load_started(&self) {
+        let _ = self
+            .0
+            .compare_exchange(GATE_LOCKING, GATE_LOADING, Ordering::SeqCst, Ordering::SeqCst);
+    }
+
+    /// A page load finished: opens only when it is the load that started after `close`.
+    pub fn load_finished(&self) {
+        let _ = self
+            .0
+            .compare_exchange(GATE_LOADING, GATE_OPEN, Ordering::SeqCst, Ordering::SeqCst);
     }
 
     fn is_closed(&self) -> bool {
-        self.0.load(Ordering::SeqCst)
+        self.0.load(Ordering::SeqCst) != GATE_OPEN
+    }
+}
+
+/// What the sleep wipe does when the page cannot be reloaded, so the gate never stays closed by accident.
+/// No window: nothing can call `session_store`, open. A failed reload is retried once, then the page's own
+/// lock runs (it ends in a reload that opens the gate); if even that fails the gate stays closed (fail-safe).
+pub fn reload_or_fall_back(
+    gate: &SessionGate,
+    window_present: bool,
+    mut reload: impl FnMut() -> Result<(), String>,
+    lock_in_page: impl FnOnce() -> Result<(), String>,
+) {
+    if !window_present {
+        gate.open();
+        return;
+    }
+    for _ in 0..2 {
+        match reload() {
+            Ok(()) => return,
+            Err(e) => eprintln!("reloading before sleep failed: {e}"),
+        }
+    }
+    if let Err(e) = lock_in_page() {
+        eprintln!("locking the page before sleep failed, the session gate stays closed: {e}");
     }
 }
 
@@ -248,6 +292,79 @@ mod tests {
         gate.open();
         store_through(&gate, &slot, "p-alice", BUNDLE).unwrap();
         assert_eq!(load(&slot, "p-alice").unwrap().as_deref(), Some(BUNDLE));
+    }
+
+    #[test]
+    fn a_load_in_flight_does_not_reopen_the_gate_early() {
+        let gate = SessionGate::default();
+        gate.close();
+        gate.load_finished();
+        assert!(gate.is_closed());
+        gate.load_started();
+        gate.load_finished();
+        assert!(!gate.is_closed());
+    }
+
+    #[test]
+    fn a_finish_while_open_or_a_start_while_open_changes_nothing() {
+        let gate = SessionGate::default();
+        gate.load_started();
+        gate.load_finished();
+        assert!(!gate.is_closed());
+        gate.close();
+        gate.load_started();
+        assert!(gate.is_closed());
+    }
+
+    #[test]
+    fn a_missing_window_opens_the_gate() {
+        let gate = SessionGate::default();
+        gate.close();
+        reload_or_fall_back(&gate, false, || panic!("no reload"), || panic!("no lock"));
+        assert!(!gate.is_closed());
+    }
+
+    #[test]
+    fn a_failed_reload_is_retried_once() {
+        let gate = SessionGate::default();
+        gate.close();
+        let mut calls = 0;
+        reload_or_fall_back(
+            &gate,
+            true,
+            || {
+                calls += 1;
+                if calls == 1 { Err("busy".into()) } else { Ok(()) }
+            },
+            || panic!("no lock"),
+        );
+        assert_eq!(calls, 2);
+        assert!(gate.is_closed());
+    }
+
+    #[test]
+    fn a_reload_that_keeps_failing_locks_the_page_and_keeps_the_gate_closed() {
+        let gate = SessionGate::default();
+        gate.close();
+        let (mut calls, mut locked) = (0, false);
+        reload_or_fall_back(
+            &gate,
+            true,
+            || {
+                calls += 1;
+                Err("busy".into())
+            },
+            || {
+                locked = true;
+                Ok(())
+            },
+        );
+        assert_eq!((calls, locked), (2, true));
+        assert!(gate.is_closed());
+        // The page's own lock reloads; that load opens the gate.
+        gate.load_started();
+        gate.load_finished();
+        assert!(!gate.is_closed());
     }
 
     #[test]

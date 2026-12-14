@@ -143,12 +143,13 @@ fn wipe_before_sleep(app: &AppHandle) {
     }
     // The page's pending auto-clear dies with the reload, so a copied secret would outlive it.
     os_lock::clear_clipboard();
-    if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
-        if let Err(e) = window.reload() {
-            eprintln!("reloading before sleep failed: {e}");
-            let _ = window.eval(lock_script());
-        }
-    }
+    let window = app.get_webview_window(MAIN_WINDOW);
+    session_keychain::reload_or_fall_back(
+        &app.state::<SessionGate>(),
+        window.is_some(),
+        || window.as_ref().map_or(Ok(()), |w| w.reload().map_err(|e| e.to_string())),
+        || window.as_ref().map_or(Ok(()), |w| w.eval(lock_script()).map_err(|e| e.to_string())),
+    );
 }
 
 fn hide_and_lock(window: &WebviewWindow) {
@@ -209,10 +210,13 @@ fn main() {
             // A reload or navigation ends the page that held the connections (every lock reloads).
             if payload.event() == PageLoadEvent::Finished {
                 if let Some(gate) = webview.try_state::<SessionGate>() {
-                    gate.open();
+                    gate.load_finished();
                 }
             }
             if payload.event() == PageLoadEvent::Started {
+                if let Some(gate) = webview.try_state::<SessionGate>() {
+                    gate.load_started();
+                }
                 updates::restart_if_pending(webview.app_handle());
                 if webview.label() == MAIN_WINDOW {
                     if let Some(window) = webview.app_handle().get_webview_window(MAIN_WINDOW) {
