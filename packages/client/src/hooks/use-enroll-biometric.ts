@@ -7,6 +7,14 @@ import { useTRPCClient } from "../util/trpc";
 import { useConnectServer } from "./use-connect-server";
 
 /**
+ * A linked profile without a server session or a kept password (after an unlock that stayed offline):
+ * registering the device credential needs a password login first.
+ */
+export class BiometricEnrollOfflineError extends Error {
+  override message = "BiometricEnrollOfflineError";
+}
+
+/**
  * Enroll the biometric unlock of the active profile (web: WebAuthn PRF, desktop app: Touch ID). A
  * linked profile registers its device credential (WebAuthn, or the desktop device key) with the
  * server, which needs a fresh password login: enrollment follows the unlock. Throws when it fails.
@@ -18,7 +26,7 @@ export function useEnrollBiometric() {
 
   async function enroll() {
     const active = requireActive(store);
-    if (!canEnrollBiometric(active.profile)) throw new Error("Biometric enrollment unavailable");
+    if (!canEnrollBiometric(active.profile)) throw new BiometricEnrollOfflineError();
     const authenticator = biometricAuthenticator();
     const linked = active.profile?.mode === "linked";
     if (linked) await ensureOnline();
@@ -51,7 +59,7 @@ export function useEnrollBiometric() {
   async function ensureOnline() {
     if (secretsStore.hasServerSession) return;
     const opaquePassword = secretsStore.copyOpaquePassword();
-    if (!opaquePassword) throw new Error("No way to reach the server");
+    if (!opaquePassword) throw new BiometricEnrollOfflineError();
     // Kept until the enrollment is done: a cancelled prompt may be retried.
     const result = await connect(opaquePassword);
     if (result !== "online") throw new Error(`Connecting failed: ${result}`);

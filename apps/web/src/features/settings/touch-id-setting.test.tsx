@@ -2,6 +2,7 @@ import { setBiometricAuthenticator } from "@repo/client/src/util/biometric-authe
 import { genKey } from "@repo/crypto";
 import { DESKTOP_KEY_ALG } from "@repo/schema";
 import { type LocalProfile, secretsStore } from "@repo/store";
+import { toast } from "@repo/ui";
 import { invoke } from "@tauri-apps/api/core";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -20,6 +21,10 @@ const trpcClient = {
 vi.mock("@repo/client/src/util/trpc", () => ({
   useTRPC: () => ({}),
   useTRPCClient: () => trpcClient,
+}));
+vi.mock("@repo/ui", async (importActual) => ({
+  ...(await importActual<object>()),
+  toast: Object.assign(vi.fn(), { error: vi.fn() }),
 }));
 const store = createFakeStore();
 vi.mock("@repo/client/src/providers/StoreProvider", async (importActual) => ({
@@ -46,6 +51,7 @@ beforeEach(() => {
     profile: ALICE,
     biometricKeyMaterial: null,
   });
+  vi.mocked(toast.error).mockClear();
   store.saveBiometricKeyMaterial.mockClear();
   store.forgetQuickUnlock.mockClear();
   store.setBiometricDismissed.mockClear();
@@ -123,6 +129,10 @@ describe("Settings → Security, Touch ID", () => {
     await vi.waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("false"));
     expect(invoke).not.toHaveBeenCalledWith("biometric_enroll", expect.anything());
     expect(store.saveBiometricKeyMaterial).not.toHaveBeenCalled();
+    // After a Touch ID unlock that stayed offline: no session and no password to log in with.
+    expect(toast.error).toHaveBeenCalledWith(
+      "Can't reach the server. Unlock with your password, then turn on Touch ID.",
+    );
   });
 
   it("turns it off, keeps the keychain session and removes the server's credential", async () => {

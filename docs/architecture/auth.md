@@ -40,8 +40,14 @@ session key = HKDF of the X25519 secret, `deviceSessionKey`), then two-factor as
 to every session of the device (`user.linkDeviceCredential`, a password session also renews it, up to that session's login time, never backwards). Revoking a session deletes
 its device's credential (`Session.deviceCredentialId`), revoke-others every other one, a password change / recovery all of
 them; a credential the server refuses is forgotten on the device (`useDeviceLogin`), so enrollment is offered again.
-`useBiometricUnlock` prepares the login before the click (Safari's gesture window); there is no automatic reconnect after
-a biometric unlock (it needs the prompt): `useReconnect` reconnects through it when no OPAQUE password is kept.
+`useBiometricUnlock` prepares the login before the click (Safari's gesture window); `useDeviceLogin.prepare` reuses a fresh
+prepared login for the same credential (app-wide, a dropped one is kept `DROP_GRACE_MS` for a remount), so remounts and
+retries don't start new ones. Per-IP limits (`apps/server/src/rate-limit.ts`, a minute, one bucket each):
+`login.startDeviceLogin` / `login.finishDeviceLogin` 30 (they need a valid credential and a signature, no password
+guesses), the other `login.*`, `register.*` and `recovery.*` calls 10, everything else 100. There is no automatic
+reconnect after a biometric unlock (it needs the prompt): `useReconnect` reconnects through it when no OPAQUE password
+is kept. Enrolling a linked profile with neither a session nor a kept password (after a biometric unlock that stayed
+offline) fails with `BiometricEnrollOfflineError`: the UI asks for a password unlock first.
 Browser extension: the same unlock and device login (apps/extension/CLAUDE.md, Biometric unlock). Its rpId is the web
 app's host, so its assertions carry that host's rpId hash and a fixed extension origin: `chrome-extension://<extension
 id>`, `moz-extension://<sha256 of the gecko id, each nibble a–p>`. The server takes them from `EXTENSION_ORIGINS`

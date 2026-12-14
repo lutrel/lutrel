@@ -1,4 +1,10 @@
-import { logError, useEnrollBiometric, useStore, useTRPCClient } from "@repo/client";
+import {
+  BiometricEnrollOfflineError,
+  logError,
+  useEnrollBiometric,
+  useStore,
+  useTRPCClient,
+} from "@repo/client";
 import { secretsStore } from "@repo/store";
 import { toast } from "@repo/ui";
 import { useEffect, useState } from "react";
@@ -43,7 +49,7 @@ function TouchIdRow() {
       store.setBiometricDismissed(!on);
     } catch (e) {
       logError("Changing Touch ID unlock failed", e);
-      toast.error(on ? "Setting up Touch ID didn't work" : "Turning off Touch ID didn't work");
+      toast.error(failureMessage(on, e));
     } finally {
       setBusy(false);
     }
@@ -76,4 +82,11 @@ function TouchIdRow() {
       />
     </SettingsGroup>
   );
+}
+
+function failureMessage(on: boolean, e: unknown) {
+  if (!on) return "Turning off Touch ID didn't work";
+  if (e instanceof BiometricEnrollOfflineError)
+    return "Can't reach the server. Unlock with your password, then turn on Touch ID.";
+  return "Setting up Touch ID didn't work";
 }

@@ -2,7 +2,7 @@ import { type BiometricKeyMaterial, wipe } from "@repo/crypto";
 import { DEVICE_LOGIN_TTL_MS } from "@repo/schema";
 import { secretsStore } from "@repo/store";
 import { logError } from "@repo/util";
-import { useContext, useEffect, useRef } from "react";
+import { useContext, useEffect } from "react";
 import { DeviceLoginRejectedError, type PendingDeviceLogin, startDeviceLogin } from "../login";
 import { SessionContext } from "../providers/SessionProvider";
 import { useStore } from "../providers/StoreProvider";
@@ -19,20 +19,48 @@ export function hasDeviceLogin(
   return material?.biometricDeviceLogin !== undefined;
 }
 
+/** How long a dropped prepared login waits before its discard: a remount (strict mode too) takes it back. */
+export const DROP_GRACE_MS = 1_000;
+
+type PreparedLogin = {
+  credentialId: string;
+  preparedAt: number;
+  failed: boolean;
+  login: Promise<PendingDeviceLogin | undefined>;
+};
+
+// App-wide, like the connect: the unlock screen remounts while its prepared login stays usable.
+let prepared: PreparedLogin | undefined;
+let dropTimer: ReturnType<typeof setTimeout> | undefined;
+
+function cancelDrop() {
+  clearTimeout(dropTimer);
+  dropTimer = undefined;
+}
+
+function takePrepared() {
+  cancelDrop();
+  const taken = prepared;
+  prepared = undefined;
+  return taken;
+}
+
+function discardPrepared(entry: PreparedLogin | undefined) {
+  void entry?.login.then((login) => login?.discard());
+}
+
 /**
  * Device logins (`startDeviceLogin`) for the biometric unlock. `prepare`
  * starts one ahead of the click: Safari only shows the WebAuthn prompt close
  * to the user's gesture, and a server round trip in between can lose it.
+ * A fresh prepared login for the same credential is reused, so remounts and
+ * retries don't spend the per-IP device login limit.
  * A credential the server refuses (revoked, expired) is forgotten on the
  * device, so the next password unlock offers enrolling again.
  */
 export function useDeviceLogin() {
   const trpc = useTRPCClient();
   const store = useStore();
-  const preparedRef = useRef<{
-    credentialId: string;
-    login: Promise<PendingDeviceLogin | undefined>;
-  }>(undefined);
 
   function start(credentialId: string) {
     return startDeviceLogin(trpc, credentialId).catch((e: unknown) => {
@@ -43,21 +71,36 @@ export function useDeviceLogin() {
   }
 
   function prepare(credentialId: string) {
-    drop();
-    preparedRef.current = { credentialId, login: start(credentialId) };
+    cancelDrop();
+    if (
+      prepared?.credentialId === credentialId &&
+      !prepared.failed &&
+      Date.now() - prepared.preparedAt < PREPARED_MAX_AGE_MS
+    )
+      return;
+    discardPrepared(takePrepared());
+    const entry: PreparedLogin = {
+      credentialId,
+      preparedAt: Date.now(),
+      failed: false,
+      login: start(credentialId),
+    };
+    void entry.login.then((login) => {
+      if (!login) entry.failed = true;
+    });
+    prepared = entry;
   }
 
   function drop() {
-    const prepared = preparedRef.current;
-    preparedRef.current = undefined;
-    void prepared?.login.then((login) => login?.discard());
+    cancelDrop();
+    dropTimer = setTimeout(() => discardPrepared(takePrepared()), DROP_GRACE_MS);
   }
 
   /** The prepared login when fresh, else a new one. Undefined when the server can't start one. */
   async function take(credentialId: string): Promise<PendingDeviceLogin | undefined> {
-    const prepared = preparedRef.current;
-    preparedRef.current = undefined;
-    const login = prepared?.credentialId === credentialId ? await prepared.login : undefined;
+    const entry = takePrepared();
+    if (entry?.credentialId !== credentialId) discardPrepared(entry);
+    const login = entry?.credentialId === credentialId ? await entry.login : undefined;
     if (login && Date.now() - login.startedAt < PREPARED_MAX_AGE_MS) return login;
     login?.discard();
     return await start(credentialId);

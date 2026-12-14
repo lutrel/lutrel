@@ -43,6 +43,10 @@ per user) — never `UPDATE` key material in place.
   registerDeviceCredential, linkDeviceCredential, removeDeviceCredential (biometric device login: web and extension WebAuthn, desktop Touch ID device key, ADR 0004);
   two-factor: twoFactorStatus, startTotpEnrollment, confirmTotp, disableTotp, regenerateBackupCodes)
 
+Per-IP rate limit (`src/rate-limit.ts`, `RATE_LIMITS`, a minute, a counter per bucket): `login.startDeviceLogin` /
+`login.finishDeviceLogin` 30, the other `login.*` / `register.*` / `recovery.*` calls 10 (password guesses), everything
+else 100. The bucket is part of the key: `@fastify/rate-limit` keeps one counter per key, whatever `max` says.
+
 tRPC batching is off (`allowBatching: false`, `src/trpc-options.ts`): the per-IP rate limit counts HTTP requests, and a
 batch would run many calls in one. Clients use `httpLink`, never `httpBatchLink`.
 

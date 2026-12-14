@@ -11,6 +11,7 @@ import { registerActiveUsersGauge } from "./active-users";
 import { registerHealthRoutes } from "./health";
 import { logRedact, logSerializers } from "./log-options";
 import { metricsRegistry, recordRateLimited } from "./metrics";
+import { rateLimitOptions } from "./rate-limit";
 import { redis } from "./redis";
 import { createTrpcOptions } from "./trpc-options";
 import { purgeExpiredAccountEvents } from "./user/account-events";
@@ -47,15 +48,10 @@ if (serverEnv.production && !trustProxy) {
 
 await server.register(fastifyRedis, { client: redis });
 
-const AUTH_PATH_RE = /\/(login|register|recovery)\.[A-Za-z]+/;
-
 if (process.env.RATE_LIMIT_DISABLED !== "true") {
   await server.register(rateLimit, {
     redis,
-    global: true,
-    timeWindow: "1 minute",
-    max: (req) => (AUTH_PATH_RE.test(req.url) ? 10 : 100),
-    keyGenerator: (req) => req.ip,
+    ...rateLimitOptions,
     onExceeded: () => recordRateLimited("ip"),
   });
 }
