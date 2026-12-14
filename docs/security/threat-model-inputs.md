@@ -27,6 +27,7 @@ copy does (the table below: records and keys stay encrypted, the plaintext metad
 | Browser extension biometric enrollment (`apps/extension`, Touch ID) | as the web one: the account key, wrapped with a WebAuthn-PRF-derived key, plus the credential id and the PRF salt, in the extension's profile database (`key_material`). The credential's rpId is the web app's host (a host permission; the extension's credential is not the web app's): code on that domain can prompt for it too and, with the credential id and PRF salt (only in the extension's database), would get the same PRF output, still behind the user's Touch ID (see web served-code trust). A linked profile logs in with the credential as web does (device login: the server holds its public key and takes its assertions only from the extension origins it is configured with, `EXTENSION_ORIGINS`, with the web app's host as rpId), so nothing stored on the device logs in; code on the web app's domain that prompts for the credential could sign a device login too, behind the same Touch ID. Dropped by Remove Touch ID unlock (online, the server's copy too) and when a login here brings a new password wrap (a password change elsewhere); the credential itself stays in the OS passkey store |
 | Browser extension unlocked state (`apps/extension`, while unlocked) | the profile id and its login bundle (account key + server session: session id, `authKey`, salt) in `chrome.storage.session`, so the vault reopens after the browser stops the background or the offscreen document. In memory only (never written to disk by the browser), cleared on browser close, on the auto-lock (the web app's default, 15 min without using the popup), on Lock and on a sign-out from elsewhere; readable by the extension's own pages only (default `TRUSTED_CONTEXTS`, not content scripts), never sent to the popup. No master password and no OPAQUE password; a site's login captured from a submitted form (origin, username, password) waits there too, also while locked, for at most 5 min (see Browser extension save prompt). The extension's preferences (generator defaults & co.) sit in its `localStorage` (no key material); a TOTP secret stays in the vault host, the popup gets only the current code |
 | Browser extension desktop pairing (`apps/extension`, Chrome and Firefox) | the Ed25519 secret key paired with the desktop app and its last unlock counter, in IndexedDB of the extension's origin (on disk, in the browser profile; not readable by content scripts or web pages, never sent to the popup). Whoever holds it gets the paired profile's login bundle from the running desktop app while that profile's vault is open there (see Desktop extension pairings). Not a non-extractable key: it must also open the app's answer through its X25519 form. Stored only once the app confirmed the pairing; dropped by Forget desktop pairing and when the app answers `not_paired` (revoked there) |
+| Native messaging channel (`apps/desktop`, macOS) | between the browser's host process (`lutrel-native-host`) and the running app: a Unix socket `~/Library/Application Support/com.lutrel.pass.desktop/nmh/app.sock` (directory 0700, socket 0600, the app answers only a peer of its own user), one connection per request. Holds nothing at rest. In flight: pairing messages (public key, nonces, signature), signed unlock requests and the sealed login bundle (encrypted to the paired key; the host relays it and never logs it). The browser frames it over the host's stdin / stdout. Any process of the same user can connect to the socket or start the host, so nothing on the channel is trusted without the paired key's signature (see Browser extension unlock through the desktop app) |
 | Mobile login bundle | account key (+ optional server session) in Keychain / Keystore, `AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY`, read behind the OS biometric/passcode prompt; plus an unguarded marker item per profile that only says a bundle exists (no key material) |
 | Desktop login bundle (`apps/desktop`, macOS) | the unlocked profile's id and login bundle (account key + optional server session) in one login-keychain item (service `com.lutrel.pass.desktop`, account `session`), written on unlock, read without a prompt on start, so a restart reopens the vault without the password. Never in a file of the app's or in `localStorage`. Dropped on every lock (screen lock, fast user switching, display sleep, sleep, closing the window, the idle lock, Lock), sign out and profile removal; a quit while unlocked keeps it. Readable by the app's own process (the item's ACL; an unsigned build asks the user after each rebuild) and by any script in its window through the three session commands the window is granted (`apps/desktop/src-tauri/capabilities/main.json`), which can already read the unlocked keys from memory |
 | Desktop Touch ID enrollment (`apps/desktop`, macOS) | the account key, wrapped with a key derived from a random 32-byte secret, in the profile database (as the web enrollment); the secret in a data protection keychain item per profile (service `com.lutrel.pass.desktop.touch-id`) with `kSecAccessControlBiometryCurrentSet` and `WhenPasscodeSetThisDeviceOnly`: only a Touch ID match of the currently enrolled fingers releases it (no password fallback, never synced or backed up), and macOS invalidates it when fingers are added or removed. Neither half opens the account key alone. The secret also derives the device key (Ed25519, never stored) whose public half a linked profile registers with the server: the server sign-in needs the same Touch ID match, nothing stored on the device logs in on its own, and copying the profile database or the login keychain to another Mac gives no server credential (ADR 0004). Any script in the app's window can call `biometric_unlock` (the capability grants it), but it still needs the user's finger, and such a script can already read the unlocked keys from memory; with the finger it could also sign a device login, as the window itself does. Dropped by turning Touch ID off in Settings (online, the server's credential too), password change / recovery (`forgetQuickUnlock`; the server deletes every credential), profile removal, and when the OS invalidated it (the device key is gone with it, so the server's credential can't sign again); revoking the Mac's session on another device deletes its credential |
@@ -316,6 +317,60 @@ extension's content script, which frames an extension prompt. What a page can se
   prompt; the page learns it (`InvalidStateError`) only when the user closes that prompt, as WebAuthn specifies.
 - `storage.session` keeps the one pending request (frame, origin, rpId, the request's public fields) for at most
   10 min; it holds no secret.
+
+## Browser extension unlock through the desktop app
+
+The extension asks the running desktop app for the login bundle over native messaging, after a one-time pairing
+(`docs/architecture/native-messaging.md`, `apps/extension/CLAUDE.md`, Desktop app unlock). What a local process
+or another extension can and cannot do:
+
+- **Start the host.** The browser starts it only for an extension its manifest lists, and the host checks the caller
+  again, but the check trusts the browser's arguments: any process of the user can run the host with the right ones,
+  or write the manifests (the app rewrites them at each start). That gives it the host's two messages, `ping` and the
+  relay to the app, nothing more: the host holds no key and no vault.
+- **Unlock without the key.** It cannot. The app answers `not_paired` for an unknown key and `bad_signature` for a
+  request not signed by a paired key, and `locked` while no vault is open. It gets no bundle in either case.
+- **Pair its own key.** It can send `pair_request` while the vault is open (at most one pairing at a time, 2
+  minutes, which makes the user's sheet appear and can keep a real pairing `busy`). A pairing completes only when the
+  user types the code into the app and passes Touch ID, and the code binds the key to the extension's commitment: a
+  key other than the extension's matches with 1 in 10^6, once per pairing. A user who types a code they did not get
+  from their own extension is the weak point.
+- **Replay.** A recorded `unlock` request is useless: the counter must rise, the app stores it before it answers
+  (also for `locked`), and the answer is sealed with the counter in its key derivation. A recorded answer opens
+  only for the paired secret key.
+- **Read stdout or the socket.** The host's stdout belongs to the browser (a pipe to its own child), the socket's
+  answers go to the connecting process. A process that is neither cannot read them. The bundle is encrypted to the
+  paired key, so even a process reading the pipe (a debugger, a process with the same user's rights) sees ciphertext.
+  The host never logs a message body.
+- **Another extension.** It cannot connect: the browser starts the host only for the listed ids (Chrome origins at
+  build time, the gecko id built in) and the host checks them again. It cannot read the paired key either: IndexedDB
+  is per extension origin, and the extension's content scripts get the page's origin, not the extension's.
+- **A process running as the user** can read the extension's IndexedDB in the browser profile on disk, and with the key
+  get the bundle while the vault is open. It can read the same bundle from `chrome.storage.session` memory only
+  through the browser process. This is the same level as the stored login bundle of the desktop app.
+
+### Residual risks for the human to decide
+
+1. A process running as the user can read the pairing key (secret key and counter) from the extension's IndexedDB. With
+   it, it signs unlock requests and opens the answer while the paired profile's vault is open in the app. It is not a
+   non-extractable key: the same key must open the answer through its X25519 form (WebCrypto can't). Options: leave it
+   (as the browser profile's other data), or wrap it with a key only a Touch ID match releases.
+2. The bundle (account key + server session) sits in `chrome.storage.session` after a desktop unlock, as after a
+   password unlock: in memory only, until the auto-lock, Lock or browser close. A dump of the browser process yields
+   it.
+3. The extension and the desktop app share one server session: the unlock hands the extension the app's own session.
+   A stolen bundle is valid for the server session's life, whichever of the two it came from.
+4. A `replay` answer (a restored browser profile whose counter is behind the app's) shows as `failed`. Each unlock
+   attempt raises the stored counter by 1 and saves it before it sends, so the counter catches up after enough
+   attempts, with no re-pairing. A `bad_signature` answer (a key the app does not accept) never recovers by itself:
+   only Forget desktop pairing plus a new pairing fixes it. No automatic recovery, by design: it must not be a way
+   around the counter.
+5. Forgetting the pairing in the extension does not remove it from the app: the app keeps listing the key until it
+   is revoked in Settings → Security, and the key then still unlocks for whoever holds its secret. Profile removal
+   leaves the entry too.
+6. A local process can start a pairing (above) and so show the user a sheet or hold the one slot busy: a denial of
+   the feature, not of the vault. The user's attention to the typed code is the control.
+7. The app's own copies of the answer's ephemeral secret inside curve25519-dalek's multiplication are not wiped.
 
 ## Device loss / theft scenarios
 

@@ -159,6 +159,10 @@ docs/architecture/native-messaging.md. The background holds the link (`backgroun
   in the app) is `failed`. `locked`: the popup says so and keeps the password and Touch ID. `not_paired` (revoked in
   the app): the pairing is dropped and the next click pairs again. The bundle never reaches the popup or a content
   script and is never logged (a parse error, which quotes its input, included).
+- **Threat model.** What a local process can do and the residual risks (pairing key readable by a process of the user,
+  one shared server session, `failed` after a replay until the counter catches up, after `bad_signature` until
+  re-pairing): `docs/security/threat-model-inputs.md`,
+  Browser extension unlock through the desktop app.
 - **Forget.** The unlocked popup's Desktop app view (`DesktopView`, laptop icon): "Forget desktop pairing"
   (`desktopForget`) drops the stored key. The app lists the pairing until it is revoked there too.
 

@@ -203,6 +203,8 @@ extension's channel to the app; framing, messages, registration, the caller chec
   config test) to `DesktopExtensionPairing`; the page calls `native_pairing_confirm(pairing, code)` (async: the
   shell compares the code, then runs its own Touch ID prompt, `touch_id::confirm_owner`) or `native_pairing_cancel`.
   Settings → Security lists and revokes (`native_pairings_list(profileId)`, `native_pairing_revoke(profileId, key)`).
+- What a local process or another extension can do with the host and the socket, and the residual risks:
+  `docs/security/threat-model-inputs.md`, Browser extension unlock through the desktop app.
 - The host itself needs no capability: the web content never reaches it, and it runs outside the app's process.
 
 ## Window, tray and lock
