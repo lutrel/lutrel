@@ -309,7 +309,13 @@ mod tests {
         assert!(!quick.is_open());
         assert_eq!(
             window.calls(),
-            [CLOSE_EVENT, "on_top false", "hide", "set_frame", "yield_focus"]
+            [
+                CLOSE_EVENT,
+                "on_top false",
+                "hide",
+                "set_frame",
+                "yield_focus"
+            ]
         );
     }
 

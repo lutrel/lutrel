@@ -39,9 +39,17 @@ fn messages(mut stdout: &[u8]) -> Vec<Value> {
 fn answers_a_ping_from_the_firefox_extension() {
     let output = launch(
         &["/Library/Mozilla/com.lutrel.pass.json", "lutrel@lutrel.com"],
-        &[frame(r#"{"type":"ping","id":1}"#), frame(r#"{"type":"ping","id":2}"#)].concat(),
+        &[
+            frame(r#"{"type":"ping","id":1}"#),
+            frame(r#"{"type":"ping","id":2}"#),
+        ]
+        .concat(),
     );
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     assert_eq!(
         messages(&output.stdout),
         [
@@ -64,4 +72,3 @@ fn refuses_other_extensions_without_answering() {
         assert!(output.stdout.is_empty(), "{args:?}");
     }
 }
-

@@ -35,7 +35,9 @@ impl SecretSlot for Keychain {
     }
 
     fn write(&self, value: &str) -> Result<(), String> {
-        Self::entry()?.set_password(value).map_err(|e| e.to_string())
+        Self::entry()?
+            .set_password(value)
+            .map_err(|e| e.to_string())
     }
 
     fn delete(&self) -> Result<(), String> {
@@ -132,16 +134,19 @@ impl SessionGate {
 
     /// A page load started: the first one after `close` is the reload's.
     pub fn load_started(&self) {
-        let _ = self
-            .0
-            .compare_exchange(GATE_LOCKING, GATE_LOADING, Ordering::SeqCst, Ordering::SeqCst);
+        let _ = self.0.compare_exchange(
+            GATE_LOCKING,
+            GATE_LOADING,
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        );
     }
 
     /// A page load finished: opens only when it is the load that started after `close`.
     pub fn load_finished(&self) {
-        let _ = self
-            .0
-            .compare_exchange(GATE_LOADING, GATE_OPEN, Ordering::SeqCst, Ordering::SeqCst);
+        let _ =
+            self.0
+                .compare_exchange(GATE_LOADING, GATE_OPEN, Ordering::SeqCst, Ordering::SeqCst);
     }
 
     fn is_closed(&self) -> bool {
@@ -334,7 +339,11 @@ mod tests {
             true,
             || {
                 calls += 1;
-                if calls == 1 { Err("busy".into()) } else { Ok(()) }
+                if calls == 1 {
+                    Err("busy".into())
+                } else {
+                    Ok(())
+                }
             },
             || panic!("no lock"),
         );

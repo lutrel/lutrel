@@ -169,7 +169,9 @@ mod tests {
     /// Serves fixed bodies by path on a local port, one request per connection.
     fn serve(routes: Vec<(String, Vec<u8>)>) -> Url {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let base: Url = format!("http://{}/", listener.local_addr().unwrap()).parse().unwrap();
+        let base: Url = format!("http://{}/", listener.local_addr().unwrap())
+            .parse()
+            .unwrap();
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(mut stream) = stream else { continue };
@@ -266,7 +268,10 @@ mod tests {
             let executable = dir.path().join("Lutrel.app/Contents/MacOS/Lutrel");
             fs::create_dir_all(executable.parent().unwrap()).unwrap();
             fs::write(&executable, INSTALLED).unwrap();
-            Self { _dir: dir, executable }
+            Self {
+                _dir: dir,
+                executable,
+            }
         }
 
         fn binary(&self) -> Vec<u8> {

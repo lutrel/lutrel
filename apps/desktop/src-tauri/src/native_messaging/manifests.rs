@@ -20,7 +20,10 @@ pub fn manifest_file_name() -> String {
 }
 
 pub fn chrome_manifest(host: &str, chrome_ids: &[String]) -> Value {
-    let origins: Vec<String> = chrome_ids.iter().map(|id| format!("chrome-extension://{id}/")).collect();
+    let origins: Vec<String> = chrome_ids
+        .iter()
+        .map(|id| format!("chrome-extension://{id}/"))
+        .collect();
     json!({
         "name": HOST_NAME,
         "description": DESCRIPTION,
@@ -61,7 +64,10 @@ pub fn register(home: &Path, host: &Path, chrome_ids: &[String]) -> io::Result<(
 
 fn write_manifest(dir: &Path, manifest: &Value) -> io::Result<()> {
     fs::create_dir_all(dir)?;
-    fs::write(dir.join(manifest_file_name()), serde_json::to_vec_pretty(manifest)?)
+    fs::write(
+        dir.join(manifest_file_name()),
+        serde_json::to_vec_pretty(manifest)?,
+    )
 }
 
 #[cfg(test)]
@@ -119,7 +125,12 @@ mod tests {
     #[test]
     fn a_new_start_points_the_manifests_at_the_new_host() {
         let home = tempfile::tempdir().unwrap();
-        register(home.path(), Path::new("/old/lutrel-native-host"), &[CHROME_ID.into()]).unwrap();
+        register(
+            home.path(),
+            Path::new("/old/lutrel-native-host"),
+            &[CHROME_ID.into()],
+        )
+        .unwrap();
         register(home.path(), Path::new(HOST), &[CHROME_ID.into()]).unwrap();
         for dir in [FIREFOX_DIR, CHROME_DIR] {
             assert_eq!(read(home.path(), dir).unwrap()["path"], HOST);

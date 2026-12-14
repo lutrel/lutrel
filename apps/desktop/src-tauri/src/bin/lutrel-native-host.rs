@@ -11,7 +11,12 @@ fn main() -> ExitCode {
         .skip(1)
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect();
-    match host::run(&args, &chrome_extension_ids(), io::stdin().lock(), io::stdout().lock()) {
+    match host::run(
+        &args,
+        &chrome_extension_ids(),
+        io::stdin().lock(),
+        io::stdout().lock(),
+    ) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             // stdout carries only frames; the browser logs stderr.

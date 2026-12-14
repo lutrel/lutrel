@@ -188,5 +188,8 @@ jobs:
 
       - run: pnpm --filter desktop build
 
+      - run: cargo fmt --check
+        working-directory: apps/desktop/src-tauri
+
       - run: cargo test
         working-directory: apps/desktop/src-tauri

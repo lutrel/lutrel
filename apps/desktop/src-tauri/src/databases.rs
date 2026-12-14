@@ -365,7 +365,11 @@ mod tests {
 
     fn with_table() -> (TempDir, Databases) {
         let (tmp, databases) = setup();
-        run(&databases, "CREATE TABLE t (id INTEGER, label TEXT, data BLOB)", &[]);
+        run(
+            &databases,
+            "CREATE TABLE t (id INTEGER, label TEXT, data BLOB)",
+            &[],
+        );
         (tmp, databases)
     }
 
@@ -382,10 +386,25 @@ mod tests {
         );
         let sql = "SELECT id, label, data FROM t ORDER BY id";
         let rows = json!([[1, "a", null], [2, "b", null]]);
-        assert_eq!(databases.query(DB, sql, &[], QueryMethod::All).unwrap().rows, rows);
-        assert_eq!(databases.query(DB, sql, &[], QueryMethod::Values).unwrap().rows, rows);
         assert_eq!(
-            databases.query(DB, sql, &[], QueryMethod::Get).unwrap().rows,
+            databases
+                .query(DB, sql, &[], QueryMethod::All)
+                .unwrap()
+                .rows,
+            rows
+        );
+        assert_eq!(
+            databases
+                .query(DB, sql, &[], QueryMethod::Values)
+                .unwrap()
+                .rows,
+            rows
+        );
+        assert_eq!(
+            databases
+                .query(DB, sql, &[], QueryMethod::Get)
+                .unwrap()
+                .rows,
             json!([1, "a", null])
         );
         assert_eq!(
@@ -412,7 +431,10 @@ mod tests {
             ("values", QueryMethod::Values),
             ("get", QueryMethod::Get),
         ] {
-            assert_eq!(serde_json::from_value::<QueryMethod>(json!(name)).unwrap(), method);
+            assert_eq!(
+                serde_json::from_value::<QueryMethod>(json!(name)).unwrap(),
+                method
+            );
         }
         assert!(serde_json::from_value::<QueryMethod>(json!("exec")).is_err());
         assert_eq!(
@@ -426,8 +448,15 @@ mod tests {
         let (_tmp, databases) = with_table();
         let bytes: Vec<u8> = (0..=255).collect();
         let blob = json!({ BLOB_TAG: BASE64.encode(&bytes) });
-        run(&databases, "INSERT INTO t (data) VALUES (?)", &[blob.clone()]);
-        assert_eq!(all(&databases, "SELECT data, typeof(data) FROM t"), json!([[blob, "blob"]]));
+        run(
+            &databases,
+            "INSERT INTO t (data) VALUES (?)",
+            &[blob.clone()],
+        );
+        assert_eq!(
+            all(&databases, "SELECT data, typeof(data) FROM t"),
+            json!([[blob, "blob"]])
+        );
         assert_eq!(
             all(&databases, "SELECT x'00ff'"),
             json!([[{ BLOB_TAG: "AP8=" }]])
@@ -567,7 +596,10 @@ mod tests {
             assert!(!databases.path(DB, suffix).exists(), "{suffix}");
         }
         assert!(!databases.exists(DB).unwrap());
-        assert_eq!(all(&databases, "SELECT count(*) FROM sqlite_schema"), json!([[0]]));
+        assert_eq!(
+            all(&databases, "SELECT count(*) FROM sqlite_schema"),
+            json!([[0]])
+        );
         databases.delete(DB).unwrap();
         databases.delete(REGISTRY_DATABASE).unwrap();
     }
@@ -575,7 +607,9 @@ mod tests {
     #[test]
     fn rejects_names_that_are_not_the_stores() {
         let (tmp, databases) = setup();
-        let upper = DB.to_uppercase().replace("LUTREL-", PROFILE_DATABASE_PREFIX);
+        let upper = DB
+            .to_uppercase()
+            .replace("LUTREL-", PROFILE_DATABASE_PREFIX);
         for name in [
             "",
             "../x",
@@ -589,7 +623,12 @@ mod tests {
             "lutrel-0b7c9a52-3f1e-4c8d-9a6b-2e5f7d1c4a9",
             "lutrel-0b7c9a52/3f1e-4c8d-9a6b-2e5f7d1c4a90",
         ] {
-            assert!(databases.query(name, "SELECT 1", &[], QueryMethod::Get).is_err(), "{name:?}");
+            assert!(
+                databases
+                    .query(name, "SELECT 1", &[], QueryMethod::Get)
+                    .is_err(),
+                "{name:?}"
+            );
             assert!(databases.exists(name).is_err(), "{name:?}");
             assert!(databases.close(name).is_err(), "{name:?}");
             assert!(databases.delete(name).is_err(), "{name:?}");
@@ -609,7 +648,10 @@ mod tests {
             "DETACH DATABASE other".to_string(),
             format!("VACUUM INTO '{outside_sql}'"),
         ] {
-            assert!(databases.query(DB, &sql, &[], QueryMethod::Run).is_err(), "{sql}");
+            assert!(
+                databases.query(DB, &sql, &[], QueryMethod::Run).is_err(),
+                "{sql}"
+            );
         }
         assert!(!outside.exists());
     }
@@ -632,7 +674,9 @@ mod tests {
         let target = tmp.0.join("elsewhere.db");
         fs::create_dir_all(tmp.0.join("databases")).unwrap();
         std::os::unix::fs::symlink(&target, databases.path(DB, "")).unwrap();
-        assert!(databases.query(DB, "CREATE TABLE t (id)", &[], QueryMethod::Run).is_err());
+        assert!(databases
+            .query(DB, "CREATE TABLE t (id)", &[], QueryMethod::Run)
+            .is_err());
         assert!(!target.exists());
     }
 }

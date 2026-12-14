@@ -138,8 +138,9 @@ pub fn run(
     mut input: impl Read,
     mut output: impl Write,
 ) -> Result<(), HostError> {
-    let caller = caller(args)
-        .ok_or_else(|| HostError::Refused(format!("no extension origin in the arguments {args:?}")))?;
+    let caller = caller(args).ok_or_else(|| {
+        HostError::Refused(format!("no extension origin in the arguments {args:?}"))
+    })?;
     if !allowed(&caller, chrome_ids) {
         return Err(HostError::Refused(format!("{caller:?} may not connect")));
     }
@@ -169,7 +170,10 @@ mod tests {
     }
 
     fn frames(bodies: &[&str]) -> Vec<u8> {
-        bodies.iter().flat_map(|body| frame(body.as_bytes())).collect()
+        bodies
+            .iter()
+            .flat_map(|body| frame(body.as_bytes()))
+            .collect()
     }
 
     fn read_all(mut output: &[u8]) -> Vec<Value> {
@@ -189,7 +193,10 @@ mod tests {
     #[test]
     fn reads_the_caller_from_chrome_and_firefox_arguments() {
         let chrome = format!("chrome-extension://{CHROME_ID}/");
-        assert_eq!(caller(&args(&[&chrome])), Some(Caller::Chrome(CHROME_ID.into())));
+        assert_eq!(
+            caller(&args(&[&chrome])),
+            Some(Caller::Chrome(CHROME_ID.into()))
+        );
         assert_eq!(
             caller(&args(&[&chrome, "--parent-window=0"])),
             Some(Caller::Chrome(CHROME_ID.into()))
@@ -200,34 +207,56 @@ mod tests {
         );
         assert_eq!(caller(&[]), None);
         assert_eq!(caller(&args(&["lutrel@lutrel.com"])), None);
-        assert_eq!(caller(&args(&[&format!("chrome-extension://{CHROME_ID}")])), None);
-        assert_eq!(caller(&args(&[&format!("chrome-extension://{CHROME_ID}/x/")])), None);
+        assert_eq!(
+            caller(&args(&[&format!("chrome-extension://{CHROME_ID}")])),
+            None
+        );
+        assert_eq!(
+            caller(&args(&[&format!("chrome-extension://{CHROME_ID}/x/")])),
+            None
+        );
         assert_eq!(caller(&args(&["chrome-extension:///"])), None);
     }
 
     #[test]
     fn only_the_configured_extensions_may_connect() {
         assert!(allowed(&Caller::Chrome(CHROME_ID.into()), &chrome_ids()));
-        assert!(!allowed(&Caller::Chrome("pppppppppppppppppppppppppppppppp".into()), &chrome_ids()));
+        assert!(!allowed(
+            &Caller::Chrome("pppppppppppppppppppppppppppppppp".into()),
+            &chrome_ids()
+        ));
         assert!(!allowed(&Caller::Chrome(CHROME_ID.into()), &[]));
         assert!(allowed(&Caller::Firefox("lutrel@lutrel.com".into()), &[]));
-        assert!(!allowed(&Caller::Firefox("other@example.com".into()), &chrome_ids()));
+        assert!(!allowed(
+            &Caller::Firefox("other@example.com".into()),
+            &chrome_ids()
+        ));
     }
 
     #[test]
     fn answers_a_ping_from_an_allowed_extension() {
         let chrome = format!("chrome-extension://{CHROME_ID}/");
-        for caller in [args(&[&chrome]), args(&["/manifest.json", "lutrel@lutrel.com"])] {
+        for caller in [
+            args(&[&chrome]),
+            args(&["/manifest.json", "lutrel@lutrel.com"]),
+        ] {
             let (result, output) = serve(&caller, frames(&[r#"{"type":"ping","id":7}"#]));
             result.unwrap();
-            assert_eq!(read_all(&output), [json!({ "type": "pong", "protocol": 1, "id": 7 })]);
+            assert_eq!(
+                read_all(&output),
+                [json!({ "type": "pong", "protocol": 1, "id": 7 })]
+            );
         }
     }
 
     #[test]
     fn refuses_another_extension_before_reading_anything() {
         let other = args(&["chrome-extension://pppppppppppppppppppppppppppppppp/"]);
-        for caller in [other, args(&["/manifest.json", "other@example.com"]), args(&[])] {
+        for caller in [
+            other,
+            args(&["/manifest.json", "other@example.com"]),
+            args(&[]),
+        ] {
             let (result, output) = serve(&caller, frames(&[r#"{"type":"ping"}"#]));
             assert!(matches!(result, Err(HostError::Refused(_))), "{caller:?}");
             assert!(output.is_empty());
@@ -274,26 +303,44 @@ mod tests {
     #[test]
     fn a_closed_port_between_messages_ends_cleanly() {
         assert!(read_message(&mut &[][..]).unwrap().is_none());
-        assert_eq!(read_message(&mut &frame(b"{}")[..]).unwrap().unwrap(), b"{}");
+        assert_eq!(
+            read_message(&mut &frame(b"{}")[..]).unwrap().unwrap(),
+            b"{}"
+        );
     }
 
     #[test]
     fn refuses_truncated_frames() {
         let mut half_length = &[1u8, 0][..];
-        assert!(matches!(read_message(&mut half_length), Err(HostError::Io(_))));
+        assert!(matches!(
+            read_message(&mut half_length),
+            Err(HostError::Io(_))
+        ));
         let mut short_body = &frame(br#"{"type":"ping"}"#)[..10];
-        assert!(matches!(read_message(&mut short_body), Err(HostError::Io(_))));
+        assert!(matches!(
+            read_message(&mut short_body),
+            Err(HostError::Io(_))
+        ));
     }
 
     #[test]
     fn refuses_a_message_over_the_limit_without_reading_it() {
         let at_limit = frame(&vec![b' '; MAX_MESSAGE]);
-        assert_eq!(read_message(&mut &at_limit[..]).unwrap().unwrap().len(), MAX_MESSAGE);
+        assert_eq!(
+            read_message(&mut &at_limit[..]).unwrap().unwrap().len(),
+            MAX_MESSAGE
+        );
         let over = ((MAX_MESSAGE + 1) as u32).to_ne_bytes();
-        assert!(matches!(read_message(&mut &over[..]), Err(HostError::TooLarge(_))));
+        assert!(matches!(
+            read_message(&mut &over[..]),
+            Err(HostError::TooLarge(_))
+        ));
         let mut output = Vec::new();
         let large = Value::String("x".repeat(MAX_MESSAGE));
-        assert!(matches!(write_message(&mut output, &large), Err(HostError::TooLarge(_))));
+        assert!(matches!(
+            write_message(&mut output, &large),
+            Err(HostError::TooLarge(_))
+        ));
         assert!(output.is_empty());
     }
 
@@ -305,6 +352,9 @@ mod tests {
         input.extend_from_slice(&frames(&[r#"{"type":"ping"}"#]));
         let (result, output) = serve(&firefox, input);
         assert!(matches!(result, Err(HostError::TooLarge(_))));
-        assert_eq!(read_all(&output), [json!({ "type": "pong", "protocol": 1 })]);
+        assert_eq!(
+            read_all(&output),
+            [json!({ "type": "pong", "protocol": 1 })]
+        );
     }
 }

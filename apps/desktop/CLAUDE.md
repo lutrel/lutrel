@@ -11,13 +11,13 @@ Needs Rust and the Tauri CLI once: `cargo install tauri-cli --version "^2" --loc
 pnpm --filter desktop dev     # builds apps/web, opens the window (built-in server, http://127.0.0.1:1430)
 pnpm --filter desktop build   # builds apps/web, then src-tauri/target/release/bundle/macos/Lutrel.app (unsigned unless the APPLE_* env is set, never updates)
 pnpm --filter desktop test    # config checks (node --test test/), run by pnpm test
-cd apps/desktop/src-tauri && cargo test   # Rust unit tests (needs apps/web/dist: run build first)
+cd apps/desktop/src-tauri && cargo fmt --check && cargo test   # Rust format, then unit tests (tests need apps/web/dist: build first)
 ```
 
 The root `pnpm build` leaves it out (`--filter=!desktop`): it needs Rust and macOS, so the `desktop` job in
-`.github/workflows/ci.yml` (macOS runner) builds it and runs `cargo test`, on releases and on pushes / PRs that touch
-`apps/desktop`, `apps/web`, `packages/` or the root install files (the `changes` job decides: `docs/testing.md`, CI
-gating).
+`.github/workflows/ci.yml` (macOS runner) builds it and runs `cargo fmt --check` and `cargo test`, on releases and on
+pushes / PRs that touch `apps/desktop`, `apps/web`, `packages/` or the root install files (the `changes` job decides:
+`docs/testing.md`, CI gating).
 
 ## Signing
 

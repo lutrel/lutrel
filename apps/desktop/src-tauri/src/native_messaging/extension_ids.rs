@@ -14,7 +14,9 @@ pub fn parse_chrome_ids(list: Option<&str>) -> Result<Vec<String>, String> {
             if is_chrome_id(id) {
                 Ok(id.to_owned())
             } else {
-                Err(format!("{id:?} is not a Chrome extension id (32 letters a-p)"))
+                Err(format!(
+                    "{id:?} is not a Chrome extension id (32 letters a-p)"
+                ))
             }
         })
         .collect()
@@ -54,7 +56,10 @@ mod tests {
             "ABCDEFGHIJKLMNOPABCDEFGHIJKLMNOP",
             "chrome-extension://abcdefghijklmnopabcdefghijklmnop/",
         ] {
-            assert!(parse_chrome_ids(Some(&format!("{ID},{bad}"))).is_err(), "{bad}");
+            assert!(
+                parse_chrome_ids(Some(&format!("{ID},{bad}"))).is_err(),
+                "{bad}"
+            );
         }
     }
 }

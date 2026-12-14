@@ -1,9 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-#[cfg(target_os = "macos")]
-mod os_lock;
 mod biometric_keychain;
 mod databases;
+#[cfg(target_os = "macos")]
+mod os_lock;
 mod quick_access;
 mod session_keychain;
 #[cfg(target_os = "macos")]
@@ -147,8 +147,16 @@ fn wipe_before_sleep(app: &AppHandle) {
     session_keychain::reload_or_fall_back(
         &app.state::<SessionGate>(),
         window.is_some(),
-        || window.as_ref().map_or(Ok(()), |w| w.reload().map_err(|e| e.to_string())),
-        || window.as_ref().map_or(Ok(()), |w| w.eval(lock_script()).map_err(|e| e.to_string())),
+        || {
+            window
+                .as_ref()
+                .map_or(Ok(()), |w| w.reload().map_err(|e| e.to_string()))
+        },
+        || {
+            window
+                .as_ref()
+                .map_or(Ok(()), |w| w.eval(lock_script()).map_err(|e| e.to_string()))
+        },
     );
 }
 
@@ -169,7 +177,10 @@ fn register_native_host(home: &std::path::Path) {
     };
     // `cargo tauri dev` builds only the app.
     if !host.is_file() {
-        eprintln!("native messaging host not registered: no {}", host.display());
+        eprintln!(
+            "native messaging host not registered: no {}",
+            host.display()
+        );
         return;
     }
     let chrome_ids = native_messaging::chrome_extension_ids();
@@ -277,7 +288,9 @@ fn main() {
                     api.prevent_close();
                     hide_and_lock(&webview);
                 }
-                WindowEvent::Focused(false) => window.app_handle().state::<QuickAccess>().blur(&webview),
+                WindowEvent::Focused(false) => {
+                    window.app_handle().state::<QuickAccess>().blur(&webview)
+                }
                 _ => {}
             }
         })
@@ -286,7 +299,10 @@ fn main() {
 
     app.run(|_app, _event| {
         // Cmd+Q: wait for the web app's clipboard clear. `code` is set when we exit ourselves.
-        if let tauri::RunEvent::ExitRequested { api, code: None, .. } = &_event {
+        if let tauri::RunEvent::ExitRequested {
+            api, code: None, ..
+        } = &_event
+        {
             api.prevent_exit();
             request_quit(_app);
         }

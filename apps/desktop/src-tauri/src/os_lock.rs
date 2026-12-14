@@ -190,7 +190,11 @@ mod tests {
         assert_eq!(
             names,
             [
-                (OsEvent::ScreenLocked, Center::Distributed, "com.apple.screenIsLocked".into()),
+                (
+                    OsEvent::ScreenLocked,
+                    Center::Distributed,
+                    "com.apple.screenIsLocked".into()
+                ),
                 (
                     OsEvent::SessionResigned,
                     Center::Workspace,
@@ -201,7 +205,11 @@ mod tests {
                     Center::Workspace,
                     "NSWorkspaceScreensDidSleepNotification".into()
                 ),
-                (OsEvent::WillSleep, Center::Workspace, "NSWorkspaceWillSleepNotification".into()),
+                (
+                    OsEvent::WillSleep,
+                    Center::Workspace,
+                    "NSWorkspaceWillSleepNotification".into()
+                ),
             ]
         );
     }
