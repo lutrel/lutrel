@@ -10,6 +10,7 @@ import {
 } from "@repo/client";
 import { Toaster } from "@repo/ui/components/Toaster";
 import { ThemeProvider } from "@repo/ui/providers/ThemeProvider";
+import { useEffect } from "react";
 import { ErrorBoundary } from "react-error-boundary";
 import { onSignedOutElsewhere, SecondFactorPromptRoot } from "@/features/auth";
 import { usePreferencesStore } from "@/hooks/use-preferences-store";
@@ -32,6 +33,11 @@ function App() {
   const profileStore = useProfileStore();
   const preferencesStore = usePreferencesStore();
   useGlobalErrorToast();
+  useEffect(() => {
+    // `import.meta.env.DEV` is false in a production build, so the hook's chunk is never emitted.
+    if (!import.meta.env.DEV || isDesktopShell()) return;
+    void import("./debug-hook").then(({ installDebugHook }) => installDebugHook(profileStore));
+  }, [profileStore]);
 
   return (
     <ErrorBoundary

@@ -26,5 +26,17 @@ desktop app's commands on node:sqlite, for `test/ipc-driver.test.ts`.
 The web driver leans on SQLocal internals (`src/drivers/web.ts`); `test/browser/` covers its transactions, so run
 it when bumping `sqlocal`.
 
+**Debugging (web, dev builds only).** Firefox has no OPFS viewer, and SQLocal's worker holds an exclusive handle on
+each open database, so the dev build installs `window.lutrelDebug` (`apps/web/src/app/debug-hook.ts`, behind
+`import.meta.env.DEV`; the production build fails if the name shows up, `vite-plugin-forbid-in-bundle.ts`):
+`list()` (registry rows, OPFS files, `unlisted` files no profile names), `query(db, sql, params?)` (rows for
+`console.table`), `tables(db)`, `pending(profileId)` (queued and parked outbox changes) and `download(db)`
+(`<db>.sqlite3` for DB Browser for SQLite, TablePlus or `sqlite3`). Databases are `lutrel-profiles` and each
+profile's `databaseName`. It goes through `debugDatabase` (`src/drivers/web.ts`): the client the app has open, else
+a short-lived one; in-memory databases too. `query` takes only `SELECT` / reading `PRAGMA` unless `{ write: true }`:
+a write bypasses the outbox, migrations and `Vault.transaction`. It never touches `secretsStore`: the databases
+hold ciphertext and metadata only. Not in the desktop shell (native SQLite files) or on mobile: pull the expo-sqlite
+files from the simulator or with `adb`.
+
 What a device copy exposes: `docs/security/threat-model-inputs.md` — keep it current when on-device storage or key
 caching changes.

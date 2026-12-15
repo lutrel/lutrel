@@ -6,8 +6,10 @@ import { visualizer } from "rollup-plugin-visualizer";
 import sqlocal from "sqlocal/vite";
 import { defineConfig, loadEnv } from "vite";
 import { webAlias } from "./alias";
+import { DEBUG_GLOBAL } from "./src/app/debug-global";
 import { ICON_ROUTE, ICON_UPSTREAM } from "./src/lib/icon-proxy";
 import { buildIntegrity } from "./vite-plugin-build-integrity";
+import { forbidInBundle } from "./vite-plugin-forbid-in-bundle";
 import { preloadFonts } from "./vite-plugin-preload-fonts";
 import { seo } from "./vite-plugin-seo";
 
@@ -31,6 +33,7 @@ export default defineConfig(({ mode }) => {
       seo(env.VITE_SITE_URL),
       preloadFonts([FONT_FACES.sans.file, FONT_FACES.display.file]),
       buildIntegrity(),
+      forbidInBundle([DEBUG_GLOBAL]),
       lan && basicSsl(),
       sqlocal({ coi: false }),
       !!process.env.ANALYZE &&
