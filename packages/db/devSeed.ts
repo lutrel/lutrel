@@ -55,9 +55,7 @@ const PASSWORD = "lutrel123";
 const WITH_EDGE_CASES = process.argv.includes("--edge-cases");
 
 async function seed() {
-  const { OPAQUE_OPRF_SEED, OPAQUE_AKE_PRIVATE_KEY } = process.env;
-  // Old name read as fallback for one release.
-  const SERVER_DATA_KEY = process.env.SERVER_DATA_KEY ?? process.env.OPAQUE_SERVER_SETUP;
+  const { OPAQUE_OPRF_SEED, OPAQUE_AKE_PRIVATE_KEY, SERVER_DATA_KEY } = process.env;
   if (!OPAQUE_OPRF_SEED || !OPAQUE_AKE_PRIVATE_KEY || !SERVER_DATA_KEY) {
     console.error(
       "OPAQUE_OPRF_SEED, OPAQUE_AKE_PRIVATE_KEY and SERVER_DATA_KEY env vars are required. Copy them from apps/server/.env (generate via bun apps/server/scripts/opaque-cf-bootstrap.ts).",

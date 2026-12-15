@@ -162,11 +162,7 @@ const envSchema = envFields
 export type ServerEnv = z.output<typeof envSchema>;
 
 export function parseServerEnv(env: Record<string, string | undefined>): ServerEnv {
-  // Old name, read for one release so existing deployments keep their key.
-  const result = envSchema.safeParse({
-    ...env,
-    SERVER_DATA_KEY: env.SERVER_DATA_KEY ?? env.OPAQUE_SERVER_SETUP,
-  });
+  const result = envSchema.safeParse(env);
   if (!result.success) {
     const problems = result.error.issues.map(
       (issue) => `${issue.path.join(".")}: ${issue.message}`,

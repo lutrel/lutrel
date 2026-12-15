@@ -29,13 +29,6 @@ describe("parseServerEnv", () => {
     expect(parseServerEnv({ ...valid, SERVER_DATA_KEY: hex }).SERVER_DATA_KEY).toBe(hex);
   });
 
-  it("reads the old OPAQUE_SERVER_SETUP name when SERVER_DATA_KEY is unset", () => {
-    const { SERVER_DATA_KEY: key, ...rest } = valid;
-    expect(parseServerEnv({ ...rest, OPAQUE_SERVER_SETUP: key }).SERVER_DATA_KEY).toBe(key);
-    const other = randomBytes(32).toString("base64");
-    expect(parseServerEnv({ ...valid, OPAQUE_SERVER_SETUP: other }).SERVER_DATA_KEY).toBe(key);
-  });
-
   it.each([
     ["unset", undefined],
     ["not base64", "%".repeat(44)],

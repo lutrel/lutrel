@@ -5,9 +5,9 @@ import { SERVER_ENV_KEYS } from "./env";
 
 const SERVER = path.resolve(import.meta.dirname, "..");
 
-// DATABASE_URL is read by @repo/db. NODE_ENV comes from the runtime; OPAQUE_SERVER_SETUP is SERVER_DATA_KEY's old name.
+// DATABASE_URL is read by @repo/db. NODE_ENV comes from the runtime.
 const READ_ELSEWHERE = ["DATABASE_URL"];
-const NOT_CONFIG = new Set(["NODE_ENV", "OPAQUE_SERVER_SETUP"]);
+const NOT_CONFIG = new Set(["NODE_ENV"]);
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {

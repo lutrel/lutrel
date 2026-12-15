@@ -62,7 +62,7 @@ services:
       - REDIS_PASSWORD=${REDIS_PASSWORD:?REDIS_PASSWORD is required}
       - OPAQUE_OPRF_SEED=${OPAQUE_OPRF_SEED:?OPAQUE_OPRF_SEED is required}
       - OPAQUE_AKE_PRIVATE_KEY=${OPAQUE_AKE_PRIVATE_KEY:?OPAQUE_AKE_PRIVATE_KEY is required}
-      - SERVER_DATA_KEY=${SERVER_DATA_KEY:-${OPAQUE_SERVER_SETUP:?SERVER_DATA_KEY is required}}
+      - SERVER_DATA_KEY=${SERVER_DATA_KEY:?SERVER_DATA_KEY is required}
       # The web app first (invite links default to it), then the desktop app (apps/desktop).
       - CORS_ORIGIN=${CORS_ORIGIN:-https://${PUBLIC_HOSTNAME},tauri://localhost}
       # The browser extension's origins (Chrome, Firefox) for its Touch ID device login.
