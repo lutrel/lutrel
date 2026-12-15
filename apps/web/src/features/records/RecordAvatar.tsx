@@ -14,6 +14,7 @@ import {
   WifiIcon,
 } from "lucide-react";
 import { VaultMark } from "@/features/vaults";
+import { AVATAR_SIZES, type AvatarSize } from "./avatar-sizes";
 import { WebsiteAvatar } from "./WebsiteAvatar";
 
 export const RECORD_TYPE_ICONS: Record<RecordType, LucideIcon> = {
@@ -27,18 +28,18 @@ export const RECORD_TYPE_ICONS: Record<RecordType, LucideIcon> = {
   passkey: FingerprintIcon,
 };
 
-const SIZES = {
-  default: { tile: "size-9 rounded-[10px]", icon: "size-[1.125rem]" },
-  md: { tile: "size-[2.625rem] rounded-xl", icon: "size-5" },
-  ml: { tile: "size-12 rounded-[13px]", icon: "size-6" },
-  header: { tile: "size-13 rounded-[14px]", icon: "size-[1.625rem]" },
-  lg: { tile: "size-14 rounded-2xl", icon: "size-7" },
-  xl: { tile: "size-16 rounded-[1.125rem]", icon: "size-8" },
-} as const;
+const ICON_SIZES = {
+  default: "size-[1.125rem]",
+  md: "size-5",
+  ml: "size-6",
+  header: "size-[1.625rem]",
+  lg: "size-7",
+  xl: "size-8",
+} as const satisfies Record<AvatarSize, string>;
 
 type RecordTypeTileProps = {
   type: RecordType;
-  size?: keyof typeof SIZES;
+  size?: AvatarSize;
   className?: string;
 };
 
@@ -49,10 +50,10 @@ export function RecordTypeTile({ type, size = "default", className }: RecordType
   return (
     <span
       style={hueTint(RECORD_TYPE_HUES[type])}
-      className={cn("grid shrink-0 place-items-center", SIZES[size].tile, className)}
+      className={cn("grid shrink-0 place-items-center", AVATAR_SIZES[size].box, className)}
       aria-hidden
     >
-      <Icon className={SIZES[size].icon} />
+      <Icon className={ICON_SIZES[size]} />
     </span>
   );
 }
@@ -60,7 +61,7 @@ export function RecordTypeTile({ type, size = "default", className }: RecordType
 type RecordAvatarProps = {
   record: RecordData;
   className?: string;
-  size?: keyof typeof SIZES;
+  size?: AvatarSize;
   /** Marked in the bottom-right corner (a list mixing several vaults). */
   vault?: VaultInfo;
 };
