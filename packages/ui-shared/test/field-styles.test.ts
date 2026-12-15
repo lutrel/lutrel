@@ -14,6 +14,7 @@ const SHARED_SURFACE = [
   "focus:border-ring",
   "dark:border-white/14",
   "dark:bg-white/5",
+  "dark:focus:bg-white/5",
 ];
 
 const source = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
@@ -29,7 +30,7 @@ describe("field surface", () => {
     const web = literal(
       source("../../ui/src/lib/field-styles.ts"),
       /export const fieldClassName =\s*"([^"]+)"/,
-    ).map((cls) => cls.replace(/^focus-visible:/, "focus:"));
+    ).map((cls) => cls.replace(/(^|:)focus-visible:/, "$1focus:"));
 
     expect(web).toEqual(expect.arrayContaining(SHARED_SURFACE));
   });
