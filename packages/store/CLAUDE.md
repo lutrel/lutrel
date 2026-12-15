@@ -36,7 +36,7 @@ profile's `databaseName`. It goes through `debugDatabase` (`src/drivers/web.ts`)
 a short-lived one; in-memory databases too. `query` takes only `SELECT` / reading `PRAGMA` unless `{ write: true }`:
 a write bypasses the outbox, migrations and `Vault.transaction`. It never touches `secretsStore`: the databases
 hold ciphertext and metadata only. Not in the desktop shell (native SQLite files) or on mobile: pull the expo-sqlite
-files from the simulator or with `adb`.
+files from the simulator or with `adb`. Usage: `docs/debugging-local-databases.md`.
 
 What a device copy exposes: `docs/security/threat-model-inputs.md` — keep it current when on-device storage or key
 caching changes.
