@@ -1,6 +1,7 @@
-import { logError, useStore } from "@repo/client";
+import { useStore } from "@repo/client";
 import { toast } from "@repo/ui";
 import { Button } from "@repo/ui/components/Button";
+import { logError } from "@repo/util";
 import { PuzzleIcon } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import {

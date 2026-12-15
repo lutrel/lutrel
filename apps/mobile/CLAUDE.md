@@ -116,7 +116,8 @@ home and holds it until the unlocked tree mounts (`useOpenSharedLogin`).
 ## Error handling
 
 Shared logic is in `packages/client/src/errors` (see `apps/web/CLAUDE.md`, "Error handling"): `userMessage`,
-`describeError`, `logError`. Never call `console.*` directly, never render `error.message`.
+`describeError`; `logError` comes from `@repo/util`,
+not `@repo/client`. Never call `console.*` directly, never render `error.message`.
 
 - Route boundaries are expo-router's: route files and layouts re-export
   `RouteErrorFallback as ErrorBoundary` (`src/components/RouteErrorFallback.tsx`). Add the re-export to a new

@@ -1,9 +1,10 @@
-import { breachCountLabel, formatTimeAgo, logError } from "@repo/client";
+import { breachCountLabel, formatTimeAgo } from "@repo/client";
 import { toast } from "@repo/ui";
 import { Button } from "@repo/ui/components/Button";
 import { Label } from "@repo/ui/components/Label";
 import { Spinner } from "@repo/ui/components/Spinner";
 import { Switch } from "@repo/ui/components/Switch";
+import { logError } from "@repo/util";
 import { MonitorList, MonitorPage, useChangeFootnote } from "./MonitorPage";
 import { MonitorRecordItem } from "./MonitorRecordItem";
 import { useBreach } from "./PassMonitorContext";

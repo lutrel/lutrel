@@ -8,8 +8,12 @@ const setBiometricDismissed = vi.fn();
 const enroll = vi.fn();
 const dismiss = vi.fn();
 
-vi.mock("@repo/client", () => ({
+vi.mock("@repo/util", async () => ({
+  ...(await vi.importActual<typeof import("@repo/util")>("@repo/util")),
   logError: vi.fn(),
+}));
+
+vi.mock("@repo/client", () => ({
   useEnrollBiometric: () => ({ enroll, dismiss }),
   useStore: () => ({ setBiometricDismissed }),
 }));

@@ -1,4 +1,3 @@
-import { logError } from "@repo/client";
 import { toast } from "@repo/ui";
 import { Button } from "@repo/ui/components/Button";
 import {
@@ -12,6 +11,7 @@ import {
 import { Input } from "@repo/ui/components/Input";
 import { Label } from "@repo/ui/components/Label";
 import { Spinner } from "@repo/ui/components/Spinner";
+import { logError } from "@repo/util";
 import { FingerprintIcon } from "lucide-react";
 import { type FormEvent, useId, useState } from "react";
 import {

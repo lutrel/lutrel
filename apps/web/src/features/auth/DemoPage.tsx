@@ -1,8 +1,9 @@
-import { DEMO_VAULT_NAME, logError, profileHue, useStore } from "@repo/client";
+import { DEMO_VAULT_NAME, profileHue, useStore } from "@repo/client";
 import { Button } from "@repo/ui/components/Button";
 import { Card, CardContent } from "@repo/ui/components/Card";
 import { FieldError } from "@repo/ui/components/Field";
 import { Spinner } from "@repo/ui/components/Spinner";
+import { logError } from "@repo/util";
 import { useEffect, useRef, useState } from "react";
 import { authPaths } from "@/app/route-paths";
 import { PageMeta } from "@/components/PageMeta";

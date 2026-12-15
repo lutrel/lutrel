@@ -227,8 +227,9 @@ values pass); the theme is parsed by `@repo/ui-shared` `parseThemePreference`.
 
 - Shared logic lives in `packages/client/src/errors`: `userMessage` (tRPC error code → fixed text, never the
   error's own message), `describeError` (message + short error ID + copyable details: ID, version, platform,
-  error name, code, stack frames; **no message text, no record data**) and `logError` / `logWarning`. Never call
-  `console.*` directly (a test enforces it): production logs only the error's name, messages can hold secrets.
+  error name, code, stack frames; **no message text, no record data**) and, from `@repo/util` (not `@repo/client`),
+  `logError` / `logWarning`. Never call `console.*` directly (a test enforces it): production logs only the
+  error's name, messages can hold secrets.
 - `RouteErrorBoundary` (`components/`) wraps the auth, settings and record route groups in `app/routes.tsx`, and the
   `Switch` inside the record and settings layouts. A crash shows the fallback in that view only; navigating clears it.
   `App.tsx` keeps the outermost boundary (`ErrorFallback`, reload only).

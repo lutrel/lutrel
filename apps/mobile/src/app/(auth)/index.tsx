@@ -1,4 +1,4 @@
-import { logError, useBiometricRestore, useStore } from "@repo/client";
+import { useBiometricRestore, useStore } from "@repo/client";
 import {
   BiometricUnlockButton,
   type BottomSheetRef,
@@ -9,6 +9,7 @@ import {
   toast,
 } from "@repo/ui-native";
 import { FIELD_COLORS } from "@repo/ui-shared";
+import { logError } from "@repo/util";
 import { ShieldCheck } from "lucide-react-native";
 import { useRef, useState } from "react";
 import { Alert, Pressable, ScrollView, Text, View } from "react-native";

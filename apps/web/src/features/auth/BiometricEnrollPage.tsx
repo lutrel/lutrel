@@ -1,4 +1,4 @@
-import { logError, useEnrollBiometric, useStore } from "@repo/client";
+import { useEnrollBiometric, useStore } from "@repo/client";
 import { Button } from "@repo/ui/components/Button";
 import {
   Card,
@@ -10,6 +10,7 @@ import {
 } from "@repo/ui/components/Card";
 import { FieldError } from "@repo/ui/components/Field";
 import { Spinner } from "@repo/ui/components/Spinner";
+import { logError } from "@repo/util";
 import { CheckIcon, FingerprintIcon } from "lucide-react";
 import { useState } from "react";
 import { useLocation } from "wouter";

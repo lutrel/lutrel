@@ -1,7 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
   accountProfileEntry,
-  logError,
   profileHue,
   RECOVERY_ERROR_MESSAGES,
   RECOVERY_OFFLINE_NOTE,
@@ -24,6 +23,7 @@ import { ControlledPasswordInput } from "@repo/ui/components/form/ControlledPass
 import { FormLock } from "@repo/ui/components/form/FormLock";
 import { Note } from "@repo/ui/components/Note";
 import { Spinner } from "@repo/ui/components/Spinner";
+import { logError } from "@repo/util";
 import {
   ArrowRightIcon,
   CheckIcon,

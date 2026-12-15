@@ -1,5 +1,5 @@
-import { logError } from "@repo/client";
 import { toast } from "@repo/ui-native";
+import { logError } from "@repo/util";
 import { useEffect } from "react";
 import { nativeClipboard } from "@/lib/clipboard";
 import { describeNativeError, reportNativeError } from "@/lib/error-report";

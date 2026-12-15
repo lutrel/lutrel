@@ -1,12 +1,12 @@
 import {
   BiometricEnrollOfflineError,
-  logError,
   useEnrollBiometric,
   useStore,
   useTRPCClient,
 } from "@repo/client";
 import { secretsStore } from "@repo/store";
 import { toast } from "@repo/ui";
+import { logError } from "@repo/util";
 import { useEffect, useState } from "react";
 import { biometricSupport, isDesktopShell } from "@/lib/desktop-shell";
 import { SettingsGroup } from "./SettingsGroup";

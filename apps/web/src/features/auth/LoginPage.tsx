@@ -1,6 +1,5 @@
 import {
   DEMO_VAULT_NAME,
-  logError,
   profileHue,
   removeVaultDescription,
   signInErrorMessage,
@@ -11,6 +10,7 @@ import {
   useStore,
   useUnlock,
 } from "@repo/client";
+import { logError } from "@repo/util";
 import { useCallback, useState } from "react";
 import { Redirect } from "wouter";
 import { authPaths } from "@/app/route-paths";
