@@ -1,5 +1,18 @@
-import { type ClipboardAccess, useCopyToClipboard } from "@repo/client";
-import { clearClipboardIfUnchanged, clipboardChangeCount, isDesktopShell } from "./desktop-shell";
+import {
+  CLIPBOARD_CLEAR_PREFERENCE,
+  type ClipboardAccess,
+  copyToClipboard,
+  useChoicePreference,
+  useCopyToClipboard,
+} from "@repo/client";
+import { logError } from "@repo/util";
+import { useCallback } from "react";
+import {
+  clearClipboardAfter,
+  clearClipboardIfUnchanged,
+  clipboardChangeCount,
+  isDesktopShell,
+} from "./desktop-shell";
 
 /**
  * The browser's clipboard. Reads only once the user has granted
@@ -51,6 +64,25 @@ export const desktopClipboard = {
     await clearClipboardIfUnchanged(copiedChangeCount);
   },
 } satisfies ClipboardAccess;
+
+/**
+ * The desktop quick access panel's copy: its window closes right after, so the auto-clear is the shell's
+ * (`clearClipboardAfter`), with the same preference and the same "unless something newer" rule.
+ */
+export function useHandOffCopySecret() {
+  const [clearSeconds] = useChoicePreference(CLIPBOARD_CLEAR_PREFERENCE);
+  return useCallback(
+    async (value: string | undefined) => {
+      if (!(await copyToClipboard(webClipboard, value, 0))) return false;
+      if (clearSeconds > 0)
+        await clearClipboardAfter(clearSeconds).catch((e: unknown) =>
+          logError("Scheduling the clipboard clear failed", e),
+        );
+      return true;
+    },
+    [clearSeconds],
+  );
+}
 
 /** Copies with the user's auto-clear preference; resolves `false` when the copy failed. */
 export function useCopySecret() {

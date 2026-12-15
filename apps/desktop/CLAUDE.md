@@ -52,14 +52,15 @@ your keychain, listed in `docs/ops/desktop-releases.md` (Apple signing). The sig
 ## Security
 
 - The web content gets the session keychain, Touch ID, database, quick access, clipboard, device name and
-  extension pairing commands and nothing else: `capabilities/main.json` grants `allow-session-store` / `-load` /
-  `-clear`, `allow-biometric-available` / `-enroll` / `-unlock` / `-remove`, `allow-db-query` / `-exists` / `-close` /
-  `-delete`, `allow-app-quit`, `allow-quick-access-close` / `allow-open-url`, `allow-clipboard-change-count` / `-clear`,
-  `allow-device-name`, `allow-native-pairing-confirm` / `-cancel` / `-revoke`, `allow-native-pairings-list` (declared in
-  `build.rs`, `AppManifest::commands`); no plugin
+  extension pairing commands and nothing else. The quick access panel's window has its own, smaller capability
+  (`capabilities/quick-access.json`, Quick access below); the main window's `capabilities/main.json` grants
+  `allow-session-store` / `-load` / `-clear`, `allow-biometric-available` / `-enroll` / `-unlock` / `-remove`,
+  `allow-db-query` / `-exists` / `-close` / `-delete`, `allow-app-quit`, `allow-open-url`,
+  `allow-clipboard-change-count` / `-clear`, `allow-device-name`, `allow-native-pairing-confirm` / `-cancel` /
+  `-revoke`, `allow-native-pairings-list` (declared in `build.rs`, `AppManifest::commands`); no plugin
   permission is granted (the updater and the global shortcut run in Rust only), no `withGlobalTauri`
   (`@tauri-apps/api` `invoke` uses Tauri's internal bridge). `test/shell-config.test.mjs` pins the list in the
-  capability, `build.rs`, `generate_handler!`, the web shell's keychain, Touch ID, quick access, clipboard and device
+  capabilities, `build.rs`, `generate_handler!`, the web shell's keychain, Touch ID, quick access, clipboard and device
   name calls and the
   store's IPC driver's database calls. A new
   command needs its own permission, that test's list changed, and a Rust unit test.
@@ -126,8 +127,10 @@ directory 0700, files 0600 (SQLite gives `-wal` / `-shm` the same mode). WAL, `s
   `db_exists(name)` never opens or creates anything; `db_close(name)`; `db_delete(name)` closes it and removes the
   file with its `-wal` / `-shm` / `-journal`.
 - Transactions are `BEGIN` / `COMMIT` / `ROLLBACK` statements on that one connection, so the JS driver serializes
-  every query per database, as `packages/store/src/drivers/native.ts` does. Every page load (each lock reloads)
-  rolls back and closes every connection (`on_page_load` in `src/main.rs`).
+  every query per database, as `packages/store/src/drivers/native.ts` does. Connections are per page (webview label):
+  the quick access panel's page has its own, beside the main window's (WAL and the busy timeout order them). A page
+  load (each lock reloads) rolls back and closes that page's connections (`on_page_load` in `src/main.rs`), the
+  panel's window going closes its own; `db_delete` closes every page's.
 - IPC values: JSON `null`, numbers, strings and booleans (bound as 0 / 1) as they are; a blob is
   `{"$blob": "<base64>"}` and an integer outside the JS safe range `{"$bigint": "<decimal>"}`, both ways.
 - Confinement (the page gets general SQL): `name` is `lutrel-profiles` or `lutrel-<lowercase uuid>`, never a
@@ -153,8 +156,9 @@ in front, so the auto-clear (Settings → Security, Clear clipboard) would leave
 (`clipboard_change_count`) and clears through the shell (`clipboard_clear(changeCount)`), which empties the general
 pasteboard only while that count is unchanged, so another app's newer copy stays. No change count (the command failed):
 the page's own `writeText("")` as on web. The lock and the quit flush take the same path; the sleep wipe stays
-unconditional (above). Manual check: set the clear to 15 seconds, copy a password, switch to another app, wait 15
-seconds, paste: nothing pastes; copy text in another app within the 15 seconds: it still pastes after them.
+unconditional (above). The quick access panel's window goes right after its copy, so the shell times its clear
+(`clipboard_clear_after`, Quick access). Manual check: set the clear to 15 seconds, copy a password, switch to another
+app, wait 15 seconds, paste: nothing pastes; copy text in another app within the 15 seconds: it still pastes after them.
 
 ## Device name
 
@@ -241,26 +245,52 @@ extension's channel to the app; framing, messages, registration, the caller chec
 
 ## Quick access
 
-`src/quick_access.rs` (logic on a `QuickWindow` trait, so the unit tests never open a window) and
-`apps/web/src/features/quick-access`: Cmd+Shift+L (`tauri-plugin-global-shortcut`, registered in `setup`, fixed;
-another app holding it only logs) toggles a search panel over the vault from any app.
+`src/quick_access.rs` (logic on a `QuickShell` trait, so the unit tests never open a window),
+`apps/web/src/app/QuickAccessApp.tsx` and `apps/web/src/features/quick-access`: Cmd+Shift+L
+(`tauri-plugin-global-shortcut`, registered in `setup`, fixed; another app holding it only logs) opens a search panel
+over any app, Spotlight-like; the shortcut again closes it.
 
-- The panel is the main window, not a second one: the keys live in that page only. A hidden or minimized window
-  opens small (640 x 520), centred and on top; one on screen keeps its frame. Rust dispatches
-  `lutrel:quick-access-open` (`QUICK_ACCESS_OPEN_EVENT`, the three events pinned by the config test), the page
-  renders the panel over everything (`DesktopQuickAccess` in `app/routes.tsx`, lazy; `#root` inert, the vault's
-  shortcuts muted by a `ShortcutLayer`).
-- Locked: the panel shows `QuickUnlock` (Touch ID, or the password; no recovery or vault switch), then the search.
-  Closing the panel never locks: the auto-lock, screen lock and closing the window still do.
+- Its own window, `quick-access` in `tauri.conf.json` (`create: false`): transparent, borderless, on top, on every
+  Space, with the window's blur behind it (`windowEffects`: Liquid Glass, `popover` before macOS 26), centred near
+  the top of the screen the pointer is on (`panel_position`). The shell builds it on the shortcut and destroys it on
+  close, so every open is a fresh page and the keys it holds go with its window. The main window is never shown,
+  resized, covered or reordered; macOS may still raise it when the panel activates the app (manual check below).
+- Transparency: `macOSPrivateApi` (and tauri's `macos-private-api` feature; since Tauri 2.12.1 the private
+  `drawsBackground` key is used either way). Private API: such a build is for direct, notarized distribution only,
+  never the Mac App Store (App Review refuses it).
+- The page: the same bundle; `main.tsx` renders `QuickAccessApp` when the window's label is `quick-access`
+  (`isQuickAccessWindow`). Its own providers, `StoreProvider syncEnabled={false}` (the main window syncs; two pages
+  would push the same outbox twice), no routes. Its own database connections (`databases.rs`, per webview label).
+- Keys: the main window's page hands the login bundle (account key + server session) to the shell, as for a
+  restart (Session in the keychain); the panel restores the vault from it (`SessionRestore`, `session_load`) and
+  wipes nothing it doesn't hold: no second copy is kept in Rust. The keychain item exists only while the vault is
+  unlocked. The shell's locks (screen lock, fast user switching, display sleep, sleep, closing the main window) and
+  quit close the panel first (`close_quick_access`); the main page's own lock (idle lock, Lock) and its sign-out close
+  it with their `session_clear`, which from the main window destroys the panel before it drops the item (`clear_from`
+  in `src/session_keychain.rs`): the lock's last step, after the main page's keys are wiped. Capability
+  `capabilities/quick-access.json`: the session, Touch ID unlock / remove, its databases (no delete), device name,
+  `quick_access_close`, `open_url`, `clipboard_clear_after`; no enrolment, pairing or quit.
+- Locked (no keychain session): the panel shows `QuickUnlock` (Touch ID, or the password; no recovery or vault
+  switch), then the search. Its unlock stores the session; `session_store` from the panel sends the main window
+  `lutrel:desktop-session-stored` (`DESKTOP_SESSION_STORED_EVENT`, pinned by the config test), and a locked or offline
+  main page reloads and restores it (`VaultLock`), so the main window's auto-lock runs for it.
 - Results: logins only, title and username, never a secret. Enter copies the password, Cmd+U the username, Cmd+T the
   one-time code (computed for the selected login beforehand, so the copy stays in the key press for WebKit's user
   activation), Cmd+O opens the first http(s) website: `open_url` refuses any other URL and runs `/usr/bin/open`.
   The webview has no new-window handler, so `installBlankLinkHandler` (`apps/web/src/lib/desktop-shell.ts`) sends a
   click on an http(s) `target="_blank"` link, or a middle-click on any http(s) link, to `open_url` instead of
   navigating.
-  Copies go through `useCopySecret` (the auto-clear and the quit flush apply).
-- Closing: Esc, a finished action or focus loss call `quick_access_close`; the shortcut again closes it in Rust. Focus
-  loss is `WindowEvent::Focused(false)` sent to the page as `lutrel:quick-access-blur`, which it ignores while an
-  unlock runs (the Touch ID prompt takes the focus). Rust dispatches `lutrel:quick-access-close`, puts the frame
-  back, hides or minimizes the window as it was, and hides the app when it was not in front, so the app the shortcut
-  came from gets the focus back for the paste. Tray Open / the Dock close it first; a page load (each lock) resets it.
+- Copies: `useHandOffCopySecret` (`apps/web/src/lib/clipboard.ts`): the page writes, then
+  `clipboard_clear_after(seconds)` (the Clear clipboard setting) has the shell clear it later, unless something newer
+  was copied (`PendingClear` in `src/clipboard.rs`; each schedule gets a new generation, so an old timer never
+  clears a later copy); a lock or quit runs it at once. Tray Open and the Dock close the panel but keep its timer.
+- Closing: Esc, a finished action or focus loss call `quick_access_close`. Focus loss is `WindowEvent::Focused(false)`
+  sent to the page as `lutrel:quick-access-blur` (`QUICK_ACCESS_BLUR_EVENT`), which it ignores while an unlock runs
+  (the Touch ID prompt takes the focus). The shell then gives the focus back to the app in front when the shortcut was
+  pressed (`NSWorkspace.frontmostApplication`, activated again), so the paste lands there; not when that was Lutrel,
+  and not when a click in another app already took it. Tray Open and the Dock close it first. `destroy` is
+  asynchronous: a shortcut press before the old window's Destroyed event opens the next panel after it, never the
+  dying window (`QuickAccess`'s `Closing` state); a lock meanwhile cancels that.
+- Manual check (needs the running app): with another app in front, press Cmd+Shift+L: the panel floats over it, the
+  main window stays where it was; type, Enter: the panel goes and the password pastes into that app. With the vault
+  locked: the panel asks for Touch ID, then searches, and the main window shows the vault unlocked.

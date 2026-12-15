@@ -147,7 +147,12 @@ keys first (so a `persistSession` during the logout, after a 401, saves nothing)
 after any save already under way (`@repo/store` runs saves and clears in call order). The shell also clears it
 before it dispatches `lutrel:desktop-lock` on screen lock, fast user switching, display sleep and window close, for a page
 that never runs the lock; before the Mac sleeps it reloads the webview instead, so the keys leave memory before the sleep.
-Only a quit while unlocked (or a restart of the Mac) leaves it for the next start.
+Only a quit while unlocked (or a restart of the Mac) leaves it for the next start. The quick access panel (a window and
+page of its own, apps/desktop/CLAUDE.md, Quick access) restores the vault from the same item each time it opens, with
+sync off, and its keys go with its window when it closes; every lock closes it (the shell's locks first, the page's
+own lock when it drops the item). Unlocked in the panel (no item), it stores the item, and the main window, locked or
+`offline`, reloads to restore it (`lutrel:desktop-session-stored`); opening the panel on an `offline` session stores
+nothing, so it never reloads the main window.
 Mobile: a restored session has no password in memory, so once it expires the vault stays unlocked `offline` until the
 user signs in again in `ReconnectSheet` (only attaches server auth). Its welcome screen lists the device's profiles
 (`ProfileList`: each a shortcut to its unlock, Remove all) from two profiles on; a single one is the Unlock button's.

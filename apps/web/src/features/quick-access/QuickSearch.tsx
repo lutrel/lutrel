@@ -5,7 +5,7 @@ import { Kbd } from "@repo/ui/components/Kbd";
 import { cn } from "@repo/ui/lib/utils";
 import { SearchIcon } from "lucide-react";
 import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from "react";
-import { useCopySecret } from "@/lib/clipboard";
+import { useHandOffCopySecret } from "@/lib/clipboard";
 import { openUrl } from "@/lib/desktop-shell";
 import { type QuickLogin, quickAccessResults } from "./quick-access-results";
 
@@ -44,7 +44,7 @@ export function QuickSearch({ onDone }: { onDone: () => void }) {
   const selected: QuickLogin | undefined = results[index];
   // Ready before the key press: a copy after an await loses WebKit's user activation.
   const totp = useTotp(selected?.totp || undefined);
-  const copy = useCopySecret();
+  const copy = useHandOffCopySecret();
 
   async function run(action: Action, record: QuickLogin | undefined) {
     if (!record) return;

@@ -16,7 +16,7 @@ mod updates;
 use biometric_keychain::{
     biometric_available, biometric_enroll, biometric_remove, biometric_unlock,
 };
-use clipboard::{clipboard_change_count, clipboard_clear};
+use clipboard::{clipboard_change_count, clipboard_clear, clipboard_clear_after, PendingClear};
 use databases::{db_close, db_delete, db_exists, db_query, Databases};
 use device_name::device_name;
 #[cfg(target_os = "macos")]
@@ -24,7 +24,7 @@ use lutrel_desktop::native_messaging;
 use native_pairing::{
     native_pairing_cancel, native_pairing_confirm, native_pairing_revoke, native_pairings_list,
 };
-use quick_access::{open_url, QuickAccess};
+use quick_access::{open_url, AppShell, QuickAccess};
 use session_keychain::{session_clear, session_load, session_store, Keychain, SessionGate};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -45,6 +45,9 @@ const LOCK_EVENT: &str = "lutrel:desktop-lock";
 
 /** `DESKTOP_QUIT_EVENT` in apps/web/src/lib/desktop-shell.ts (test/shell-config.test.mjs fails on drift). */
 const QUIT_EVENT: &str = "lutrel:desktop-quit";
+
+/** `DESKTOP_SESSION_STORED_EVENT` in apps/web/src/lib/desktop-shell.ts (test/shell-config.test.mjs fails on drift). */
+const SESSION_STORED_EVENT: &str = "lutrel:desktop-session-stored";
 
 /** The page flushes the clipboard clear (1 s bound) and calls `app_quit`; this is for a page that never answers. */
 const QUIT_GRACE: Duration = Duration::from_secs(2);
@@ -92,6 +95,7 @@ fn request_quit(app: &AppHandle) {
     if !app.state::<QuitGate>().begin() {
         return;
     }
+    close_quick_access(app);
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         let _ = window.eval(quit_script());
     }
@@ -108,22 +112,38 @@ fn app_quit(app: AppHandle) {
 }
 
 fn toggle_quick_access(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
-        app.state::<QuickAccess>().toggle(&window);
-    }
+    app.state::<QuickAccess>().toggle(&AppShell(app));
 }
 
 /// Esc, an action or focus loss in the panel: the page asks to close it.
 #[tauri::command]
 fn quick_access_close(app: AppHandle) {
+    app.state::<QuickAccess>().close(&AppShell(&app), true);
+}
+
+/// The panel's page and the keys it holds go; Lutrel stays in front.
+fn close_panel(app: &AppHandle) {
+    app.state::<QuickAccess>().close(&AppShell(app), false);
+}
+
+/// Lock (also the main page's own, `session_clear`), sleep and quit: the panel goes first, and its pending
+/// auto-clear runs now.
+pub(crate) fn close_quick_access(app: &AppHandle) {
+    close_panel(app);
+    clipboard::flush_pending_clear(&app.state::<PendingClear>());
+}
+
+/// The panel unlocked or reconnected: the main page restores that session when it is locked (or offline).
+pub(crate) fn session_stored(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
-        app.state::<QuickAccess>().close(&window, true);
+        let _ = window.eval(dispatch_script(SESSION_STORED_EVENT));
     }
 }
 
+/// Tray Open, the Dock, a pairing request: a copy from the panel keeps its timer.
 fn show_main(app: &AppHandle) {
+    close_panel(app);
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
-        app.state::<QuickAccess>().close(&window, false);
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
@@ -133,6 +153,7 @@ fn show_main(app: &AppHandle) {
 /// The keychain item goes first, for a page that never runs the lock; the web lock wipes the keys and
 /// then clears it again as its last step before the reload, so that clear is the authoritative one.
 fn lock_vault(app: &AppHandle) {
+    close_quick_access(app);
     if let Err(e) = session_keychain::clear_any(&Keychain) {
         eprintln!("clearing the keychain session failed: {e}");
     }
@@ -146,6 +167,7 @@ fn lock_vault(app: &AppHandle) {
 /// The session gate stays closed until that page has loaded (`on_page_load`).
 #[cfg(target_os = "macos")]
 fn wipe_before_sleep(app: &AppHandle) {
+    close_quick_access(app);
     if let Err(e) = session_keychain::wipe_and_close(&app.state::<SessionGate>(), &Keychain) {
         eprintln!("clearing the keychain session failed: {e}");
     }
@@ -226,6 +248,7 @@ fn main() {
             open_url,
             clipboard_change_count,
             clipboard_clear,
+            clipboard_clear_after,
             device_name,
             native_pairing_confirm,
             native_pairing_cancel,
@@ -233,24 +256,23 @@ fn main() {
             native_pairing_revoke
         ])
         .on_page_load(|webview, payload| {
-            // A reload or navigation ends the page that held the connections (every lock reloads).
-            if payload.event() == PageLoadEvent::Finished {
+            // The gate waits for the main page's reload; the panel's page never stored the session it guards.
+            let main = webview.label() == MAIN_WINDOW;
+            if payload.event() == PageLoadEvent::Finished && main {
                 if let Some(gate) = webview.try_state::<SessionGate>() {
                     gate.load_finished();
                 }
             }
             if payload.event() == PageLoadEvent::Started {
-                if let Some(gate) = webview.try_state::<SessionGate>() {
-                    gate.load_started();
-                }
-                updates::restart_if_pending(webview.app_handle());
-                if webview.label() == MAIN_WINDOW {
-                    if let Some(window) = webview.app_handle().get_webview_window(MAIN_WINDOW) {
-                        webview.app_handle().state::<QuickAccess>().reset(&window);
+                if main {
+                    if let Some(gate) = webview.try_state::<SessionGate>() {
+                        gate.load_started();
                     }
+                    updates::restart_if_pending(webview.app_handle());
                 }
+                // A reload or navigation ends the page that held the connections (every lock reloads).
                 if let Some(databases) = webview.try_state::<Databases>() {
-                    databases.reset();
+                    databases.reset(webview.label());
                 }
             }
         })
@@ -258,6 +280,7 @@ fn main() {
             app.manage(QuitGate::default());
             app.manage(SessionGate::default());
             app.manage(QuickAccess::default());
+            app.manage(PendingClear::default());
             // Another app may hold the shortcut already: the app runs on without quick access.
             if let Err(e) = app.global_shortcut().register(quick_access::shortcut()) {
                 eprintln!("registering the quick access shortcut failed: {e}");
@@ -294,6 +317,21 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() == quick_access::WINDOW {
+                let app = window.app_handle();
+                match event {
+                    WindowEvent::Focused(false) => {
+                        app.state::<QuickAccess>().blur(&AppShell(app));
+                    }
+                    // The connections go before a reopen (`closed`) builds the next panel under the same label.
+                    WindowEvent::Destroyed => {
+                        app.state::<Databases>().reset(quick_access::WINDOW);
+                        app.state::<QuickAccess>().closed(&AppShell(app));
+                    }
+                    _ => {}
+                }
+                return;
+            }
             if window.label() != MAIN_WINDOW {
                 return;
             }
@@ -304,9 +342,6 @@ fn main() {
                 WindowEvent::CloseRequested { api, .. } => {
                     api.prevent_close();
                     hide_and_lock(&webview);
-                }
-                WindowEvent::Focused(false) => {
-                    window.app_handle().state::<QuickAccess>().blur(&webview)
                 }
                 _ => {}
             }
@@ -355,6 +390,14 @@ mod tests {
         let gate = QuitGate::default();
         assert!(gate.begin());
         assert!(!gate.begin());
+    }
+
+    #[test]
+    fn the_session_stored_event_is_dispatched_by_name() {
+        assert_eq!(
+            dispatch_script(SESSION_STORED_EVENT),
+            r#"window.dispatchEvent(new Event("lutrel:desktop-session-stored"));"#
+        );
     }
 
     #[test]

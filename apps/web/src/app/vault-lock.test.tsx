@@ -3,7 +3,11 @@ import { act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DESKTOP_LOCK_EVENT, DESKTOP_QUIT_EVENT } from "@/lib/desktop-shell";
+import {
+  DESKTOP_LOCK_EVENT,
+  DESKTOP_QUIT_EVENT,
+  DESKTOP_SESSION_STORED_EVENT,
+} from "@/lib/desktop-shell";
 import { renderWithProviders, screen } from "@/test/render";
 import Routes from "./routes";
 
@@ -29,8 +33,11 @@ vi.mock("@/features/auth", () => ({ default: () => <p>auth page</p> }));
 
 type Session = ComponentProps<typeof SessionContext.Provider>["value"];
 
-function renderApp(vaultUnlocked: boolean) {
-  const session = { vaultUnlocked, networkOffline: false } as Session;
+function renderApp(
+  vaultUnlocked: boolean,
+  mode: Session["mode"] = vaultUnlocked ? "online" : undefined,
+) {
+  const session = { vaultUnlocked, mode, networkOffline: false } as Session;
   renderWithProviders(
     <SessionContext.Provider value={session}>
       <ShortcutProvider>
@@ -134,5 +141,43 @@ describe("vault lock", () => {
     await userEvent.keyboard("{Control>}l{/Control}");
 
     expect(lockVault).toHaveBeenCalledTimes(1);
+  });
+
+  describe("the desktop quick access panel stored a session", () => {
+    const reload = vi.fn();
+    beforeEach(() => {
+      reload.mockClear();
+      vi.spyOn(window, "location", "get").mockReturnValue({ reload } as unknown as Location);
+    });
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    const stored = () =>
+      act(() => void window.dispatchEvent(new Event(DESKTOP_SESSION_STORED_EVENT)));
+
+    it("a locked window reloads, so its session restore opens the vault", async () => {
+      renderApp(false);
+      await screen.findByText("settings page");
+      stored();
+      expect(reload).toHaveBeenCalledOnce();
+    });
+
+    it("an offline window reloads to pick up the panel's server session", async () => {
+      renderApp(true, "offline");
+      await screen.findByText("settings page");
+      stored();
+      expect(reload).toHaveBeenCalledOnce();
+    });
+
+    it.each(["online", "local"] as const)(
+      "an unlocked %s window keeps what it shows",
+      async (mode) => {
+        renderApp(true, mode);
+        await screen.findByText("settings page");
+        stored();
+        expect(reload).not.toHaveBeenCalled();
+      },
+    );
   });
 });

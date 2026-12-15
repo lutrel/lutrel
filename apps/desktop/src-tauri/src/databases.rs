@@ -17,7 +17,7 @@ use rusqlite::types::{Value as SqlValue, ValueRef};
 use rusqlite::{config::DbConfig, params_from_iter, Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use tauri::State;
+use tauri::{State, Webview};
 
 const REGISTRY_DATABASE: &str = "lutrel-profiles";
 const PROFILE_DATABASE_PREFIX: &str = "lutrel-";
@@ -45,9 +45,13 @@ pub struct QueryResult {
     pub rows: Value,
 }
 
+/// Each page (webview label) has its own connections: the main window and the quick access panel each run their
+/// own transactions, and a load of one rolls back only its own (SQLite's WAL and busy timeout order the two).
+type Owned = (String, String);
+
 pub struct Databases {
     dir: PathBuf,
-    open: Mutex<HashMap<String, Connection>>,
+    open: Mutex<HashMap<Owned, Connection>>,
 }
 
 /// The store's names only (`REGISTRY_DATABASE` and `profileDatabaseName` in packages/store/src/profiles.ts),
@@ -181,7 +185,7 @@ impl Databases {
         }
     }
 
-    fn connections(&self) -> MutexGuard<'_, HashMap<String, Connection>> {
+    fn connections(&self) -> MutexGuard<'_, HashMap<Owned, Connection>> {
         // A panic mid-query leaves the map itself intact.
         self.open.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -229,24 +233,26 @@ impl Databases {
     /// Opens (creating it if needed) the database on its first query.
     pub fn query(
         &self,
+        owner: &str,
         name: &str,
         sql: &str,
         params: &[Value],
         method: QueryMethod,
     ) -> Result<QueryResult, String> {
         check_name(name)?;
+        let key = (owner.to_string(), name.to_string());
         let mut open = self.connections();
-        if !open.contains_key(name) {
+        if !open.contains_key(&key) {
             let conn = self.connect(name)?;
-            open.insert(name.to_string(), conn);
+            open.insert(key.clone(), conn);
         }
-        execute(&open[name], sql, params, method)
+        execute(&open[&key], sql, params, method)
     }
 
     /// Never opens or creates anything.
     pub fn exists(&self, name: &str) -> Result<bool, String> {
         check_name(name)?;
-        if self.connections().contains_key(name) {
+        if self.connections().keys().any(|(_, open)| open == name) {
             return Ok(true);
         }
         match fs::symlink_metadata(self.path(name, "")) {
@@ -256,19 +262,26 @@ impl Databases {
         }
     }
 
-    pub fn close(&self, name: &str) -> Result<(), String> {
+    pub fn close(&self, owner: &str, name: &str) -> Result<(), String> {
         check_name(name)?;
-        match self.connections().remove(name) {
+        match self
+            .connections()
+            .remove(&(owner.to_string(), name.to_string()))
+        {
             Some(conn) => close_connection(conn),
             None => Ok(()),
         }
     }
 
+    /// Closes every page's connection to it first.
     pub fn delete(&self, name: &str) -> Result<(), String> {
         check_name(name)?;
         let mut open = self.connections();
-        if let Some(conn) = open.remove(name) {
-            close_connection(conn)?;
+        let owners: Vec<Owned> = open.keys().filter(|(_, n)| n == name).cloned().collect();
+        for key in owners {
+            if let Some(conn) = open.remove(&key) {
+                close_connection(conn)?;
+            }
         }
         for suffix in ["", "-wal", "-shm", "-journal"] {
             match fs::remove_file(self.path(name, suffix)) {
@@ -279,11 +292,16 @@ impl Databases {
         Ok(())
     }
 
-    /// Every lock reloads the page: a transaction the old page left open must not carry over.
-    pub fn reset(&self) {
-        for (name, conn) in self.connections().drain() {
-            if let Err(e) = close_connection(conn) {
-                eprintln!("closing database {name} failed: {e}");
+    /// Every lock reloads the page and the quick access panel's window goes on close: a transaction the old
+    /// page left open must not carry over. Another page's connections stay.
+    pub fn reset(&self, owner: &str) {
+        let mut open = self.connections();
+        let owned: Vec<Owned> = open.keys().filter(|(o, _)| o == owner).cloned().collect();
+        for key in owned {
+            if let Some(conn) = open.remove(&key) {
+                if let Err(e) = close_connection(conn) {
+                    eprintln!("closing database {} failed: {e}", key.1);
+                }
             }
         }
     }
@@ -291,13 +309,14 @@ impl Databases {
 
 #[tauri::command(async)]
 pub fn db_query(
+    webview: Webview,
     databases: State<'_, Databases>,
     name: String,
     sql: String,
     params: Vec<Value>,
     method: QueryMethod,
 ) -> Result<QueryResult, String> {
-    databases.query(&name, &sql, &params, method)
+    databases.query(webview.label(), &name, &sql, &params, method)
 }
 
 #[tauri::command(async)]
@@ -306,8 +325,12 @@ pub fn db_exists(databases: State<'_, Databases>, name: String) -> Result<bool, 
 }
 
 #[tauri::command(async)]
-pub fn db_close(databases: State<'_, Databases>, name: String) -> Result<(), String> {
-    databases.close(&name)
+pub fn db_close(
+    webview: Webview,
+    databases: State<'_, Databases>,
+    name: String,
+) -> Result<(), String> {
+    databases.close(webview.label(), &name)
 }
 
 #[tauri::command(async)]
@@ -321,6 +344,8 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     const DB: &str = "lutrel-0b7c9a52-3f1e-4c8d-9a6b-2e5f7d1c4a90";
+    const MAIN: &str = "main";
+    const PANEL: &str = "quick-access";
 
     struct TempDir(PathBuf);
 
@@ -351,14 +376,14 @@ mod tests {
 
     fn run(databases: &Databases, sql: &str, params: &[Value]) -> Value {
         databases
-            .query(DB, sql, params, QueryMethod::Run)
+            .query(MAIN, DB, sql, params, QueryMethod::Run)
             .unwrap()
             .rows
     }
 
     fn all(databases: &Databases, sql: &str) -> Value {
         databases
-            .query(DB, sql, &[], QueryMethod::All)
+            .query(MAIN, DB, sql, &[], QueryMethod::All)
             .unwrap()
             .rows
     }
@@ -388,28 +413,34 @@ mod tests {
         let rows = json!([[1, "a", null], [2, "b", null]]);
         assert_eq!(
             databases
-                .query(DB, sql, &[], QueryMethod::All)
+                .query(MAIN, DB, sql, &[], QueryMethod::All)
                 .unwrap()
                 .rows,
             rows
         );
         assert_eq!(
             databases
-                .query(DB, sql, &[], QueryMethod::Values)
+                .query(MAIN, DB, sql, &[], QueryMethod::Values)
                 .unwrap()
                 .rows,
             rows
         );
         assert_eq!(
             databases
-                .query(DB, sql, &[], QueryMethod::Get)
+                .query(MAIN, DB, sql, &[], QueryMethod::Get)
                 .unwrap()
                 .rows,
             json!([1, "a", null])
         );
         assert_eq!(
             databases
-                .query(DB, "SELECT id FROM t WHERE id = 3", &[], QueryMethod::Get)
+                .query(
+                    MAIN,
+                    DB,
+                    "SELECT id FROM t WHERE id = 3",
+                    &[],
+                    QueryMethod::Get
+                )
                 .unwrap()
                 .rows,
             Value::Null
@@ -499,6 +530,7 @@ mod tests {
         );
         let rows = databases
             .query(
+                MAIN,
                 DB,
                 "SELECT ?, ?, ?, ?",
                 &[json!(true), json!(2.5), json!(null), json!("s")],
@@ -519,7 +551,7 @@ mod tests {
             json!({ BIGINT_TAG: "99999999999999999999" }),
             json!(u64::MAX),
         ] {
-            let result = databases.query(DB, "SELECT ?", &[param.clone()], QueryMethod::Get);
+            let result = databases.query(MAIN, DB, "SELECT ?", &[param.clone()], QueryMethod::Get);
             assert!(result.is_err(), "{param}");
         }
     }
@@ -530,7 +562,7 @@ mod tests {
         run(&databases, "BEGIN", &[]);
         run(&databases, "INSERT INTO t (id) VALUES (1)", &[]);
         run(&databases, "COMMIT", &[]);
-        databases.close(DB).unwrap();
+        databases.close(MAIN, DB).unwrap();
         assert_eq!(all(&databases, "SELECT id FROM t"), json!([[1]]));
     }
 
@@ -550,14 +582,49 @@ mod tests {
         run(&databases, "BEGIN", &[]);
         run(&databases, "INSERT INTO t (id) VALUES (2)", &[]);
         databases
-            .query(REGISTRY_DATABASE, "SELECT 1", &[], QueryMethod::Get)
+            .query(MAIN, REGISTRY_DATABASE, "SELECT 1", &[], QueryMethod::Get)
             .unwrap();
-        databases.reset();
+        databases.reset(MAIN);
         assert!(databases.connections().is_empty());
         assert_eq!(all(&databases, "SELECT id FROM t"), json!([[1]]));
         // A fresh connection, not one still inside the old transaction.
         run(&databases, "BEGIN", &[]);
         run(&databases, "COMMIT", &[]);
+    }
+
+    #[test]
+    fn a_pages_reset_leaves_the_other_pages_transaction_open() {
+        let (_tmp, databases) = with_table();
+        databases
+            .query(PANEL, DB, "SELECT id FROM t", &[], QueryMethod::All)
+            .unwrap();
+        run(&databases, "BEGIN", &[]);
+        run(&databases, "INSERT INTO t (id) VALUES (1)", &[]);
+        databases.reset(PANEL);
+        run(&databases, "COMMIT", &[]);
+        assert_eq!(all(&databases, "SELECT id FROM t"), json!([[1]]));
+        // The panel reads what the main page committed, on a connection of its own.
+        assert_eq!(
+            databases
+                .query(PANEL, DB, "SELECT id FROM t", &[], QueryMethod::All)
+                .unwrap()
+                .rows,
+            json!([[1]])
+        );
+        assert_eq!(databases.connections().len(), 2);
+        databases.close(PANEL, DB).unwrap();
+        assert!(databases.exists(DB).unwrap());
+    }
+
+    #[test]
+    fn delete_closes_every_pages_connection() {
+        let (_tmp, databases) = with_table();
+        databases
+            .query(PANEL, DB, "SELECT 1", &[], QueryMethod::Get)
+            .unwrap();
+        databases.delete(DB).unwrap();
+        assert!(databases.connections().is_empty());
+        assert!(!databases.exists(DB).unwrap());
     }
 
     #[test]
@@ -567,7 +634,7 @@ mod tests {
         assert!(!tmp.0.join("databases").exists());
         run(&databases, "CREATE TABLE t (id INTEGER)", &[]);
         assert!(databases.exists(DB).unwrap());
-        databases.close(DB).unwrap();
+        databases.close(MAIN, DB).unwrap();
         assert!(databases.exists(DB).unwrap());
         assert!(!databases.exists(REGISTRY_DATABASE).unwrap());
         assert!(!databases.path(REGISTRY_DATABASE, "").exists());
@@ -625,12 +692,12 @@ mod tests {
         ] {
             assert!(
                 databases
-                    .query(name, "SELECT 1", &[], QueryMethod::Get)
+                    .query(MAIN, name, "SELECT 1", &[], QueryMethod::Get)
                     .is_err(),
                 "{name:?}"
             );
             assert!(databases.exists(name).is_err(), "{name:?}");
-            assert!(databases.close(name).is_err(), "{name:?}");
+            assert!(databases.close(MAIN, name).is_err(), "{name:?}");
             assert!(databases.delete(name).is_err(), "{name:?}");
         }
         assert!(!tmp.0.join("databases").exists());
@@ -649,7 +716,9 @@ mod tests {
             format!("VACUUM INTO '{outside_sql}'"),
         ] {
             assert!(
-                databases.query(DB, &sql, &[], QueryMethod::Run).is_err(),
+                databases
+                    .query(MAIN, DB, &sql, &[], QueryMethod::Run)
+                    .is_err(),
                 "{sql}"
             );
         }
@@ -660,11 +729,17 @@ mod tests {
     fn extension_loading_is_off_and_the_schema_defensive() {
         let (_tmp, databases) = with_table();
         assert!(databases
-            .query(DB, "SELECT load_extension('/tmp/x')", &[], QueryMethod::Get)
+            .query(
+                MAIN,
+                DB,
+                "SELECT load_extension('/tmp/x')",
+                &[],
+                QueryMethod::Get
+            )
             .is_err());
         run(&databases, "PRAGMA writable_schema = ON", &[]);
         assert!(databases
-            .query(DB, "DELETE FROM sqlite_schema", &[], QueryMethod::Run)
+            .query(MAIN, DB, "DELETE FROM sqlite_schema", &[], QueryMethod::Run)
             .is_err());
     }
 
@@ -675,7 +750,7 @@ mod tests {
         fs::create_dir_all(tmp.0.join("databases")).unwrap();
         std::os::unix::fs::symlink(&target, databases.path(DB, "")).unwrap();
         assert!(databases
-            .query(DB, "CREATE TABLE t (id)", &[], QueryMethod::Run)
+            .query(MAIN, DB, "CREATE TABLE t (id)", &[], QueryMethod::Run)
             .is_err());
         assert!(!target.exists());
     }

@@ -23,8 +23,8 @@ const DATABASE_COMMANDS = ["db_close", "db_delete", "db_exists", "db_query"];
 const QUIT_COMMANDS = ["app_quit"];
 // Cmd+O opens only http(s) URLs (`web_url` in quick_access.rs).
 const QUICK_ACCESS_COMMANDS = ["open_url", "quick_access_close"];
-// The clear leaves a newer copy alone (`clear_if_unchanged` in clipboard.rs).
-const CLIPBOARD_COMMANDS = ["clipboard_change_count", "clipboard_clear"];
+// The clear leaves a newer copy alone (`clear_if_unchanged` in clipboard.rs); the panel's runs in the shell.
+const CLIPBOARD_COMMANDS = ["clipboard_change_count", "clipboard_clear", "clipboard_clear_after"];
 const DEVICE_COMMANDS = ["device_name"];
 // Confirming a pairing needs the code the extension shows and the shell's own Touch ID prompt
 // (native_messaging/app.rs `confirm`).
@@ -44,17 +44,43 @@ const COMMANDS = [
   ...QUIT_COMMANDS,
   ...TOUCH_ID_COMMANDS,
 ].sort();
+// What each window's page may call. The quick access panel reads the main window's session and unlocks; it
+// never enrols Touch ID, deletes a database, pairs an extension or quits (apps/desktop/CLAUDE.md, Quick access).
+const PANEL_ONLY = ["clipboard_clear_after", "quick_access_close"];
+const WINDOW_COMMANDS = {
+  main: COMMANDS.filter((command) => !PANEL_ONLY.includes(command)),
+  "quick-access": [
+    ...KEYCHAIN_COMMANDS,
+    "biometric_available",
+    "biometric_remove",
+    "biometric_unlock",
+    "db_close",
+    "db_exists",
+    "db_query",
+    "clipboard_clear_after",
+    "device_name",
+    ...QUICK_ACCESS_COMMANDS,
+  ].sort(),
+};
 const quoted = (list) => [...list.matchAll(/"(\w+)"/g)].map((match) => match[1]).sort();
 
-test("the web content gets the keychain, Touch ID and database commands and nothing else", () => {
+test("each window's web content gets its own commands and nothing else", () => {
   assert.deepEqual(
     capabilities.map((capability) => capability.identifier),
     conf.app.security.capabilities,
   );
+  assert.deepEqual(
+    [...new Set(Object.values(WINDOW_COMMANDS).flat())].sort(),
+    COMMANDS,
+    "a command no window is granted",
+  );
   for (const capability of capabilities) {
+    assert.deepEqual(capability.windows, [capability.identifier]);
     assert.deepEqual(
       [...capability.permissions].sort(),
-      COMMANDS.map((command) => `allow-${command.replaceAll("_", "-")}`),
+      WINDOW_COMMANDS[capability.identifier].map(
+        (command) => `allow-${command.replaceAll("_", "-")}`,
+      ),
       `${capability.identifier} grants other permissions`,
     );
     assert.equal(
@@ -166,6 +192,28 @@ test("the window loads the bundled web build, not a hosted site", () => {
   for (const window of conf.app.windows) assert.equal(window.url, undefined);
 });
 
+test("quick access is its own transparent, borderless window, built by the shell on the shortcut", () => {
+  assert.deepEqual(
+    conf.app.windows.map((window) => window.label),
+    Object.keys(WINDOW_COMMANDS),
+  );
+  const rust = read("../src-tauri/src/quick_access.rs");
+  const label = rust.match(/pub\(crate\) const WINDOW: &str = "([^"]+)";/)[1];
+  const web = read("../../web/src/lib/desktop-shell.ts");
+  assert.equal(web.match(/export const QUICK_ACCESS_WINDOW = "([^"]+)";/)[1], label);
+  const panel = conf.app.windows.find((window) => window.label === label);
+  assert.equal(panel.create, false, "the page and its keys exist only while the panel is open");
+  assert.equal(panel.visible, false);
+  assert.equal(panel.transparent, true);
+  assert.equal(panel.decorations, false);
+  assert.equal(panel.alwaysOnTop, true);
+  assert.equal(panel.skipTaskbar, true);
+  assert.ok(panel.windowEffects.effects.length > 0, "no blur behind the panel");
+  // Transparent webviews on macOS: App Store builds can't use it (apps/desktop/CLAUDE.md, Quick access).
+  assert.equal(conf.app.macOSPrivateApi, true);
+  assert.match(read("../src-tauri/Cargo.toml"), /^tauri = \{[^}]*"macos-private-api"/m);
+});
+
 test("the web build always gets a server URL (the tRPC client throws without one)", () => {
   for (const command of [conf.build.beforeDevCommand.script, conf.build.beforeBuildCommand]) {
     assert.match(command, /VITE_SERVER_URL=\$\{VITE_SERVER_URL:-[^}]+\} /);
@@ -269,15 +317,13 @@ test("the shell sends the pairing events the web app listens for", () => {
 });
 
 test("the shell sends the quick access events the web app listens for", () => {
-  const rust = read("../src-tauri/src/quick_access.rs");
   const web = read("../../web/src/lib/desktop-shell.ts");
-  for (const [name, constant] of [
-    ["OPEN", "QUICK_ACCESS_OPEN_EVENT"],
-    ["CLOSE", "QUICK_ACCESS_CLOSE_EVENT"],
-    ["BLUR", "QUICK_ACCESS_BLUR_EVENT"],
+  for (const [path, name, constant] of [
+    ["../src-tauri/src/quick_access.rs", "BLUR_EVENT", "QUICK_ACCESS_BLUR_EVENT"],
+    ["../src-tauri/src/main.rs", "SESSION_STORED_EVENT", "DESKTOP_SESSION_STORED_EVENT"],
   ]) {
     assert.equal(
-      rust.match(new RegExp(`const ${name}_EVENT: &str = "([^"]+)";`))?.[1],
+      read(path).match(new RegExp(`const ${name}: &str = "([^"]+)";`))?.[1],
       web.match(new RegExp(`export const ${constant} = "([^"]+)";`))?.[1],
       constant,
     );

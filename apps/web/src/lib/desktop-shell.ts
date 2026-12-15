@@ -28,11 +28,13 @@ export const DESKTOP_LOCK_EVENT = "lutrel:desktop-lock";
 /** Sent when the app is asked to quit (tray, Cmd+Q): the page clears a copied secret, then calls `app_quit`. */
 export const DESKTOP_QUIT_EVENT = "lutrel:desktop-quit";
 
-/** The desktop app's quick access panel (apps/desktop/CLAUDE.md, Quick access): its shortcut opens it, Esc,
- * an action or the shortcut again close it. Blur: the window lost the focus, the page decides whether to close. */
-export const QUICK_ACCESS_OPEN_EVENT = "lutrel:quick-access-open";
-export const QUICK_ACCESS_CLOSE_EVENT = "lutrel:quick-access-close";
+/** The desktop app's quick access panel (apps/desktop/CLAUDE.md, Quick access) is a window of its own, this
+ * label's. Blur: it lost the focus, the page decides whether to close it. */
+export const QUICK_ACCESS_WINDOW = "quick-access";
 export const QUICK_ACCESS_BLUR_EVENT = "lutrel:quick-access-blur";
+
+/** Sent to the main window when the quick access panel stored a session (its unlock): a locked page restores it. */
+export const DESKTOP_SESSION_STORED_EVENT = "lutrel:desktop-session-stored";
 
 /** The browser extension asks to pair with the desktop app (docs/architecture/native-messaging.md, Pairing):
  * the shell opens the sheet with `NATIVE_PAIRING_EVENT` and ends it with `NATIVE_PAIRING_END_EVENT`. */
@@ -42,6 +44,16 @@ export const NATIVE_PAIRING_END_EVENT = "lutrel:native-pairing-end";
 /** Tauri marks its webview with `window.isTauri`. */
 export function isDesktopShell(): boolean {
   return (globalThis as { isTauri?: unknown }).isTauri === true;
+}
+
+type TauriInternals = { metadata?: { currentWebview?: { label?: string } } };
+
+/** The page runs in the quick access panel's window. Reads what `getCurrentWebview()` reads, without pulling
+ * the window API into the entry chunk. */
+export function isQuickAccessWindow(): boolean {
+  if (!isDesktopShell()) return false;
+  const internals = (globalThis as { __TAURI_INTERNALS__?: TauriInternals }).__TAURI_INTERNALS__;
+  return internals?.metadata?.currentWebview?.label === QUICK_ACCESS_WINDOW;
 }
 
 /** WebAuthn PRF needs the HTTPS rpId domain, which the desktop app's `tauri://localhost` never
@@ -152,6 +164,11 @@ export const clipboardChangeCount = () => invoke<number>("clipboard_change_count
 export const clearClipboardIfUnchanged = (changeCount: number) =>
   invoke<boolean>("clipboard_clear", { changeCount });
 
+/** The quick access panel's window goes right after its copy, and its timer with it: the shell runs the
+ * auto-clear instead, unless something newer was copied by then. */
+export const clearClipboardAfter = (seconds: number) =>
+  invoke("clipboard_clear_after", { seconds });
+
 /** Switching to another app never hides the page, so react-query hears of it from the window's focus. */
 function installWindowFocus() {
   focusManager.setEventListener((setFocused) => {
@@ -182,6 +199,15 @@ export function useDesktopQuit() {
     window.addEventListener(DESKTOP_QUIT_EVENT, onQuit);
     return () => window.removeEventListener(DESKTOP_QUIT_EVENT, onQuit);
   }, []);
+}
+
+/** The main window: the quick access panel stored a session (`DESKTOP_SESSION_STORED_EVENT`). */
+export function useDesktopSessionStored(onStored: () => unknown) {
+  useEffect(() => {
+    const onEvent = () => void onStored();
+    window.addEventListener(DESKTOP_SESSION_STORED_EVENT, onEvent);
+    return () => window.removeEventListener(DESKTOP_SESSION_STORED_EVENT, onEvent);
+  }, [onStored]);
 }
 
 export function useDesktopLock(lock: () => unknown) {
@@ -243,24 +269,8 @@ export function usePairingRequest(): PairingRequest | null {
   return request;
 }
 
-/** Hides the panel and puts the window back as it was before the shortcut. */
+/** Closes the panel's window (its page and keys go with it) and hands the focus back to the app it came from. */
 export const closeQuickAccess = () => invoke("quick_access_close");
 
 /** A website in the default browser; the shell refuses anything but http(s). */
 export const openUrl = (url: string) => invoke("open_url", { url });
-
-/** Whether the shell has the quick access panel open. */
-export function useQuickAccessOpen(): boolean {
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    const onOpen = () => setOpen(true);
-    const onClose = () => setOpen(false);
-    window.addEventListener(QUICK_ACCESS_OPEN_EVENT, onOpen);
-    window.addEventListener(QUICK_ACCESS_CLOSE_EVENT, onClose);
-    return () => {
-      window.removeEventListener(QUICK_ACCESS_OPEN_EVENT, onOpen);
-      window.removeEventListener(QUICK_ACCESS_CLOSE_EVENT, onClose);
-    };
-  }, []);
-  return open;
-}

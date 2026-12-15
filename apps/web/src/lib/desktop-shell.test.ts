@@ -6,15 +6,17 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   biometricName,
   biometricSupport,
+  clearClipboardAfter,
   closeQuickAccess,
+  DESKTOP_SESSION_STORED_EVENT,
   desktopDeviceName,
   installBlankLinkHandler,
   installDesktopShell,
   isDesktopShell,
+  isQuickAccessWindow,
   openUrl,
-  QUICK_ACCESS_CLOSE_EVENT,
-  QUICK_ACCESS_OPEN_EVENT,
-  useQuickAccessOpen,
+  QUICK_ACCESS_WINDOW,
+  useDesktopSessionStored,
 } from "./desktop-shell";
 
 vi.mock("@repo/crypto", async (importActual) => ({
@@ -96,18 +98,35 @@ describe("desktop shell", () => {
     expect(biometricName()).toBe("Touch ID");
   });
 
-  it("follows the shell's quick access panel and asks it to close or open a website", async () => {
-    const { result } = renderHook(() => useQuickAccessOpen());
-    expect(result.current).toBe(false);
-    act(() => void window.dispatchEvent(new Event(QUICK_ACCESS_OPEN_EVENT)));
-    expect(result.current).toBe(true);
-    act(() => void window.dispatchEvent(new Event(QUICK_ACCESS_CLOSE_EVENT)));
-    expect(result.current).toBe(false);
+  it("knows the quick access panel's window by its label", () => {
+    const webview = (label: string) => ({ metadata: { currentWebview: { label } } });
+    vi.stubGlobal("__TAURI_INTERNALS__", webview(QUICK_ACCESS_WINDOW));
+    expect(isQuickAccessWindow()).toBe(false);
+    vi.stubGlobal("isTauri", true);
+    expect(isQuickAccessWindow()).toBe(true);
+    vi.stubGlobal("__TAURI_INTERNALS__", webview("main"));
+    expect(isQuickAccessWindow()).toBe(false);
+    vi.stubGlobal("__TAURI_INTERNALS__", undefined);
+    expect(isQuickAccessWindow()).toBe(false);
+  });
 
+  it("asks the shell to close the panel, open a website and clear the panel's copy later", async () => {
     await closeQuickAccess();
     expect(invoke).toHaveBeenCalledWith("quick_access_close");
     await openUrl("https://github.com");
     expect(invoke).toHaveBeenCalledWith("open_url", { url: "https://github.com" });
+    await clearClipboardAfter(30);
+    expect(invoke).toHaveBeenCalledWith("clipboard_clear_after", { seconds: 30 });
+  });
+
+  it("hears when the panel stored a session", () => {
+    const onStored = vi.fn();
+    const { unmount } = renderHook(() => useDesktopSessionStored(onStored));
+    act(() => void window.dispatchEvent(new Event(DESKTOP_SESSION_STORED_EVENT)));
+    expect(onStored).toHaveBeenCalledOnce();
+    unmount();
+    window.dispatchEvent(new Event(DESKTOP_SESSION_STORED_EVENT));
+    expect(onStored).toHaveBeenCalledOnce();
   });
 
   it("asks WebAuthn in a browser", async () => {

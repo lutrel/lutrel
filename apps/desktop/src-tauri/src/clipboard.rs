@@ -1,6 +1,11 @@
 //! The general pasteboard: the sleep wipe empties it, the page's auto-clear empties it unless something was
 //! copied since (apps/desktop/CLAUDE.md, Window, tray and lock). The page copies through the web clipboard API;
-//! WebKit refuses that API's write while another app is in front, so the clear runs here.
+//! WebKit refuses that API's write while another app is in front, so the clear runs here. The quick access
+//! window closes right after its copy, so its auto-clear is timed here too (`clipboard_clear_after`).
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
+use std::time::Duration;
 
 trait Pasteboard {
     /// Rises with every change of the contents, by any app.
@@ -15,6 +20,46 @@ fn clear_if_unchanged(pasteboard: &impl Pasteboard, copied: isize) -> bool {
     }
     pasteboard.clear();
     true
+}
+
+/// The quick access panel's auto-clear: the change count right after its copy, until the timer runs or a lock
+/// or quit flushes it. A newer schedule replaces it (`generation`, never reused, so a timer from before a flush
+/// cannot fire on a later copy), as a newer copy does in the page.
+#[derive(Default)]
+pub(crate) struct PendingClear {
+    slot: Mutex<Option<(u64, isize)>>,
+    next: AtomicU64,
+}
+
+impl PendingClear {
+    fn slot(&self) -> std::sync::MutexGuard<'_, Option<(u64, isize)>> {
+        self.slot.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Returns the generation the timer passes to `fire`.
+    fn schedule(&self, copied: isize) -> u64 {
+        let generation = self.next.fetch_add(1, Ordering::Relaxed);
+        *self.slot() = Some((generation, copied));
+        generation
+    }
+
+    /// The timer: clears only when no newer schedule or flush took its place.
+    fn fire(&self, generation: u64, pasteboard: &impl Pasteboard) -> bool {
+        let mut slot = self.slot();
+        match *slot {
+            Some((current, copied)) if current == generation => {
+                *slot = None;
+                clear_if_unchanged(pasteboard, copied)
+            }
+            _ => false,
+        }
+    }
+
+    /// A lock or quit: the pending clear runs now, the timer finds nothing left.
+    fn flush(&self, pasteboard: &impl Pasteboard) -> bool {
+        let taken = self.slot().take();
+        taken.is_some_and(|(_, copied)| clear_if_unchanged(pasteboard, copied))
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -47,6 +92,14 @@ pub fn clear_clipboard() {
     Pasteboard::clear(&appkit::AppKitPasteboard::general());
 }
 
+/// Runs the quick access panel's pending auto-clear now (lock, quit).
+pub fn flush_pending_clear(pending: &PendingClear) {
+    #[cfg(target_os = "macos")]
+    pending.flush(&appkit::AppKitPasteboard::general());
+    #[cfg(not(target_os = "macos"))]
+    let _ = pending;
+}
+
 #[tauri::command]
 pub fn clipboard_change_count() -> isize {
     #[cfg(target_os = "macos")]
@@ -65,6 +118,32 @@ pub fn clipboard_clear(change_count: isize) -> bool {
         let _ = change_count;
         false
     }
+}
+
+/// The quick access panel copied just now: empties the pasteboard after `seconds` unless something newer was
+/// copied meanwhile. The change count is read here, right after the page's write.
+#[tauri::command]
+pub fn clipboard_clear_after(app: tauri::AppHandle, seconds: u32) -> Result<(), String> {
+    use tauri::Manager;
+    if seconds == 0 {
+        return Err("no delay".into());
+    }
+    let copied = clipboard_change_count();
+    let generation = app.state::<PendingClear>().schedule(copied);
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(u64::from(seconds)));
+        let handle = app.clone();
+        // AppKit's pasteboard, like the commands, on the main thread.
+        let _ = app.run_on_main_thread(move || {
+            #[cfg(target_os = "macos")]
+            handle
+                .state::<PendingClear>()
+                .fire(generation, &appkit::AppKitPasteboard::general());
+            #[cfg(not(target_os = "macos"))]
+            let _ = (handle, generation);
+        });
+    });
+    Ok(())
 }
 
 #[cfg(test)]
@@ -117,6 +196,74 @@ mod tests {
         board.copy("another app's text");
         assert!(!clear_if_unchanged(&board, copied));
         assert_eq!(board.text.borrow().as_deref(), Some("another app's text"));
+    }
+
+    #[test]
+    fn the_panels_clear_runs_when_its_timer_fires() {
+        let board = board();
+        let pending = PendingClear::default();
+        let generation = pending.schedule(board.copy("secret"));
+        assert!(pending.fire(generation, &board));
+        assert_eq!(*board.text.borrow(), None);
+        assert!(!pending.fire(generation, &board), "fires once");
+    }
+
+    #[test]
+    fn the_panels_clear_keeps_a_newer_copy() {
+        let board = board();
+        let pending = PendingClear::default();
+        let generation = pending.schedule(board.copy("secret"));
+        board.copy("another app's text");
+        assert!(!pending.fire(generation, &board));
+        assert_eq!(board.text.borrow().as_deref(), Some("another app's text"));
+    }
+
+    #[test]
+    fn a_newer_panel_copy_replaces_the_pending_clear() {
+        let board = board();
+        let pending = PendingClear::default();
+        let first = pending.schedule(board.copy("first"));
+        let second = pending.schedule(board.copy("second"));
+        assert!(!pending.fire(first, &board));
+        assert_eq!(board.text.borrow().as_deref(), Some("second"));
+        assert!(pending.fire(second, &board));
+        assert_eq!(*board.text.borrow(), None);
+    }
+
+    #[test]
+    fn a_lock_or_quit_flushes_the_panels_clear_and_the_timer_finds_nothing() {
+        let board = board();
+        let pending = PendingClear::default();
+        assert!(!pending.flush(&board));
+        let generation = pending.schedule(board.copy("secret"));
+        assert!(pending.flush(&board));
+        assert_eq!(*board.text.borrow(), None);
+        board.copy("later");
+        assert!(!pending.fire(generation, &board));
+        assert_eq!(board.text.borrow().as_deref(), Some("later"));
+    }
+
+    #[test]
+    fn a_timer_from_before_a_flush_leaves_a_later_copy() {
+        let board = board();
+        let pending = PendingClear::default();
+        let first = pending.schedule(board.copy("first"));
+        assert!(pending.flush(&board));
+        let second = pending.schedule(board.copy("second"));
+        assert!(!pending.fire(first, &board));
+        assert_eq!(board.text.borrow().as_deref(), Some("second"));
+        assert!(pending.fire(second, &board));
+    }
+
+    #[test]
+    fn a_timer_from_before_its_own_fire_leaves_a_later_copy() {
+        let board = board();
+        let pending = PendingClear::default();
+        let first = pending.schedule(board.copy("first"));
+        assert!(pending.fire(first, &board));
+        pending.schedule(board.copy("second"));
+        assert!(!pending.fire(first, &board));
+        assert_eq!(board.text.borrow().as_deref(), Some("second"));
     }
 
     // A private pasteboard, so the tests never touch the developer's clipboard; the commands and the sleep wipe

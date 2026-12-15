@@ -13,6 +13,7 @@
   },
   "app": {
     "withGlobalTauri": false,
+    "macOSPrivateApi": true,
     "windows": [
       {
         "label": "main",
@@ -21,6 +22,28 @@
         "height": 800,
         "minWidth": 400,
         "minHeight": 500
+      },
+      {
+        "label": "quick-access",
+        "create": false,
+        "title": "Lutrel Quick Access",
+        "width": 680,
+        "height": 440,
+        "visible": false,
+        "resizable": false,
+        "maximizable": false,
+        "minimizable": false,
+        "decorations": false,
+        "transparent": true,
+        "shadow": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "visibleOnAllWorkspaces": true,
+        "windowEffects": {
+          "effects": ["liquidGlassRegular", "popover"],
+          "state": "active",
+          "radius": 16
+        }
       }
     ],
     "security": {
@@ -31,7 +54,7 @@
         "Cross-Origin-Opener-Policy": "same-origin",
         "X-Content-Type-Options": "nosniff"
       },
-      "capabilities": ["main"]
+      "capabilities": ["main", "quick-access"]
     }
   },
   "plugins": {

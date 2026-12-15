@@ -201,13 +201,24 @@ pub fn store_through(
     store(slot, profile_id, bundle)
 }
 
+/// The quick access panel stored a session (its unlock, its reconnect): a locked main page restores it, so
+/// the vault's auto-lock runs there (`DESKTOP_SESSION_STORED_EVENT`, apps/desktop/CLAUDE.md, Quick access).
+pub(crate) fn tells_main(caller: &str) -> bool {
+    caller == crate::quick_access::WINDOW
+}
+
 #[tauri::command]
 pub fn session_store(
+    webview: tauri::Webview,
     gate: tauri::State<'_, SessionGate>,
     profile_id: String,
     bundle: String,
 ) -> Result<(), String> {
-    store_through(&gate, &Keychain, &profile_id, &bundle)
+    store_through(&gate, &Keychain, &profile_id, &bundle)?;
+    if tells_main(webview.label()) {
+        crate::session_stored(tauri::Manager::app_handle(&webview));
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -215,9 +226,25 @@ pub fn session_load(profile_id: String) -> Result<Option<String>, String> {
     load(&Keychain, &profile_id)
 }
 
+/// The main page drops its session (its lock, idle or Lock, as the last step; a sign-out): the panel's page,
+/// which restored the same session, goes first, so nothing in it outlives the vault in the main window.
+pub(crate) fn clear_from(
+    caller: &str,
+    slot: &impl SecretSlot,
+    profile_id: &str,
+    close_panel: impl FnOnce(),
+) -> Result<(), String> {
+    if caller == crate::MAIN_WINDOW {
+        close_panel();
+    }
+    clear(slot, profile_id)
+}
+
 #[tauri::command]
-pub fn session_clear(profile_id: String) -> Result<(), String> {
-    clear(&Keychain, &profile_id)
+pub fn session_clear(webview: tauri::Webview, profile_id: String) -> Result<(), String> {
+    clear_from(webview.label(), &Keychain, &profile_id, || {
+        crate::close_quick_access(tauri::Manager::app_handle(&webview));
+    })
 }
 
 #[cfg(test)]
@@ -389,6 +416,42 @@ mod tests {
         gate.load_started();
         gate.load_finished();
         assert!(!gate.is_closed());
+    }
+
+    #[test]
+    fn only_the_panels_store_tells_the_main_page() {
+        assert!(tells_main(crate::quick_access::WINDOW));
+        assert!(!tells_main(crate::MAIN_WINDOW));
+    }
+
+    #[test]
+    fn the_main_pages_clear_closes_the_panel_first() {
+        let slot = Memory::default();
+        store(&slot, "p-alice", BUNDLE).unwrap();
+        let mut closed_with = None;
+        clear_from(crate::MAIN_WINDOW, &slot, "p-alice", || {
+            closed_with = Some(slot.read().unwrap().is_some());
+        })
+        .unwrap();
+        assert_eq!(
+            closed_with,
+            Some(true),
+            "closed while the item was still there"
+        );
+        assert_eq!(slot.read().unwrap(), None);
+    }
+
+    #[test]
+    fn the_panels_own_clear_leaves_it_open() {
+        let slot = Memory::default();
+        store(&slot, "p-alice", BUNDLE).unwrap();
+        let mut closed = false;
+        clear_from(crate::quick_access::WINDOW, &slot, "p-alice", || {
+            closed = true
+        })
+        .unwrap();
+        assert!(!closed);
+        assert_eq!(slot.read().unwrap(), None);
     }
 
     #[test]

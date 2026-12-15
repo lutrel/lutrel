@@ -3,7 +3,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import App from "./app/App.tsx";
-import { installDesktopShell } from "./lib/desktop-shell";
+import { installDesktopShell, isQuickAccessWindow } from "./lib/desktop-shell";
 import { preloadAllWhenIdle } from "./lib/lazy-preload";
 import { registerServiceWorker } from "./register-sw";
 import "@repo/ui/styles/globals.css";
@@ -11,11 +11,24 @@ import "@repo/ui/styles/globals.css";
 applyStoredAccent();
 installDesktopShell();
 
-createRoot(document.getElementById("root")!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-);
+const root = createRoot(document.getElementById("root")!);
 
-registerServiceWorker();
-preloadAllWhenIdle();
+if (isQuickAccessWindow()) {
+  // Its own chunk: the vault's routes stay out of the panel and the panel out of the web entry.
+  void import("./app/QuickAccessApp").then(({ default: QuickAccessApp }) =>
+    root.render(
+      <StrictMode>
+        <QuickAccessApp />
+      </StrictMode>,
+    ),
+  );
+} else {
+  root.render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+  );
+
+  registerServiceWorker();
+  preloadAllWhenIdle();
+}

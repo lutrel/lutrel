@@ -3,7 +3,8 @@
 mod extension_ids;
 
 fn main() {
-    // An app command is callable from the web content only when a capability grants it (capabilities/main.json).
+    // An app command is callable from the web content only when a capability grants it (capabilities/main.json,
+    // capabilities/quick-access.json).
     let commands = &[
         "session_store",
         "session_load",
@@ -21,6 +22,7 @@ fn main() {
         "open_url",
         "clipboard_change_count",
         "clipboard_clear",
+        "clipboard_clear_after",
         "device_name",
         "native_pairing_confirm",
         "native_pairing_cancel",

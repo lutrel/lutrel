@@ -11,7 +11,7 @@ import { QUICK_ACCESS_LIMIT, quickAccessResults } from "./quick-access-results";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => undefined) }));
 const copy = vi.hoisted(() => vi.fn(async (_value: string) => true));
-vi.mock("@/lib/clipboard", () => ({ useCopySecret: () => copy }));
+vi.mock("@/lib/clipboard", () => ({ useHandOffCopySecret: () => copy }));
 const records = vi.hoisted(() => ({ value: [] as DecryptedRecord[] }));
 vi.mock("@repo/client/src/providers/RecordsProvider", () => ({
   useRecordsContext: () => ({ records: records.value, ready: true }),
