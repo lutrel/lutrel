@@ -86,15 +86,15 @@ export default function LoginScreen() {
           showsVerticalScrollIndicator={false}
         >
           <View accessibilityRole="header">
-            <HeroLine>Your secrets,</HeroLine>
+            <HeroLine>An open-source</HeroLine>
             <SpectrumText
               fontSize={HERO_SIZE}
               lineHeight={HERO_LEADING}
               letterSpacing={HERO_TRACKING}
             >
-              seen by no one
+              password manager
             </SpectrumText>
-            <HeroLine>but you.</HeroLine>
+            <HeroLine>that works offline.</HeroLine>
           </View>
           <Text className="text-[16px] text-muted-foreground leading-6">
             Lutrel encrypts your vault on this device before anything leaves it. The server never
