@@ -176,6 +176,9 @@ overrides:
   # -8hrf-8g6f-7xwp, -hqq3-7jhf-c5jx, -5x38-2vff-x55p), via @expo/cli and
   # @expo/code-signing-certificates (both ask ^1.x). Build tooling only.
   node-forge: "^1.4.2"
+  # tedious <=20.4.0 (GHSA-2mw9-3rwf-qwcg, infinite loop on ENVCHANGE PACKET_SIZE),
+  # via drizzle-orm > @types/mssql and mssql, the optional mssql driver we never load.
+  tedious: "^20.4.4"
 
 patchedDependencies:
   # Awaits the OPAQUE KSF, so the web client can run scrypt in a worker (opaque-ksf.ts).
