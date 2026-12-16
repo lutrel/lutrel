@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // TypeScript 7 (native compiler) for typechecking only. The workspace keeps TypeScript 6
-// as `typescript` because Expo, Storybook docgen and cosmiconfig still need its JS API.
+// as `typescript` for the tools that need its JS API: see README.md, "TypeScript 6 and 7".
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";

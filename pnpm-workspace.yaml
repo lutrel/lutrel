@@ -69,6 +69,8 @@ catalog:
   tailwind-merge: ^3.6.0
   tailwindcss: ^4.3.2
   testcontainers: ^12.0.4
+  # Stays on 6: Storybook docgen and Stryker need the JS API that TypeScript 7.0 lacks.
+  # Typechecking runs on 7 via tsc7; see packages/typescript-config/README.md.
   typescript: ~6.0.3
   uniwind: ^1.10.0
   vite: 8.3.4
