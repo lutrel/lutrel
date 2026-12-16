@@ -35,14 +35,14 @@
         "minimizable": false,
         "decorations": false,
         "transparent": true,
-        "shadow": true,
+        "shadow": false,
         "alwaysOnTop": true,
         "skipTaskbar": true,
         "visibleOnAllWorkspaces": true,
         "windowEffects": {
           "effects": ["liquidGlassRegular", "popover"],
           "state": "active",
-          "radius": 16
+          "radius": 22
         }
       }
     ],

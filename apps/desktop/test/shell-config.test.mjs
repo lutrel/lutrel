@@ -4,6 +4,28 @@ import { test } from "node:test";
 import { cspWithServer, serverConfig, serverOrigin } from "../scripts/server-origin.mjs";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+// The web app's styles: globals.css and the ui-shared files it imports.
+const css = [
+  "ui/src/styles/globals.css",
+  "ui-shared/src/tokens/theme.css",
+  "ui-shared/src/tokens/presets.css",
+]
+  .map((path) => read(`../../../packages/${path}`))
+  .join("\n");
+// A Tailwind rounded-<step> in px, from the one --radius base and the one step defined on it.
+function roundedPx(step) {
+  const defined = (name) => {
+    const values = [...css.matchAll(new RegExp(`^\\s*--${name}:\\s*([^;]+);`, "gm"))].map(
+      (m) => m[1],
+    );
+    assert.equal(values.length, 1, `--${name} is defined once`);
+    return values[0];
+  };
+  const base = defined("radius").match(/^([\d.]+)rem$/);
+  const offset = defined(`radius-${step}`).match(/^calc\(var\(--radius\) \+ (\d+)px\)$/);
+  assert.ok(base && offset, "--radius is in rem and the step is --radius plus px");
+  return Number(base[1]) * 16 + Number(offset[1]);
+}
 const conf = JSON.parse(read("../src-tauri/tauri.conf.json"));
 const capabilityDir = new URL("../src-tauri/capabilities/", import.meta.url);
 const capabilities = readdirSync(capabilityDir)
@@ -209,6 +231,12 @@ test("quick access is its own transparent, borderless window, built by the shell
   assert.equal(panel.alwaysOnTop, true);
   assert.equal(panel.skipTaskbar, true);
   assert.ok(panel.windowEffects.effects.length > 0, "no blur behind the panel");
+  // macOS shadows a transparent window by its rectangle: a dark fringe around the rounded corners (PB-186).
+  assert.equal(panel.shadow, false);
+  // The blur's corners and the page's must match, or the corners show the blur or the page past the other.
+  const page = read("../../web/src/features/quick-access/QuickAccess.tsx");
+  assert.match(page, /<main[^>]*className="[^"]*\brounded-2xl\b/);
+  assert.equal(panel.windowEffects.radius, roundedPx("2xl"));
   // Transparent webviews on macOS: App Store builds can't use it (apps/desktop/CLAUDE.md, Quick access).
   assert.equal(conf.app.macOSPrivateApi, true);
   assert.match(read("../src-tauri/Cargo.toml"), /^tauri = \{[^}]*"macos-private-api"/m);

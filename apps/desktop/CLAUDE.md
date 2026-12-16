@@ -252,7 +252,10 @@ over any app, Spotlight-like; the shortcut again closes it.
 
 - Its own window, `quick-access` in `tauri.conf.json` (`create: false`): transparent, borderless, on top, on every
   Space, with the window's blur behind it (`windowEffects`: Liquid Glass, `popover` before macOS 26), centred near
-  the top of the screen the pointer is on (`panel_position`). The shell builds it on the shortcut and destroys it on
+  the top of the screen the pointer is on (`panel_position`). Rounded corners (PB-186): the blur's `radius` (22) is
+  the page's `rounded-2xl` (`QuickAccess.tsx`; `--radius` + 8px in `ui-shared` `theme.css`, the config test
+  derives it from there), and no window shadow (`shadow: false`): macOS shadows a transparent window by its
+  rectangle, a dark fringe around the transparent corners. The shell builds it on the shortcut and destroys it on
   close, so every open is a fresh page and the keys it holds go with its window. The main window is never shown,
   resized, covered or reordered.
 - Shown once drawn (PB-185): built hidden, the panel shows only when its page calls `quick_access_ready` (the unlock
@@ -309,4 +312,5 @@ over any app, Spotlight-like; the shortcut again closes it.
   hidden to the tray: the shortcut shows only the panel; Esc, a copy and a click in another app each close it and the
   main window stays hidden. Main window visible behind another app: opening and closing the panel never brings it
   forward or makes it flicker. Open it several times in a row, locked and unlocked: it appears once, fully drawn,
-  without a flash, as fast as before.
+  without a flash, as fast as before. In light and in dark appearance, over a light and over a dark background: the
+  rounded corners show what is behind the panel, no dark edge, and the blur still shows through.
