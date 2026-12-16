@@ -1,5 +1,8 @@
-//! Quick access (PB-120, PB-183): a global shortcut opens a separate, transparent panel window over any app; the
-//! main window is never touched. Flow: apps/desktop/CLAUDE.md, Quick access.
+//! Quick access (PB-120, PB-183, PB-184): a global shortcut opens a separate, transparent, non-activating panel
+//! over any app; the main window is never touched. Flow: apps/desktop/CLAUDE.md, Quick access.
+
+#[cfg(target_os = "macos")]
+mod panel;
 
 use std::sync::Mutex;
 use tauri::{
@@ -41,9 +44,11 @@ pub(crate) trait QuickShell {
     /// The process id of the app in front when the shortcut was pressed.
     fn front_app(&self) -> Option<i32>;
     fn own_pid(&self) -> i32;
-    /// Lutrel is the active app (the panel still has the focus, or another Lutrel window took it).
+    /// Lutrel is the active app: opened from Lutrel, or something activated it meanwhile (the panel itself never
+    /// does, it is non-activating).
     fn is_active(&self) -> bool;
-    /// Creates the panel's window, shows and focuses it; a fresh page every time.
+    /// Creates the panel's window, shows it and gives it the keyboard without activating Lutrel; a fresh page
+    /// every time.
     fn open_panel(&self) -> Result<(), String>;
     /// Destroys the panel's window: the page holding its keys goes with it. True when there was one, whose
     /// Destroyed event (`QuickAccess::closed`) follows.
@@ -121,8 +126,8 @@ impl QuickAccess {
     }
 
     /// Esc, an action, focus loss, the shortcut again, a lock or the main window opening. `hand_back` is false
-    /// when Lutrel stays in front; a focus already in another app (a click there) is left where it is. A panel
-    /// still closing does not reopen after it.
+    /// when Lutrel stays in front; while Lutrel is not active the app in front still is (or a click took the focus
+    /// elsewhere), so nothing is activated. A panel still closing does not reopen after it.
     pub fn close(&self, shell: &impl QuickShell, hand_back: bool) {
         let state = *self.state();
         let previous = match state {
@@ -215,6 +220,11 @@ impl<R: Runtime> QuickShell for AppShell<'_, R> {
             return Err("the last panel is still closing".into());
         }
         let window = self.build()?;
+        // `set_focus` activates Lutrel, and macOS then shows and raises the main window too.
+        #[cfg(target_os = "macos")]
+        if panel::make_panel(window.ns_window().map_err(|e| e.to_string())?) {
+            return window.show().map_err(|e| e.to_string());
+        }
         window.show().map_err(|e| e.to_string())?;
         window.set_focus().map_err(|e| e.to_string())
     }
@@ -223,6 +233,10 @@ impl<R: Runtime> QuickShell for AppShell<'_, R> {
         let Some(window) = self.0.get_webview_window(WINDOW) else {
             return false;
         };
+        #[cfg(target_os = "macos")]
+        if let Ok(ns_window) = window.ns_window() {
+            panel::release_panel(ns_window);
+        }
         match window.destroy() {
             Ok(()) => true,
             Err(e) => {

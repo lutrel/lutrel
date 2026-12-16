@@ -254,7 +254,13 @@ over any app, Spotlight-like; the shortcut again closes it.
   Space, with the window's blur behind it (`windowEffects`: Liquid Glass, `popover` before macOS 26), centred near
   the top of the screen the pointer is on (`panel_position`). The shell builds it on the shortcut and destroys it on
   close, so every open is a fresh page and the keys it holds go with its window. The main window is never shown,
-  resized, covered or reordered; macOS may still raise it when the panel activates the app (manual check below).
+  resized, covered or reordered.
+- Non-activating (PB-184): activating Lutrel for the panel (tao's `set_focus`) makes macOS show and raise the main
+  window too, so `src/quick_access/panel.rs` turns tao's window, built hidden, into an `NSPanel` subclass
+  (`object_setClass`, only when the panel class adds nothing to `NSWindow`'s layout, where tao's ivars follow;
+  else it logs and opens the activating way) with `NSWindowStyleMaskNonactivatingPanel`, key but never main, and
+  not hidden on deactivation (a Touch ID prompt). Shown with `makeKeyAndOrderFront` only; before `destroy` it is
+  ordered out and gets tao's class back, so tao's dealloc runs.
 - Transparency: `macOSPrivateApi` (and tauri's `macos-private-api` feature; since Tauri 2.12.1 the private
   `drawsBackground` key is used either way). Private API: such a build is for direct, notarized distribution only,
   never the Mac App Store (App Review refuses it).
@@ -286,11 +292,15 @@ over any app, Spotlight-like; the shortcut again closes it.
   clears a later copy); a lock or quit runs it at once. Tray Open and the Dock close the panel but keep its timer.
 - Closing: Esc, a finished action or focus loss call `quick_access_close`. Focus loss is `WindowEvent::Focused(false)`
   sent to the page as `lutrel:quick-access-blur` (`QUICK_ACCESS_BLUR_EVENT`), which it ignores while an unlock runs
-  (the Touch ID prompt takes the focus). The shell then gives the focus back to the app in front when the shortcut was
-  pressed (`NSWorkspace.frontmostApplication`, activated again), so the paste lands there; not when that was Lutrel,
-  and not when a click in another app already took it. Tray Open and the Dock close it first. `destroy` is
+  (the Touch ID prompt takes the focus). The app in front stays the active app while the panel is open, so the
+  paste lands there; only when something activated Lutrel meanwhile does the shell activate that app again
+  (`NSWorkspace.frontmostApplication` at the shortcut press); not when that was Lutrel, and not when a click in
+  another app already took it. Tray Open and the Dock close it first. `destroy` is
   asynchronous: a shortcut press before the old window's Destroyed event opens the next panel after it, never the
   dying window (`QuickAccess`'s `Closing` state); a lock meanwhile cancels that.
 - Manual check (needs the running app): with another app in front, press Cmd+Shift+L: the panel floats over it, the
   main window stays where it was; type, Enter: the panel goes and the password pastes into that app. With the vault
-  locked: the panel asks for Touch ID, then searches, and the main window shows the vault unlocked.
+  locked: the panel asks for Touch ID, then searches, and the main window shows the vault unlocked. Main window
+  hidden to the tray: the shortcut shows only the panel; Esc, a copy and a click in another app each close it and the
+  main window stays hidden. Main window visible behind another app: opening and closing the panel never brings it
+  forward or makes it flicker.
