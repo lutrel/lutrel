@@ -30,7 +30,7 @@
     "@repo/util": "workspace:*",
     "@trpc/server": "catalog:",
     "drizzle-orm": "catalog:",
-    "fastify": "^5.12.5",
+    "fastify": "^5.12.8",
     "ioredis": "^5.11.1",
     "nodemailer": "^10.2.1",
     "zod": "catalog:"

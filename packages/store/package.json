@@ -55,7 +55,7 @@
   "devDependencies": {
     "@repo/typescript-config": "workspace:*",
     "@types/node": "catalog:",
-    "@vitest/browser-playwright": "^4.1.10",
+    "@vitest/browser-playwright": "^4.1.12",
     "@vitest/coverage-v8": "catalog:",
     "drizzle-kit": "catalog:",
     "oxlint": "catalog:",
