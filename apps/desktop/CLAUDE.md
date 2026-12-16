@@ -305,7 +305,8 @@ over any app, Spotlight-like; the shortcut again closes it.
   (`NSWorkspace.frontmostApplication` at the shortcut press); not when that was Lutrel, and not when a click in
   another app already took it. Tray Open and the Dock close it first. `destroy` is
   asynchronous: a shortcut press before the old window's Destroyed event opens the next panel after it, never the
-  dying window (`QuickAccess`'s `Closing` state); a lock meanwhile cancels that.
+  dying window (`QuickAccess`'s `Closing` state); a lock meanwhile cancels that. `Closing` is written before the
+  window is destroyed (PB-187), so a Destroyed event that runs during the destroy still ends it.
 - Manual check (needs the running app): with another app in front, press Cmd+Shift+L: the panel floats over it, the
   main window stays where it was; type, Enter: the panel goes and the password pastes into that app. With the vault
   locked: the panel asks for Touch ID, then searches, and the main window shows the vault unlocked. Main window

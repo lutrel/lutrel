@@ -4,7 +4,7 @@
 #[cfg(target_os = "macos")]
 mod panel;
 
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 use tauri::{
     AppHandle, Manager, PhysicalPosition, PhysicalSize, Runtime, Url, WebviewWindowBuilder,
@@ -100,7 +100,7 @@ impl Default for QuickAccess {
 }
 
 impl QuickAccess {
-    fn state(&self) -> std::sync::MutexGuard<'_, State> {
+    fn state(&self) -> MutexGuard<'_, State> {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -114,37 +114,47 @@ impl QuickAccess {
         shell.front_app().filter(|pid| *pid != own)
     }
 
+    /// Each transition is one lock section, never held across a shell call that destroys the window: its
+    /// Destroyed event (`closed`) may run before `destroy` returns, on this thread or another.
     pub fn toggle(&self, shell: &impl QuickShell) {
-        let panel = self.state().panel;
-        match panel {
-            Panel::Open { .. } => self.close(shell, true),
-            Panel::Closed => self.open(shell, Self::hand_back(shell)),
+        let hand_back = Self::hand_back(shell);
+        let mut state = self.state();
+        match state.panel {
+            Panel::Open { .. } => {
+                drop(state);
+                self.close(shell, true);
+            }
+            Panel::Closed => {
+                let id = Self::begin_open(&mut state, hand_back);
+                drop(state);
+                self.open(shell, id);
+            }
             Panel::Closing { reopen } => {
                 let reopen = match reopen {
-                    None => Some(Self::hand_back(shell)),
+                    None => Some(hand_back),
                     Some(_) => None,
                 };
-                self.state().panel = Panel::Closing { reopen };
+                state.panel = Panel::Closing { reopen };
             }
         }
     }
 
-    fn open(&self, shell: &impl QuickShell, hand_back: Option<i32>) {
-        let id = {
-            let mut state = self.state();
-            state.opened += 1;
-            state.panel = Panel::Open {
-                hand_back,
-                shown: false,
-                id: state.opened,
-            };
-            state.opened
+    fn begin_open(state: &mut State, hand_back: Option<i32>) -> u64 {
+        state.opened += 1;
+        state.panel = Panel::Open {
+            hand_back,
+            shown: false,
+            id: state.opened,
         };
+        state.opened
+    }
+
+    fn open(&self, shell: &impl QuickShell, id: u64) {
         match shell.open_panel() {
             Ok(()) => shell.reveal_later(id),
             Err(e) => {
                 eprintln!("opening quick access failed: {e}");
-                self.destroy(shell);
+                self.destroy(shell, self.state());
             }
         }
     }
@@ -186,33 +196,34 @@ impl QuickAccess {
         }
     }
 
-    fn destroy(&self, shell: &impl QuickShell) {
-        let next = if shell.close_panel() {
-            Panel::Closing { reopen: None }
-        } else {
-            Panel::Closed
-        };
-        self.state().panel = next;
+    /// `Closing` is written before the window goes, so a Destroyed event during `close_panel` finds it.
+    fn destroy(&self, shell: &impl QuickShell, mut state: MutexGuard<'_, State>) {
+        state.panel = Panel::Closing { reopen: None };
+        drop(state);
+        if !shell.close_panel() {
+            // No window, so no Destroyed event follows.
+            self.gone(shell, false);
+        }
     }
 
     /// Esc, an action, focus loss, the shortcut again, a lock or the main window opening. `hand_back` is false
     /// when Lutrel stays in front; while Lutrel is not active the app in front still is (or a click took the focus
     /// elsewhere), so nothing is activated. A panel still closing does not reopen after it.
     pub fn close(&self, shell: &impl QuickShell, hand_back: bool) {
-        let panel = self.state().panel;
-        let previous = match panel {
+        let mut state = self.state();
+        let previous = match state.panel {
             Panel::Open {
                 hand_back: previous,
                 ..
             } => previous,
             Panel::Closing { .. } => {
-                self.state().panel = Panel::Closing { reopen: None };
+                state.panel = Panel::Closing { reopen: None };
                 return;
             }
             Panel::Closed => return,
         };
         let active = shell.is_active();
-        self.destroy(shell);
+        self.destroy(shell, state);
         if let (true, true, Some(pid)) = (hand_back, active, previous) {
             shell.activate(pid);
         }
@@ -221,12 +232,22 @@ impl QuickAccess {
     /// The window's Destroyed event (after `close`, or macOS closed it): a shortcut press while it was closing
     /// opens the next panel now.
     pub fn closed(&self, shell: &impl QuickShell) {
-        let panel = std::mem::replace(&mut self.state().panel, Panel::Closed);
-        if let Panel::Closing {
-            reopen: Some(hand_back),
-        } = panel
-        {
-            self.open(shell, hand_back);
+        self.gone(shell, true);
+    }
+
+    /// `destroyed`: the window's own event, which also ends an open panel; else only a closing one ends.
+    fn gone(&self, shell: &impl QuickShell, destroyed: bool) {
+        let mut state = self.state();
+        let reopen = match state.panel {
+            Panel::Closing { reopen } => reopen,
+            Panel::Open { .. } if destroyed => None,
+            _ => return,
+        };
+        state.panel = Panel::Closed;
+        if let Some(hand_back) = reopen {
+            let id = Self::begin_open(&mut state, hand_back);
+            drop(state);
+            self.open(shell, id);
         }
     }
 
@@ -695,6 +716,97 @@ mod tests {
         quick.closed(&shell);
         assert!(shell.calls().is_empty());
         assert!(!quick.is_open());
+    }
+
+    /// Fires the window's Destroyed event (`closed`) during one shell call, as another thread or a synchronous
+    /// destroy would.
+    struct DestroyedDuring<'a> {
+        shell: &'a FakeShell,
+        quick: &'a QuickAccess,
+        during: &'static str,
+    }
+
+    impl DestroyedDuring<'_> {
+        fn fire(&self, call: &str) {
+            if call == self.during {
+                self.quick.closed(self.shell);
+            }
+        }
+    }
+
+    impl QuickShell for DestroyedDuring<'_> {
+        fn front_app(&self) -> Option<i32> {
+            let front = self.shell.front_app();
+            self.fire("front_app");
+            front
+        }
+        fn own_pid(&self) -> i32 {
+            self.shell.own_pid()
+        }
+        fn is_active(&self) -> bool {
+            self.shell.is_active()
+        }
+        fn open_panel(&self) -> Result<(), String> {
+            self.shell.open_panel()
+        }
+        fn show_panel(&self) -> Result<(), String> {
+            self.shell.show_panel()
+        }
+        fn reveal_later(&self, id: u64) {
+            self.shell.reveal_later(id);
+        }
+        fn close_panel(&self) -> bool {
+            let had = self.shell.close_panel();
+            self.fire("close_panel");
+            had
+        }
+        fn dispatch_blur(&self) {
+            self.shell.dispatch_blur();
+        }
+        fn activate(&self, pid: i32) {
+            self.shell.activate(pid);
+        }
+    }
+
+    #[test]
+    fn a_destroyed_event_during_the_close_never_leaves_it_closing() {
+        let close: [fn(&QuickAccess, &DestroyedDuring); 3] = [
+            |quick, shell| quick.toggle(shell),
+            |quick, shell| quick.close(shell, true),
+            |quick, shell| quick.close(shell, false),
+        ];
+        for close in close {
+            let quick = QuickAccess::default();
+            let shell = FakeShell::new(Some(SAFARI));
+            quick.toggle(&shell);
+            shell.calls();
+
+            close(
+                &quick,
+                &DestroyedDuring {
+                    shell: &shell,
+                    quick: &quick,
+                    during: "close_panel",
+                },
+            );
+            shell.calls();
+            quick.toggle(&shell);
+            assert_eq!(shell.calls(), ["open_panel", "reveal_later 2"]);
+            assert!(quick.is_open());
+        }
+    }
+
+    #[test]
+    fn a_press_racing_the_destroyed_event_opens_the_next_panel() {
+        let shell = FakeShell::new(Some(SAFARI));
+        let quick = closing(&shell);
+        quick.toggle(&DestroyedDuring {
+            shell: &shell,
+            quick: &quick,
+            during: "front_app",
+        });
+        assert_eq!(shell.calls(), ["open_panel", "reveal_later 2"]);
+        assert!(quick.is_open());
     }
 
     #[test]
