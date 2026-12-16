@@ -29,9 +29,9 @@ catalog:
   "@vitest/coverage-v8": ^4.1.12
   class-variance-authority: ^0.7.1
   clsx: ^2.1.1
-  drizzle-kit: 1.0.0-beta.15-859cf75
-  drizzle-orm: 1.0.0-beta.15-859cf75
-  drizzle-seed: 1.0.0-beta.15-859cf75
+  drizzle-kit: 1.0.0-rc.6
+  drizzle-orm: 1.0.0-rc.6
+  drizzle-seed: 1.0.0-rc.5
   # Expo SDK 57 line — keep all on 57.0.x. The `overrides` below additionally
   # pin the transitive copies these drag in (catalog only governs direct deps).
   expo: ~57.0.27

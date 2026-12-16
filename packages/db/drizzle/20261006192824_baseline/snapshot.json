@@ -1,61 +1,545 @@
 {
-  "version": "8",
+  "type": "base",
+  "version": "10",
   "dialect": "postgres",
   "id": "cb3a3ce1-81c6-4044-90c8-d056bfa8b656",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "keys"
+      ],
+      "writes": [
+        "s|tbl|public.keys",
+        "n|tbl|public.keys",
+        "e|tbl|public.keys",
+        "n|rel|public.keys",
+        "n|type|public.keys",
+        "n|rel|public.keys_pkey",
+        "n|rel|public.keys_passwordKekSalt_key",
+        "n|rel|public.keys_encryptedAccountKey_key",
+        "n|rel|public.keys_accountKeyEncryptionNonce_key"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "records"
+      ],
+      "writes": [
+        "s|tbl|public.records",
+        "n|tbl|public.records",
+        "e|tbl|public.records",
+        "n|rel|public.records",
+        "n|type|public.records",
+        "n|rel|public.records_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "user_key_pairs"
+      ],
+      "writes": [
+        "s|tbl|public.user_key_pairs",
+        "n|tbl|public.user_key_pairs",
+        "e|tbl|public.user_key_pairs",
+        "n|rel|public.user_key_pairs",
+        "n|type|public.user_key_pairs",
+        "n|rel|public.user_key_pairs_pkey",
+        "n|rel|public.user_key_pairs_publicKey_key",
+        "n|rel|public.user_key_pairs_encryptedPrivateKey_key",
+        "n|rel|public.user_key_pairs_privateKeyEncryptionNonce_key"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "users"
+      ],
+      "writes": [
+        "s|tbl|public.users",
+        "n|tbl|public.users",
+        "e|tbl|public.users",
+        "n|rel|public.users",
+        "n|type|public.users",
+        "n|rel|public.users_pkey",
+        "n|rel|public.users_encryptedEmail_key",
+        "n|rel|public.users_emailHash_key",
+        "n|rel|public.users_registrationRecord_key"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "vault_members"
+      ],
+      "writes": [
+        "s|tbl|public.vault_members",
+        "n|tbl|public.vault_members",
+        "e|tbl|public.vault_members",
+        "n|rel|public.vault_members",
+        "n|type|public.vault_members",
+        "n|rel|public.vault_members_pkey",
+        "n|rel|public.vault_members_encryptedVaultKey_key",
+        "n|rel|public.vault_members_vaultKeyEncryptionNonce_key"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "vaults"
+      ],
+      "writes": [
+        "s|tbl|public.vaults",
+        "n|tbl|public.vaults",
+        "e|tbl|public.vaults",
+        "n|rel|public.vaults",
+        "n|type|public.vaults",
+        "n|rel|public.vaults_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "keys",
+        "key_user_id_idx"
+      ],
+      "writes": [
+        "s|idx|public.key_user_id_idx",
+        "n|idx|public.key_user_id_idx",
+        "e|idx|public.key_user_id_idx",
+        "n|rel|public.key_user_id_idx"
+      ],
+      "reads": [
+        "n|tbl|public.keys",
+        "n|sch|public",
+        "n|col|public.keys.userId"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "keys",
+        "key_active_user_idx"
+      ],
+      "writes": [
+        "s|idx|public.key_active_user_idx",
+        "n|idx|public.key_active_user_idx",
+        "e|idx|public.key_active_user_idx",
+        "n|rel|public.key_active_user_idx"
+      ],
+      "reads": [
+        "n|tbl|public.keys",
+        "n|sch|public",
+        "n|col|public.keys.userId"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "records",
+        "records_user_id_idx"
+      ],
+      "writes": [
+        "s|idx|public.records_user_id_idx",
+        "n|idx|public.records_user_id_idx",
+        "e|idx|public.records_user_id_idx",
+        "n|rel|public.records_user_id_idx"
+      ],
+      "reads": [
+        "n|tbl|public.records",
+        "n|sch|public",
+        "n|col|public.records.userId"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "records",
+        "records_record_id_version_idx"
+      ],
+      "writes": [
+        "s|idx|public.records_record_id_version_idx",
+        "n|idx|public.records_record_id_version_idx",
+        "e|idx|public.records_record_id_version_idx",
+        "n|rel|public.records_record_id_version_idx"
+      ],
+      "reads": [
+        "n|tbl|public.records",
+        "n|sch|public",
+        "n|col|public.records.recordId",
+        "n|col|public.records.version"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "records",
+        "records_vault_record_version_idx"
+      ],
+      "writes": [
+        "s|idx|public.records_vault_record_version_idx",
+        "n|idx|public.records_vault_record_version_idx",
+        "e|idx|public.records_vault_record_version_idx",
+        "n|rel|public.records_vault_record_version_idx"
+      ],
+      "reads": [
+        "n|tbl|public.records",
+        "n|sch|public",
+        "n|col|public.records.vaultId",
+        "n|col|public.records.recordId",
+        "n|col|public.records.version"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "records",
+        "records_vault_seq_idx"
+      ],
+      "writes": [
+        "s|idx|public.records_vault_seq_idx",
+        "n|idx|public.records_vault_seq_idx",
+        "e|idx|public.records_vault_seq_idx",
+        "n|rel|public.records_vault_seq_idx"
+      ],
+      "reads": [
+        "n|tbl|public.records",
+        "n|sch|public",
+        "n|col|public.records.vaultId",
+        "n|col|public.records.seq"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "records",
+        "records_record_change_idx"
+      ],
+      "writes": [
+        "s|idx|public.records_record_change_idx",
+        "n|idx|public.records_record_change_idx",
+        "e|idx|public.records_record_change_idx",
+        "n|rel|public.records_record_change_idx"
+      ],
+      "reads": [
+        "n|tbl|public.records",
+        "n|sch|public",
+        "n|col|public.records.recordId",
+        "n|col|public.records.clientChangeId"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "vault_members",
+        "vault_members_user_idx"
+      ],
+      "writes": [
+        "s|idx|public.vault_members_user_idx",
+        "n|idx|public.vault_members_user_idx",
+        "e|idx|public.vault_members_user_idx",
+        "n|rel|public.vault_members_user_idx"
+      ],
+      "reads": [
+        "n|tbl|public.vault_members",
+        "n|sch|public",
+        "n|col|public.vault_members.userId"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "vaults",
+        "vaults_owner_idx"
+      ],
+      "writes": [
+        "s|idx|public.vaults_owner_idx",
+        "n|idx|public.vaults_owner_idx",
+        "e|idx|public.vaults_owner_idx",
+        "n|rel|public.vaults_owner_idx"
+      ],
+      "reads": [
+        "n|tbl|public.vaults",
+        "n|sch|public",
+        "n|col|public.vaults.ownerId"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "vaults",
+        "vaults_one_personal_per_owner_idx"
+      ],
+      "writes": [
+        "s|idx|public.vaults_one_personal_per_owner_idx",
+        "n|idx|public.vaults_one_personal_per_owner_idx",
+        "e|idx|public.vaults_one_personal_per_owner_idx",
+        "n|rel|public.vaults_one_personal_per_owner_idx"
+      ],
+      "reads": [
+        "n|tbl|public.vaults",
+        "n|sch|public",
+        "n|col|public.vaults.ownerId"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "keys"
+      ],
+      "writes": [
+        "s|fk|public.keys.keys_userId_users_userId_fkey",
+        "n|fk|public.keys.keys_userId_users_userId_fkey",
+        "e|fk|public.keys.keys_userId_users_userId_fkey",
+        "n|con|public.keys.keys_userId_users_userId_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.keys",
+        "n|sch|public",
+        "n|tbl|public.users",
+        "n|sch|public",
+        "n|col|public.keys.userId",
+        "n|col|public.users.userId",
+        "e|uniqueness|public.users.userId"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "records"
+      ],
+      "writes": [
+        "s|fk|public.records.records_vaultId_vaults_vaultId_fkey",
+        "n|fk|public.records.records_vaultId_vaults_vaultId_fkey",
+        "e|fk|public.records.records_vaultId_vaults_vaultId_fkey",
+        "n|con|public.records.records_vaultId_vaults_vaultId_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.records",
+        "n|sch|public",
+        "n|tbl|public.vaults",
+        "n|sch|public",
+        "n|col|public.records.vaultId",
+        "n|col|public.vaults.vaultId",
+        "e|uniqueness|public.vaults.vaultId"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "records"
+      ],
+      "writes": [
+        "s|fk|public.records.records_userId_users_userId_fkey",
+        "n|fk|public.records.records_userId_users_userId_fkey",
+        "e|fk|public.records.records_userId_users_userId_fkey",
+        "n|con|public.records.records_userId_users_userId_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.records",
+        "n|sch|public",
+        "n|tbl|public.users",
+        "n|sch|public",
+        "n|col|public.records.userId",
+        "n|col|public.users.userId",
+        "e|uniqueness|public.users.userId"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "user_key_pairs"
+      ],
+      "writes": [
+        "s|fk|public.user_key_pairs.user_key_pairs_userId_users_userId_fkey",
+        "n|fk|public.user_key_pairs.user_key_pairs_userId_users_userId_fkey",
+        "e|fk|public.user_key_pairs.user_key_pairs_userId_users_userId_fkey",
+        "n|con|public.user_key_pairs.user_key_pairs_userId_users_userId_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.user_key_pairs",
+        "n|sch|public",
+        "n|tbl|public.users",
+        "n|sch|public",
+        "n|col|public.user_key_pairs.userId",
+        "n|col|public.users.userId",
+        "e|uniqueness|public.users.userId"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "vault_members"
+      ],
+      "writes": [
+        "s|fk|public.vault_members.vault_members_vaultId_vaults_vaultId_fkey",
+        "n|fk|public.vault_members.vault_members_vaultId_vaults_vaultId_fkey",
+        "e|fk|public.vault_members.vault_members_vaultId_vaults_vaultId_fkey",
+        "n|con|public.vault_members.vault_members_vaultId_vaults_vaultId_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.vault_members",
+        "n|sch|public",
+        "n|tbl|public.vaults",
+        "n|sch|public",
+        "n|col|public.vault_members.vaultId",
+        "n|col|public.vaults.vaultId",
+        "e|uniqueness|public.vaults.vaultId"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "vault_members"
+      ],
+      "writes": [
+        "s|fk|public.vault_members.vault_members_userId_users_userId_fkey",
+        "n|fk|public.vault_members.vault_members_userId_users_userId_fkey",
+        "e|fk|public.vault_members.vault_members_userId_users_userId_fkey",
+        "n|con|public.vault_members.vault_members_userId_users_userId_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.vault_members",
+        "n|sch|public",
+        "n|tbl|public.users",
+        "n|sch|public",
+        "n|col|public.vault_members.userId",
+        "n|col|public.users.userId",
+        "e|uniqueness|public.users.userId"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "vaults"
+      ],
+      "writes": [
+        "s|fk|public.vaults.vaults_ownerId_users_userId_fkey",
+        "n|fk|public.vaults.vaults_ownerId_users_userId_fkey",
+        "e|fk|public.vaults.vaults_ownerId_users_userId_fkey",
+        "n|con|public.vaults.vaults_ownerId_users_userId_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.vaults",
+        "n|sch|public",
+        "n|tbl|public.users",
+        "n|sch|public",
+        "n|col|public.vaults.ownerId",
+        "n|col|public.users.userId",
+        "e|uniqueness|public.users.userId"
+      ]
+    }
+  ],
   "ddl": [
     {
-      "isRlsEnabled": false,
+      "schema": "public",
       "name": "keys",
-      "entityType": "tables",
-      "schema": "public"
+      "isRlsEnabled": false,
+      "entityType": "tables"
     },
     {
-      "isRlsEnabled": false,
+      "schema": "public",
       "name": "records",
-      "entityType": "tables",
-      "schema": "public"
+      "isRlsEnabled": false,
+      "entityType": "tables"
     },
     {
-      "isRlsEnabled": false,
+      "schema": "public",
       "name": "user_key_pairs",
-      "entityType": "tables",
-      "schema": "public"
+      "isRlsEnabled": false,
+      "entityType": "tables"
     },
     {
-      "isRlsEnabled": false,
+      "schema": "public",
       "name": "users",
-      "entityType": "tables",
-      "schema": "public"
+      "isRlsEnabled": false,
+      "entityType": "tables"
     },
     {
-      "isRlsEnabled": false,
+      "schema": "public",
       "name": "vault_members",
-      "entityType": "tables",
-      "schema": "public"
-    },
-    {
       "isRlsEnabled": false,
+      "entityType": "tables"
+    },
+    {
+      "schema": "public",
       "name": "vaults",
-      "entityType": "tables",
-      "schema": "public"
+      "isRlsEnabled": false,
+      "entityType": "tables"
     },
     {
-      "type": "varchar",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
+      "schema": "public",
+      "table": "keys",
       "name": "keySetId",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "keys"
-    },
-    {
       "type": "varchar",
       "typeSchema": null,
       "notNull": true,
@@ -63,12 +547,12 @@
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "keys",
       "name": "userId",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "keys"
-    },
-    {
       "type": "varchar",
       "typeSchema": null,
       "notNull": true,
@@ -76,12 +560,25 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "recoveryKekSalt",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "keys"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "keys",
+      "name": "recoveryKekSalt",
+      "type": "varchar",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "keys",
+      "name": "passwordKekParams",
       "type": "json",
       "typeSchema": null,
       "notNull": true,
@@ -89,25 +586,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "passwordKekParams",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "keys"
+      "entityType": "columns"
     },
     {
-      "type": "varchar",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
+      "schema": "public",
+      "table": "keys",
       "name": "passwordKekSalt",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "keys"
-    },
-    {
       "type": "varchar",
       "typeSchema": null,
       "notNull": true,
@@ -115,12 +599,12 @@
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "keys",
       "name": "encryptedAccountKey",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "keys"
-    },
-    {
       "type": "varchar",
       "typeSchema": null,
       "notNull": true,
@@ -128,12 +612,12 @@
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "keys",
       "name": "accountKeyEncryptionNonce",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "keys"
-    },
-    {
       "type": "varchar",
       "typeSchema": null,
       "notNull": true,
@@ -141,12 +625,12 @@
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "keys",
       "name": "encryptedAccountKeyRecovery",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "keys"
-    },
-    {
       "type": "varchar",
       "typeSchema": null,
       "notNull": true,
@@ -154,77 +638,51 @@
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "keys",
       "name": "accountKeyEncryptionNonceRecovery",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "keys"
-    },
-    {
       "type": "varchar",
       "typeSchema": null,
-      "notNull": false,
+      "notNull": true,
       "dimensions": 0,
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "keys",
       "name": "recoveryVerifier",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "keys"
-    },
-    {
-      "type": "timestamp",
+      "type": "varchar",
       "typeSchema": null,
-      "notNull": true,
+      "notNull": false,
       "dimensions": 0,
-      "default": "now()",
+      "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "keys",
       "name": "valid_from",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "keys"
-    },
-    {
       "type": "timestamp",
       "typeSchema": null,
-      "notNull": false,
+      "notNull": true,
       "dimensions": 0,
-      "default": null,
+      "default": "now()",
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "keys",
       "name": "valid_to",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "keys"
-    },
-    {
-      "type": "timestamp",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": "now()",
-      "generated": null,
-      "identity": null,
-      "name": "updated_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "keys"
-    },
-    {
-      "type": "timestamp",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": "now()",
-      "generated": null,
-      "identity": null,
-      "name": "created_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "keys"
-    },
-    {
       "type": "timestamp",
       "typeSchema": null,
       "notNull": false,
@@ -232,25 +690,51 @@
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "keys",
+      "name": "updated_at",
+      "type": "timestamp",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "now()",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "keys",
+      "name": "created_at",
+      "type": "timestamp",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "now()",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "keys",
       "name": "deleted_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "keys"
-    },
-    {
-      "type": "varchar",
+      "type": "timestamp",
       "typeSchema": null,
-      "notNull": true,
+      "notNull": false,
       "dimensions": 0,
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "records",
       "name": "rowId",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "records"
-    },
-    {
       "type": "varchar",
       "typeSchema": null,
       "notNull": true,
@@ -258,12 +742,12 @@
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "records",
       "name": "recordId",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "records"
-    },
-    {
       "type": "varchar",
       "typeSchema": null,
       "notNull": true,
@@ -271,12 +755,12 @@
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "records",
       "name": "vaultId",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "records"
-    },
-    {
       "type": "varchar",
       "typeSchema": null,
       "notNull": true,
@@ -284,12 +768,12 @@
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "records",
       "name": "userId",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "records"
-    },
-    {
       "type": "varchar",
       "typeSchema": null,
       "notNull": true,
@@ -297,12 +781,12 @@
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "records",
       "name": "encryptedData",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "records"
-    },
-    {
       "type": "varchar",
       "typeSchema": null,
       "notNull": true,
@@ -310,25 +794,25 @@
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "records",
       "name": "encryptionNonce",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "records"
-    },
-    {
-      "type": "integer",
+      "type": "varchar",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
-      "default": "1",
+      "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "records",
       "name": "cryptoVersion",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "records"
-    },
-    {
       "type": "integer",
       "typeSchema": null,
       "notNull": true,
@@ -336,12 +820,25 @@
       "default": "1",
       "generated": null,
       "identity": null,
-      "name": "version",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "records"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "records",
+      "name": "version",
+      "type": "integer",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "1",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "records",
+      "name": "clientUpdatedAt",
       "type": "timestamp",
       "typeSchema": null,
       "notNull": true,
@@ -349,12 +846,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "clientUpdatedAt",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "records"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "records",
+      "name": "seq",
       "type": "bigint",
       "typeSchema": null,
       "notNull": true,
@@ -362,12 +859,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "seq",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "records"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "records",
+      "name": "clientChangeId",
       "type": "varchar",
       "typeSchema": null,
       "notNull": true,
@@ -375,25 +872,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "clientChangeId",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "records"
+      "entityType": "columns"
     },
     {
-      "type": "timestamp",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": "now()",
-      "generated": null,
-      "identity": null,
+      "schema": "public",
+      "table": "records",
       "name": "updated_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "records"
-    },
-    {
       "type": "timestamp",
       "typeSchema": null,
       "notNull": true,
@@ -401,12 +885,25 @@
       "default": "now()",
       "generated": null,
       "identity": null,
-      "name": "created_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "records"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "records",
+      "name": "created_at",
+      "type": "timestamp",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "now()",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "records",
+      "name": "deleted_at",
       "type": "timestamp",
       "typeSchema": null,
       "notNull": false,
@@ -414,12 +911,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "deleted_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "records"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "user_key_pairs",
+      "name": "userId",
       "type": "varchar",
       "typeSchema": null,
       "notNull": true,
@@ -427,12 +924,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "userId",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "user_key_pairs"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "user_key_pairs",
+      "name": "keyVersion",
       "type": "integer",
       "typeSchema": null,
       "notNull": true,
@@ -440,25 +937,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "keyVersion",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "user_key_pairs"
+      "entityType": "columns"
     },
     {
-      "type": "varchar",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
+      "schema": "public",
+      "table": "user_key_pairs",
       "name": "publicKey",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "user_key_pairs"
-    },
-    {
       "type": "varchar",
       "typeSchema": null,
       "notNull": true,
@@ -466,12 +950,12 @@
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "user_key_pairs",
       "name": "encryptedPrivateKey",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "user_key_pairs"
-    },
-    {
       "type": "varchar",
       "typeSchema": null,
       "notNull": true,
@@ -479,12 +963,25 @@
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "user_key_pairs",
       "name": "privateKeyEncryptionNonce",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "user_key_pairs"
+      "type": "varchar",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "user_key_pairs",
+      "name": "created_at",
       "type": "timestamp",
       "typeSchema": null,
       "notNull": true,
@@ -492,25 +989,12 @@
       "default": "now()",
       "generated": null,
       "identity": null,
-      "name": "created_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "user_key_pairs"
+      "entityType": "columns"
     },
     {
-      "type": "varchar",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
+      "schema": "public",
+      "table": "users",
       "name": "userId",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "users"
-    },
-    {
       "type": "varchar",
       "typeSchema": null,
       "notNull": true,
@@ -518,12 +1002,12 @@
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "users",
       "name": "encryptedEmail",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "users"
-    },
-    {
       "type": "varchar",
       "typeSchema": null,
       "notNull": true,
@@ -531,12 +1015,12 @@
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "users",
       "name": "emailNonce",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "users"
-    },
-    {
       "type": "varchar",
       "typeSchema": null,
       "notNull": true,
@@ -544,12 +1028,12 @@
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "users",
       "name": "emailEncryptionKeySalt",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "users"
-    },
-    {
       "type": "varchar",
       "typeSchema": null,
       "notNull": true,
@@ -557,12 +1041,12 @@
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "users",
       "name": "emailHash",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "users"
-    },
-    {
       "type": "varchar",
       "typeSchema": null,
       "notNull": true,
@@ -570,25 +1054,25 @@
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "users",
       "name": "registrationRecord",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "users"
-    },
-    {
-      "type": "boolean",
+      "type": "varchar",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "users",
       "name": "hasTwoFactorEnabled",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "users"
-    },
-    {
       "type": "boolean",
       "typeSchema": null,
       "notNull": true,
@@ -596,51 +1080,25 @@
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "users",
       "name": "hasEmailVerified",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "users"
-    },
-    {
-      "type": "timestamp",
+      "type": "boolean",
       "typeSchema": null,
-      "notNull": false,
+      "notNull": true,
       "dimensions": 0,
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "users",
       "name": "lastLoginAt",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "users"
-    },
-    {
-      "type": "timestamp",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": "now()",
-      "generated": null,
-      "identity": null,
-      "name": "updated_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "users"
-    },
-    {
-      "type": "timestamp",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": "now()",
-      "generated": null,
-      "identity": null,
-      "name": "created_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "users"
-    },
-    {
       "type": "timestamp",
       "typeSchema": null,
       "notNull": false,
@@ -648,25 +1106,51 @@
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "users",
+      "name": "updated_at",
+      "type": "timestamp",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "now()",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "users",
+      "name": "created_at",
+      "type": "timestamp",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "now()",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "users",
       "name": "deleted_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "users"
-    },
-    {
-      "type": "varchar",
+      "type": "timestamp",
       "typeSchema": null,
-      "notNull": true,
+      "notNull": false,
       "dimensions": 0,
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "vault_members",
       "name": "vaultId",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "vault_members"
-    },
-    {
       "type": "varchar",
       "typeSchema": null,
       "notNull": true,
@@ -674,12 +1158,12 @@
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "vault_members",
       "name": "userId",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "vault_members"
-    },
-    {
       "type": "varchar",
       "typeSchema": null,
       "notNull": true,
@@ -687,12 +1171,25 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "role",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "vault_members"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "vault_members",
+      "name": "role",
+      "type": "varchar",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "vault_members",
+      "name": "status",
       "type": "varchar",
       "typeSchema": null,
       "notNull": true,
@@ -700,12 +1197,12 @@
       "default": "'active'",
       "generated": null,
       "identity": null,
-      "name": "status",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "vault_members"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "vault_members",
+      "name": "keyVersion",
       "type": "integer",
       "typeSchema": null,
       "notNull": true,
@@ -713,25 +1210,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "keyVersion",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "vault_members"
+      "entityType": "columns"
     },
     {
-      "type": "varchar",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
+      "schema": "public",
+      "table": "vault_members",
       "name": "encryptedVaultKey",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "vault_members"
-    },
-    {
       "type": "varchar",
       "typeSchema": null,
       "notNull": true,
@@ -739,25 +1223,25 @@
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "vault_members",
       "name": "vaultKeyEncryptionNonce",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "vault_members"
-    },
-    {
-      "type": "timestamp",
+      "type": "varchar",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
-      "default": "now()",
+      "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "vault_members",
       "name": "updated_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "vault_members"
-    },
-    {
       "type": "timestamp",
       "typeSchema": null,
       "notNull": true,
@@ -765,25 +1249,25 @@
       "default": "now()",
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "vault_members",
       "name": "created_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "vault_members"
-    },
-    {
-      "type": "varchar",
+      "type": "timestamp",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
-      "default": null,
+      "default": "now()",
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "vaults",
       "name": "vaultId",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "vaults"
-    },
-    {
       "type": "varchar",
       "typeSchema": null,
       "notNull": true,
@@ -791,12 +1275,12 @@
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "vaults",
       "name": "ownerId",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "vaults"
-    },
-    {
       "type": "varchar",
       "typeSchema": null,
       "notNull": true,
@@ -804,12 +1288,25 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "kind",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "vaults"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "vaults",
+      "name": "kind",
+      "type": "varchar",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "vaults",
+      "name": "keyVersion",
       "type": "integer",
       "typeSchema": null,
       "notNull": true,
@@ -817,12 +1314,12 @@
       "default": "1",
       "generated": null,
       "identity": null,
-      "name": "keyVersion",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "vaults"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "vaults",
+      "name": "lastSeq",
       "type": "bigint",
       "typeSchema": null,
       "notNull": true,
@@ -830,25 +1327,12 @@
       "default": "0",
       "generated": null,
       "identity": null,
-      "name": "lastSeq",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "vaults"
+      "entityType": "columns"
     },
     {
-      "type": "varchar",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
+      "schema": "public",
+      "table": "vaults",
       "name": "encryptedMeta",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "vaults"
-    },
-    {
       "type": "varchar",
       "typeSchema": null,
       "notNull": true,
@@ -856,25 +1340,25 @@
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "vaults",
       "name": "metaEncryptionNonce",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "vaults"
-    },
-    {
-      "type": "timestamp",
+      "type": "varchar",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
-      "default": "now()",
+      "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "vaults",
       "name": "updated_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "vaults"
-    },
-    {
       "type": "timestamp",
       "typeSchema": null,
       "notNull": true,
@@ -882,12 +1366,25 @@
       "default": "now()",
       "generated": null,
       "identity": null,
-      "name": "created_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "vaults"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "vaults",
+      "name": "created_at",
+      "type": "timestamp",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "now()",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "vaults",
+      "name": "deleted_at",
       "type": "timestamp",
       "typeSchema": null,
       "notNull": false,
@@ -895,12 +1392,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "deleted_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "vaults"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "keys",
+      "name": "key_user_id_idx",
       "nameExplicit": true,
       "columns": [
         {
@@ -915,13 +1412,12 @@
       "where": null,
       "with": "",
       "method": "btree",
-      "concurrently": false,
-      "name": "key_user_id_idx",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "keys"
+      "entityType": "indexes"
     },
     {
+      "schema": "public",
+      "table": "keys",
+      "name": "key_active_user_idx",
       "nameExplicit": true,
       "columns": [
         {
@@ -936,13 +1432,12 @@
       "where": "\"valid_to\" IS NULL AND \"deleted_at\" IS NULL",
       "with": "",
       "method": "btree",
-      "concurrently": false,
-      "name": "key_active_user_idx",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "keys"
+      "entityType": "indexes"
     },
     {
+      "schema": "public",
+      "table": "records",
+      "name": "records_user_id_idx",
       "nameExplicit": true,
       "columns": [
         {
@@ -957,13 +1452,12 @@
       "where": null,
       "with": "",
       "method": "btree",
-      "concurrently": false,
-      "name": "records_user_id_idx",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "records"
+      "entityType": "indexes"
     },
     {
+      "schema": "public",
+      "table": "records",
+      "name": "records_record_id_version_idx",
       "nameExplicit": true,
       "columns": [
         {
@@ -985,13 +1479,12 @@
       "where": null,
       "with": "",
       "method": "btree",
-      "concurrently": false,
-      "name": "records_record_id_version_idx",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "records"
+      "entityType": "indexes"
     },
     {
+      "schema": "public",
+      "table": "records",
+      "name": "records_vault_record_version_idx",
       "nameExplicit": true,
       "columns": [
         {
@@ -1020,13 +1513,12 @@
       "where": null,
       "with": "",
       "method": "btree",
-      "concurrently": false,
-      "name": "records_vault_record_version_idx",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "records"
+      "entityType": "indexes"
     },
     {
+      "schema": "public",
+      "table": "records",
+      "name": "records_vault_seq_idx",
       "nameExplicit": true,
       "columns": [
         {
@@ -1048,13 +1540,12 @@
       "where": null,
       "with": "",
       "method": "btree",
-      "concurrently": false,
-      "name": "records_vault_seq_idx",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "records"
+      "entityType": "indexes"
     },
     {
+      "schema": "public",
+      "table": "records",
+      "name": "records_record_change_idx",
       "nameExplicit": true,
       "columns": [
         {
@@ -1076,13 +1567,12 @@
       "where": null,
       "with": "",
       "method": "btree",
-      "concurrently": false,
-      "name": "records_record_change_idx",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "records"
+      "entityType": "indexes"
     },
     {
+      "schema": "public",
+      "table": "vault_members",
+      "name": "vault_members_user_idx",
       "nameExplicit": true,
       "columns": [
         {
@@ -1097,13 +1587,12 @@
       "where": null,
       "with": "",
       "method": "btree",
-      "concurrently": false,
-      "name": "vault_members_user_idx",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "vault_members"
+      "entityType": "indexes"
     },
     {
+      "schema": "public",
+      "table": "vaults",
+      "name": "vaults_owner_idx",
       "nameExplicit": true,
       "columns": [
         {
@@ -1118,13 +1607,12 @@
       "where": null,
       "with": "",
       "method": "btree",
-      "concurrently": false,
-      "name": "vaults_owner_idx",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "vaults"
+      "entityType": "indexes"
     },
     {
+      "schema": "public",
+      "table": "vaults",
+      "name": "vaults_one_personal_per_owner_idx",
       "nameExplicit": true,
       "columns": [
         {
@@ -1139,81 +1627,29 @@
       "where": "\"kind\" = 'personal' AND \"deleted_at\" IS NULL",
       "with": "",
       "method": "btree",
-      "concurrently": false,
-      "name": "vaults_one_personal_per_owner_idx",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "vaults"
+      "entityType": "indexes"
     },
     {
-      "nameExplicit": false,
-      "columns": [
-        "userId"
-      ],
-      "schemaTo": "public",
-      "tableTo": "users",
-      "columnsTo": [
-        "userId"
-      ],
-      "onUpdate": "NO ACTION",
-      "onDelete": "CASCADE",
+      "schema": "public",
+      "table": "keys",
       "name": "keys_userId_users_userId_fkey",
-      "entityType": "fks",
-      "schema": "public",
-      "table": "keys"
-    },
-    {
       "nameExplicit": false,
       "columns": [
-        "vaultId"
+        "userId"
       ],
       "schemaTo": "public",
-      "tableTo": "vaults",
+      "tableTo": "users",
       "columnsTo": [
-        "vaultId"
+        "userId"
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "records",
       "name": "records_vaultId_vaults_vaultId_fkey",
-      "entityType": "fks",
-      "schema": "public",
-      "table": "records"
-    },
-    {
-      "nameExplicit": false,
-      "columns": [
-        "userId"
-      ],
-      "schemaTo": "public",
-      "tableTo": "users",
-      "columnsTo": [
-        "userId"
-      ],
-      "onUpdate": "NO ACTION",
-      "onDelete": "CASCADE",
-      "name": "records_userId_users_userId_fkey",
-      "entityType": "fks",
-      "schema": "public",
-      "table": "records"
-    },
-    {
-      "nameExplicit": false,
-      "columns": [
-        "userId"
-      ],
-      "schemaTo": "public",
-      "tableTo": "users",
-      "columnsTo": [
-        "userId"
-      ],
-      "onUpdate": "NO ACTION",
-      "onDelete": "CASCADE",
-      "name": "user_key_pairs_userId_users_userId_fkey",
-      "entityType": "fks",
-      "schema": "public",
-      "table": "user_key_pairs"
-    },
-    {
       "nameExplicit": false,
       "columns": [
         "vaultId"
@@ -1225,12 +1661,12 @@
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
-      "name": "vault_members_vaultId_vaults_vaultId_fkey",
-      "entityType": "fks",
-      "schema": "public",
-      "table": "vault_members"
+      "entityType": "fks"
     },
     {
+      "schema": "public",
+      "table": "records",
+      "name": "records_userId_users_userId_fkey",
       "nameExplicit": false,
       "columns": [
         "userId"
@@ -1242,12 +1678,63 @@
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
-      "name": "vault_members_userId_users_userId_fkey",
-      "entityType": "fks",
-      "schema": "public",
-      "table": "vault_members"
+      "entityType": "fks"
     },
     {
+      "schema": "public",
+      "table": "user_key_pairs",
+      "name": "user_key_pairs_userId_users_userId_fkey",
+      "nameExplicit": false,
+      "columns": [
+        "userId"
+      ],
+      "schemaTo": "public",
+      "tableTo": "users",
+      "columnsTo": [
+        "userId"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "vault_members",
+      "name": "vault_members_vaultId_vaults_vaultId_fkey",
+      "nameExplicit": false,
+      "columns": [
+        "vaultId"
+      ],
+      "schemaTo": "public",
+      "tableTo": "vaults",
+      "columnsTo": [
+        "vaultId"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "vault_members",
+      "name": "vault_members_userId_users_userId_fkey",
+      "nameExplicit": false,
+      "columns": [
+        "userId"
+      ],
+      "schemaTo": "public",
+      "tableTo": "users",
+      "columnsTo": [
+        "userId"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "vaults",
+      "name": "vaults_ownerId_users_userId_fkey",
       "nameExplicit": false,
       "columns": [
         "ownerId"
@@ -1259,194 +1746,190 @@
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
-      "name": "vaults_ownerId_users_userId_fkey",
-      "entityType": "fks",
-      "schema": "public",
-      "table": "vaults"
+      "entityType": "fks"
     },
     {
+      "schema": "public",
+      "table": "user_key_pairs",
+      "name": "user_key_pairs_pkey",
       "columns": [
         "userId",
         "keyVersion"
       ],
       "nameExplicit": false,
-      "name": "user_key_pairs_pkey",
-      "entityType": "pks",
-      "schema": "public",
-      "table": "user_key_pairs"
+      "entityType": "pks"
     },
     {
+      "schema": "public",
+      "table": "vault_members",
+      "name": "vault_members_pkey",
       "columns": [
         "vaultId",
         "userId"
       ],
       "nameExplicit": false,
-      "name": "vault_members_pkey",
-      "entityType": "pks",
-      "schema": "public",
-      "table": "vault_members"
+      "entityType": "pks"
     },
     {
+      "schema": "public",
+      "table": "keys",
+      "name": "keys_pkey",
       "columns": [
         "keySetId"
       ],
       "nameExplicit": false,
-      "name": "keys_pkey",
-      "schema": "public",
-      "table": "keys",
       "entityType": "pks"
     },
     {
+      "schema": "public",
+      "table": "records",
+      "name": "records_pkey",
       "columns": [
         "rowId"
       ],
       "nameExplicit": false,
-      "name": "records_pkey",
-      "schema": "public",
-      "table": "records",
       "entityType": "pks"
     },
     {
+      "schema": "public",
+      "table": "users",
+      "name": "users_pkey",
       "columns": [
         "userId"
       ],
       "nameExplicit": false,
-      "name": "users_pkey",
-      "schema": "public",
-      "table": "users",
       "entityType": "pks"
     },
     {
+      "schema": "public",
+      "table": "vaults",
+      "name": "vaults_pkey",
       "columns": [
         "vaultId"
       ],
       "nameExplicit": false,
-      "name": "vaults_pkey",
-      "schema": "public",
-      "table": "vaults",
       "entityType": "pks"
     },
     {
+      "schema": "public",
+      "table": "keys",
+      "name": "keys_passwordKekSalt_key",
       "nameExplicit": false,
       "columns": [
         "passwordKekSalt"
       ],
       "nullsNotDistinct": false,
-      "name": "keys_passwordKekSalt_key",
-      "schema": "public",
-      "table": "keys",
       "entityType": "uniques"
     },
     {
+      "schema": "public",
+      "table": "keys",
+      "name": "keys_encryptedAccountKey_key",
       "nameExplicit": false,
       "columns": [
         "encryptedAccountKey"
       ],
       "nullsNotDistinct": false,
-      "name": "keys_encryptedAccountKey_key",
-      "schema": "public",
-      "table": "keys",
       "entityType": "uniques"
     },
     {
+      "schema": "public",
+      "table": "keys",
+      "name": "keys_accountKeyEncryptionNonce_key",
       "nameExplicit": false,
       "columns": [
         "accountKeyEncryptionNonce"
       ],
       "nullsNotDistinct": false,
-      "name": "keys_accountKeyEncryptionNonce_key",
-      "schema": "public",
-      "table": "keys",
       "entityType": "uniques"
     },
     {
+      "schema": "public",
+      "table": "user_key_pairs",
+      "name": "user_key_pairs_publicKey_key",
       "nameExplicit": false,
       "columns": [
         "publicKey"
       ],
       "nullsNotDistinct": false,
-      "name": "user_key_pairs_publicKey_key",
-      "schema": "public",
-      "table": "user_key_pairs",
       "entityType": "uniques"
     },
     {
+      "schema": "public",
+      "table": "user_key_pairs",
+      "name": "user_key_pairs_encryptedPrivateKey_key",
       "nameExplicit": false,
       "columns": [
         "encryptedPrivateKey"
       ],
       "nullsNotDistinct": false,
-      "name": "user_key_pairs_encryptedPrivateKey_key",
-      "schema": "public",
-      "table": "user_key_pairs",
       "entityType": "uniques"
     },
     {
+      "schema": "public",
+      "table": "user_key_pairs",
+      "name": "user_key_pairs_privateKeyEncryptionNonce_key",
       "nameExplicit": false,
       "columns": [
         "privateKeyEncryptionNonce"
       ],
       "nullsNotDistinct": false,
-      "name": "user_key_pairs_privateKeyEncryptionNonce_key",
-      "schema": "public",
-      "table": "user_key_pairs",
       "entityType": "uniques"
     },
     {
+      "schema": "public",
+      "table": "users",
+      "name": "users_encryptedEmail_key",
       "nameExplicit": false,
       "columns": [
         "encryptedEmail"
       ],
       "nullsNotDistinct": false,
-      "name": "users_encryptedEmail_key",
-      "schema": "public",
-      "table": "users",
       "entityType": "uniques"
     },
     {
+      "schema": "public",
+      "table": "users",
+      "name": "users_emailHash_key",
       "nameExplicit": false,
       "columns": [
         "emailHash"
       ],
       "nullsNotDistinct": false,
-      "name": "users_emailHash_key",
-      "schema": "public",
-      "table": "users",
       "entityType": "uniques"
     },
     {
+      "schema": "public",
+      "table": "users",
+      "name": "users_registrationRecord_key",
       "nameExplicit": false,
       "columns": [
         "registrationRecord"
       ],
       "nullsNotDistinct": false,
-      "name": "users_registrationRecord_key",
-      "schema": "public",
-      "table": "users",
       "entityType": "uniques"
     },
     {
+      "schema": "public",
+      "table": "vault_members",
+      "name": "vault_members_encryptedVaultKey_key",
       "nameExplicit": false,
       "columns": [
         "encryptedVaultKey"
       ],
       "nullsNotDistinct": false,
-      "name": "vault_members_encryptedVaultKey_key",
-      "schema": "public",
-      "table": "vault_members",
       "entityType": "uniques"
     },
     {
+      "schema": "public",
+      "table": "vault_members",
+      "name": "vault_members_vaultKeyEncryptionNonce_key",
       "nameExplicit": false,
       "columns": [
         "vaultKeyEncryptionNonce"
       ],
       "nullsNotDistinct": false,
-      "name": "vault_members_vaultKeyEncryptionNonce_key",
-      "schema": "public",
-      "table": "vault_members",
       "entityType": "uniques"
     }
-  ],
-  "renames": []
+  ]
 }
