@@ -132,8 +132,8 @@ Every record lives in one vault and is encrypted with that vault's key. Email is
   `surface-3`, `text-primary`.
 - **Imports**: Workspace packages use `@repo/` prefix. Use barrel `index.ts` exports.
 - **Vite**: Overridden globally to `rolldown-vite` via pnpm overrides.
-- **Drizzle**: Using a beta version (`1.0.0-beta.15-*`) with `defineRelationsPart` API — this differs from stable
-  Drizzle docs.
+- **Drizzle**: Using the 1.0 release candidate (`1.0.0-rc.*`) with `defineRelationsPart` API — this differs from
+  stable Drizzle docs.
 - **Docs**: when you change a flow, update its `docs/architecture/` file or nested `CLAUDE.md`, not this file.
 
 ## Code Comments

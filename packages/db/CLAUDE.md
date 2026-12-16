@@ -30,4 +30,6 @@ in UTC; the pool pins it so a server configured otherwise can't mix local times 
 table for no change in what is stored; if one is ever needed, `ALTER … TYPE timestamptz USING col AT TIME ZONE 'UTC'`
 (and first convert any rows a non-UTC server wrote).
 
-Drizzle is a beta (`1.0.0-beta.15-*`) with the `defineRelationsPart` API — this differs from stable Drizzle docs.
+Drizzle is the 1.0 release candidate (`1.0.0-rc.*`) with the `defineRelationsPart` API — this differs from stable
+Drizzle docs. Its migrator upgrades `drizzle.__drizzle_migrations` in place (adds `name`, `applied_at`); the beta
+migrator still reads the upgraded table.
