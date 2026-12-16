@@ -36,10 +36,15 @@ beforeEach(() => {
 });
 
 describe("WelcomePage", () => {
-  it("offers a new vault, logging in or restoring a backup", () => {
+  it("offers a new vault, logging in, restoring a backup or the demo", () => {
     renderWelcome();
     const links = screen.getAllByRole("link").map((a) => a.getAttribute("href"));
-    expect(links).toEqual([authPaths.create, authPaths.accountLogin, authPaths.restore]);
+    expect(links).toEqual([
+      authPaths.create,
+      authPaths.accountLogin,
+      authPaths.restore,
+      authPaths.demo,
+    ]);
   });
 
   it("an invite goes along to the create flow", () => {

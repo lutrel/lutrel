@@ -31,7 +31,31 @@ function rowKeys(data: RecordData) {
   return section?.kind === "fields" ? section.rows.map((row) => row.map((field) => field.key)) : [];
 }
 
+const passkey: RecordData = {
+  type: "passkey",
+  title: "GitHub",
+  rpId: "github.com",
+  credentialId: "q0VTn8kq3vL0Yb2dE5xwRg",
+  userHandle: "dXNlci0x",
+  userName: "octo",
+  displayName: "Octo Cat",
+  privateKey: "fake-passkey-private-key",
+  signCount: 7,
+  credentialCreatedAt: "2026-09-14T08:12:00.000Z",
+  lastUsedAt: "2026-12-01T19:40:00.000Z",
+};
+
 describe("recordDetailLayout", () => {
+  it("shows a passkey's site, username, created and last used, two to a row, never its key", () => {
+    expect(rowKeys(passkey)).toEqual([
+      ["rpId", "userName"],
+      ["credentialCreatedAt", "lastUsedAt"],
+    ]);
+    const layout = recordDetailLayout(decrypted(passkey), NOW);
+    expect(JSON.stringify(layout)).not.toContain("fake-passkey-private-key");
+    expect(layout.sections[0]).toMatchObject({ title: "Passkey" });
+  });
+
   it("pairs fields where the form pairs them and keeps a login's empty slots", () => {
     expect(rowKeys({ type: "login", title: "GitHub", email: "a@b.c" })).toEqual([
       ["username", "email"],

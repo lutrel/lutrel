@@ -1,4 +1,4 @@
-import { logError } from "@repo/client";
+import { logError } from "@repo/util";
 import { useCallback, useEffect, useState } from "react";
 
 /**

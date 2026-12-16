@@ -96,9 +96,9 @@ describe("loginRouter — edge cases", () => {
       }),
     ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     const loginLabels = { method: "password", second_factor: "false" };
-    const loginsBefore = await counterValue("passmgr_logins_total", loginLabels);
+    const loginsBefore = await counterValue("lutrel_logins_total", loginLabels);
     expect(await login(email, password)).toHaveProperty("sessionId");
-    expect(await counterValue("passmgr_logins_total", loginLabels)).toBe(loginsBefore + 1);
+    expect(await counterValue("lutrel_logins_total", loginLabels)).toBe(loginsBefore + 1);
   });
 
   it("finishLogin → UNAUTHORIZED with the wrong password", async () => {
@@ -203,7 +203,7 @@ describe("loginRouter — user enumeration", () => {
     const result = await started.finish(loginResponse);
     if (!result) throw new Error("OPAQUE authFinish failed");
     const failureLabels = { flow: "login", stage: "finishLogin", reason: "user_not_found" };
-    const failuresBefore = await counterValue("passmgr_auth_failures_total", failureLabels);
+    const failuresBefore = await counterValue("lutrel_auth_failures_total", failureLabels);
     await expect(
       caller.login.finishLogin({
         email: "nobody@example.com",
@@ -212,7 +212,7 @@ describe("loginRouter — user enumeration", () => {
         authSalt: AUTH_SALT,
       }),
     ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
-    expect(await counterValue("passmgr_auth_failures_total", failureLabels)).toBe(
+    expect(await counterValue("lutrel_auth_failures_total", failureLabels)).toBe(
       failuresBefore + 1,
     );
   });
@@ -310,7 +310,7 @@ describe("loginRouter — per-account throttling", () => {
   ])("locks a %s email after the free attempts are used up", async (_label, target) => {
     await register(email, password);
     await startLogins(target, LOGIN_FREE_ATTEMPTS);
-    const throttledBefore = await counterValue("passmgr_rate_limited_total", { limiter: "login" });
+    const throttledBefore = await counterValue("lutrel_rate_limited_total", { limiter: "login" });
     // Sent together: the first lock lasts only 1 s, which a loaded machine can outlast between two
     // sequential starts.
     const caller = createCaller(buildTestContext(undefined));
@@ -322,7 +322,7 @@ describe("loginRouter — per-account throttling", () => {
     expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
     const refused = results.find((r) => r.status === "rejected");
     expect(refused?.reason).toMatchObject({ code: "TOO_MANY_REQUESTS" });
-    expect(await counterValue("passmgr_rate_limited_total", { limiter: "login" })).toBe(
+    expect(await counterValue("lutrel_rate_limited_total", { limiter: "login" })).toBe(
       throttledBefore + 1,
     );
   });

@@ -41,7 +41,7 @@ export function profileEntry(profile: LocalProfile, name: string | null = null):
   return {
     ...profile,
     name,
-    databaseName: `pass-mgr-${profile.profileId}`,
+    databaseName: `lutrel-${profile.profileId}`,
     createdAt: "2026-10-01T00:00:00.000Z",
     lastUsedAt: "2026-10-01T00:00:00.000Z",
     lastExportAt: null,

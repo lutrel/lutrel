@@ -1,6 +1,6 @@
 # @repo/types
 
-Shared TypeScript types for [passmgr](../../README.md) that don't have a runtime representation. For runtime-validated schemas, use `@repo/schema` instead.
+Shared TypeScript types for [Lutrel](../../README.md) that don't have a runtime representation. For runtime-validated schemas, use `@repo/schema` instead.
 
 ## Consumers
 

@@ -1,5 +1,13 @@
 {
   "$schema": "../../node_modules/oxlint/configuration_schema.json",
   "extends": ["../../.oxlintrc.base.json"],
-  "plugins": ["jsx-a11y", "react"]
+  "plugins": ["jsx-a11y", "react"],
+  "overrides": [
+    {
+      // Primitives give a styled div an ARIA role (group, status, meter) where the native tag
+      // (fieldset, output, meter) brings form semantics or engine styling they don't want.
+      "files": ["src/components/**"],
+      "rules": { "jsx-a11y/prefer-tag-over-role": "off" }
+    }
+  ]
 }

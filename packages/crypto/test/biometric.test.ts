@@ -5,8 +5,12 @@ import {
   BIOMETRIC_KEY,
   type BiometricKeyMaterial,
   biometricKekFrom,
+  createPrfCredential,
   enrollBiometric,
+  getPrfOutput,
   isPrfSupported,
+  unwrapAccountKeyWithPrf,
+  wrapAccountKeyWithPrf,
 } from "../src/biometric";
 
 // Fake authenticator: a deterministic PRF output per (credentialId, prfSalt), so enroll and
@@ -30,7 +34,7 @@ const fakeAuthenticatorState = {
 };
 
 const HOST = "vault.example.com";
-const ENROLL = { rpName: "passmgr", userName: "alice@example.com" };
+const ENROLL = { rpName: "Lutrel", userName: "alice@example.com" };
 const SPKI = new Uint8Array(91).fill(4);
 
 function prfFor(credentialId: Uint8Array, prfSalt: Uint8Array): ArrayBuffer {
@@ -242,7 +246,7 @@ describe("enrollBiometric / authenticateBiometric", () => {
   it("names the relying party and the account, pinned to this host", async () => {
     const material = await enroll(new Uint8Array(32).fill(1));
     expect(fakeAuthenticatorState.lastCreate).toMatchObject({
-      rp: { id: HOST, name: "passmgr" },
+      rp: { id: HOST, name: "Lutrel" },
       user: { name: "alice@example.com", displayName: "alice@example.com" },
     });
 
@@ -361,5 +365,46 @@ describe("biometricKekFrom", () => {
     expect(await biometricKekFrom(view)).toEqual(kek);
     expect(view.every((b) => b === 0)).toBe(true);
     expect(backing[0]).toBe(7);
+  });
+});
+
+describe("the WebAuthn side apart from the wrap (browser extension)", () => {
+  const RP_ID = "pass.example.org";
+
+  it("prompts for the relying party it's given, not the page's host", async () => {
+    const credential = await createPrfCredential({ ...ENROLL, rpId: RP_ID });
+    expect(fakeAuthenticatorState.lastCreate).toMatchObject({ rp: { id: RP_ID } });
+
+    await getPrfOutput(credential, { rpId: RP_ID });
+    expect(fakeAuthenticatorState.lastGet).toMatchObject({ rpId: RP_ID });
+  });
+
+  it("asks the given relying party for a PRF output the create didn't return", async () => {
+    fakeAuthenticatorState.deferPrfToGet = true;
+    await createPrfCredential({ ...ENROLL, rpId: RP_ID });
+    expect(fakeAuthenticatorState.lastGet).toMatchObject({ rpId: RP_ID });
+  });
+
+  it("wraps with one PRF output and unwraps with the next, wiping both", async () => {
+    const accountKey = crypto.getRandomValues(new Uint8Array(32));
+    const { devicePublicKey: _, ...credential } = await createPrfCredential({
+      ...ENROLL,
+      rpId: RP_ID,
+    });
+    const enrolledOutput = credential.prfOutput;
+    const material = await wrapAccountKeyWithPrf(accountKey, credential);
+    expect(new Uint8Array(enrolledOutput).every((b) => b === 0)).toBe(true);
+    expect(material.credentialId).toBe(credential.credentialId);
+    expect(material.prfSalt).toBe(credential.prfSalt);
+
+    const { prfOutput, assertion } = await getPrfOutput(material, { rpId: RP_ID });
+    expect(assertion).toBeUndefined();
+    expect(await unwrapAccountKeyWithPrf(material, prfOutput)).toEqual(accountKey);
+    expect(new Uint8Array(prfOutput).every((b) => b === 0)).toBe(true);
+  });
+
+  it("refuses another credential's PRF output", async () => {
+    const material = await enroll(new Uint8Array(32).fill(4));
+    await expect(unwrapAccountKeyWithPrf(material, new Uint8Array(32).fill(1))).rejects.toThrow();
   });
 });

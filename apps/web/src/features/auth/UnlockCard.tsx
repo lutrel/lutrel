@@ -13,6 +13,7 @@ import { ArrowRightIcon, LockIcon, TrashIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import z from "zod";
 import { authPaths } from "@/app/route-paths";
+import { biometricName } from "@/lib/desktop-shell";
 import AuthCardHeader from "./AuthCardHeader";
 import AuthTextLink from "./AuthTextLink";
 import { BiometricUnlockButton } from "./BiometricUnlockButton";
@@ -43,7 +44,7 @@ type UnlockCardProps = {
   onRemove: () => void;
 };
 
-/** "Unlock passmgr": the last used vault, opened with biometrics or its password. */
+/** "Unlock Lutrel": the last used vault, opened with biometrics or its password. */
 export default function UnlockCard({
   email,
   name,
@@ -64,12 +65,12 @@ export default function UnlockCard({
   const challenged = secondFactor.request !== null;
 
   return (
-    <Card variant="glass" flatOnPhone>
-      <AuthCardHeader title="Unlock passmgr" />
+    <Card variant="plain">
+      <AuthCardHeader title="Unlock Lutrel" />
 
       <CardContent className="flex flex-col gap-6">
         {/* On a phone the vault sits at the same height with or without the note. */}
-        <div className="max-sm:min-h-19 sm:empty:hidden">
+        <div className="empty:hidden [@media(min-height:44rem)]:max-sm:min-h-19 [@media(min-height:44rem)]:max-sm:empty:block">
           <SignedOutNote />
         </div>
 
@@ -96,7 +97,7 @@ export default function UnlockCard({
                 setPasswordOpen(true);
               }}
             >
-              {biometricFailed ? "Try biometrics again" : "Unlock with biometrics"}
+              {biometricFailed ? `Try ${biometricName()} again` : `Unlock with ${biometricName()}`}
             </BiometricUnlockButton>
           )}
           {biometricFailed && (
@@ -147,18 +148,21 @@ export default function UnlockCard({
   );
 }
 
-function PasswordForm({
+export function PasswordForm({
   email,
   onSubmit,
   error,
   loading,
   onEdit,
+  forgotPassword = true,
 }: {
   email?: string;
   onSubmit: (password: string) => Promise<void>;
   error?: SignInErrorMessage;
   loading: boolean;
   onEdit: () => void;
+  /** Off in the desktop quick access panel: recovery needs the full window. */
+  forgotPassword?: boolean;
 }) {
   const { handleSubmit, control, watch, setFocus } = useForm<UnlockFormValues>({
     resolver: zodResolver(unlockSchema),
@@ -196,9 +200,11 @@ function PasswordForm({
             autoComplete="current-password"
             leadingIcon={<LockIcon />}
             labelAction={
-              <AuthTextLink href={authPaths.recoverActive} tone="muted">
-                Forgot password?
-              </AuthTextLink>
+              forgotPassword && (
+                <AuthTextLink href={authPaths.recoverActive} tone="muted">
+                  Forgot password?
+                </AuthTextLink>
+              )
             }
           />
           <SignInError error={error} />

@@ -36,15 +36,15 @@ import { encryptVaultMeta } from "./vault-data";
  * one of the user's vault keys in place of another.
  */
 
-const ACCOUNT_KEY_AAD = fromString("passmgr/account-key/v1");
-const PENDING_RECOVERY_AAD = fromString("passmgr/pending-recovery/v1");
+const ACCOUNT_KEY_AAD = fromString("lutrel/account-key/v1");
+const PENDING_RECOVERY_AAD = fromString("lutrel/pending-recovery/v1");
 
 function vaultKeyAad(vaultId: string, keyVersion: number): Uint8Array {
-  return fromString(`passmgr/vault-key/v1/${vaultId}/${keyVersion}`);
+  return fromString(`lutrel/vault-key/v1/${vaultId}/${keyVersion}`);
 }
 
 function previousVaultKeyAad(vaultId: string, keyVersion: number): Uint8Array {
-  return fromString(`passmgr/previous-vault-key/v1/${vaultId}/${keyVersion}`);
+  return fromString(`lutrel/previous-vault-key/v1/${vaultId}/${keyVersion}`);
 }
 
 /** Wrap the account key under a KEK (password, recovery or biometric). */

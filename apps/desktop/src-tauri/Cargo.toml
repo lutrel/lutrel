@@ -1,0 +1,67 @@
+[package]
+name = "lutrel-desktop"
+version = "0.0.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+publish = false
+# cargo tauri dev runs the app; the native messaging host is the other binary (src/bin).
+default-run = "lutrel-desktop"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# macos-private-api: the quick access panel's transparent webview (apps/desktop/CLAUDE.md, Quick access).
+tauri = { version = "2", features = ["tray-icon", "macos-private-api"] }
+keyring = { version = "3", features = ["apple-native"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.43", features = ["bundled", "hooks", "limits"] }
+base64 = "0.22"
+# Native messaging pairing and unlock (src/native_messaging/protocol.rs).
+chacha20poly1305 = "0.10"
+curve25519-dalek = "4"
+ed25519-dalek = "2"
+getrandom = "0.2"
+hkdf = "0.12"
+libc = "0.2"
+sha2 = "0.10"
+subtle = "2"
+zeroize = "1"
+tauri-plugin-updater = "2"
+tauri-plugin-global-shortcut = "2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+core-foundation = "0.10"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+  "std",
+  "libc",
+  "NSPanel",
+  "NSPasteboard",
+  "NSResponder",
+  "NSRunningApplication",
+  "NSWindow",
+  "NSWorkspace",
+] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+  "std",
+  "block2",
+  "NSDistributedNotificationCenter",
+  "NSNotification",
+  "NSOperation",
+  "NSString",
+] }
+# OSX_10_15: the data protection keychain, the only one that takes a biometric access control.
+security-framework = { version = "3", features = ["OSX_10_15"] }
+
+# Standalone: not part of a parent Cargo workspace.
+[workspace]
+
+[dev-dependencies]
+flate2 = "1"
+minisign = "0.10"
+tar = "0.4"
+tauri = { version = "2", features = ["test"] }
+tempfile = "3"

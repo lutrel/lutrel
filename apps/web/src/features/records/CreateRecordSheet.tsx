@@ -1,4 +1,5 @@
 import {
+  CREATABLE_RECORD_TYPES,
   duplicateValues,
   RECORD_TYPE_LABELS,
   recordErrorMessage,
@@ -8,7 +9,7 @@ import {
   userMessage,
   useTargetVault,
 } from "@repo/client";
-import { RECORD_TYPES, type RecordFormValues, type RecordType } from "@repo/schema";
+import type { RecordFormValues, RecordType } from "@repo/schema";
 import { toast } from "@repo/ui";
 import { SheetMediaHeader } from "@repo/ui/complex-components/ResponsiveSheet";
 import { Button } from "@repo/ui/components/Button";
@@ -42,7 +43,7 @@ export function duplicateSheetSearch(recordId: string) {
 }
 
 function parseType(value: string | null): RecordType | undefined {
-  return RECORD_TYPES.find((type) => type === value);
+  return CREATABLE_RECORD_TYPES.find((type) => type === value);
 }
 
 /**
@@ -90,8 +91,8 @@ export default function CreateRecordSheet() {
   // Also when the sheet goes away open, e.g. the vault locks: the title mustn't outlive it.
   useEffect(() => () => prefillCreateSheet(undefined), []);
   const duplicateId = open ? sheetParams.get(recordPaths.createDuplicateParam) : null;
-  const source = useDuplicateSource(duplicateId, () => {
-    toast.error("This item is no longer available");
+  const source = useDuplicateSource(duplicateId, (message) => {
+    toast.error(message);
     // Nothing left to keep editing a copy of.
     guard.allowClose();
     close();

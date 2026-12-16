@@ -73,6 +73,20 @@ describe("server log redaction", () => {
     expect(log).toContain('"url":"/trpc/login.finishLogin"');
   });
 
+  it("logs no client address for an error report", async () => {
+    const { app, lines } = buildApp();
+    app.post("/trpc/clientError.send", async () => ({ ok: true }));
+    await app.inject({
+      method: "POST",
+      url: "/trpc/clientError.send",
+      headers: { "x-forwarded-for": "203.0.113.77" },
+      payload: {},
+    });
+    const log = lines.join("");
+    expect(log).toContain('"url":"/trpc/clientError.send"');
+    expect(log).not.toContain("203.0.113");
+  });
+
   it("keeps request bodies out of the request log", async () => {
     const { app, lines } = buildApp();
     app.post("/trpc/record.push", async () => ({ ok: true }));

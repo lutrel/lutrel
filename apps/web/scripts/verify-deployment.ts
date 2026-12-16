@@ -21,7 +21,14 @@ const FETCH_TIMEOUT_MS = 30_000;
 const ENCODINGS = ["identity", "gzip", "br"] as const;
 // Deep links land on the SPA fallback, not on "/": a host could serve the genuine index.html at "/"
 // and other HTML there. The random path stands for every route no list here can name.
-const FALLBACK_ROUTES = ["login", "welcome", "create", "settings", `verify-${randomUUID()}`];
+const FALLBACK_ROUTES = [
+  "login",
+  "welcome",
+  "demo",
+  "create",
+  "settings",
+  `verify-${randomUUID()}`,
+];
 const PINNED_HEADERS = [
   "Content-Security-Policy",
   "Cross-Origin-Opener-Policy",

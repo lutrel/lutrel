@@ -381,7 +381,7 @@ describe("StoreProvider profiles (ADR 0001 D2)", () => {
     expect(store.profiles.map((p) => p.profileId)).toEqual([BOB.profileId]);
     expect(store.active?.entry.profileId).toBe(BOB.profileId);
     expect(localStorage.getItem(biometricDismissedKey(ALICE.profileId))).toBeNull();
-    expect(databases.names()).not.toContain(`pass-mgr-${ALICE.profileId}`);
+    expect(databases.names()).not.toContain(`lutrel-${ALICE.profileId}`);
   });
 
   it("counts a closed profile's unsynced changes without making it active", async () => {
@@ -403,7 +403,7 @@ describe("StoreProvider profiles (ADR 0001 D2)", () => {
 
     expect(store.profiles).toEqual([]);
     expect(store.active).toBeNull();
-    expect(databases.names()).toEqual(["pass-mgr-profiles"]);
+    expect(databases.names()).toEqual(["lutrel-profiles"]);
   });
 
   it("dismisses biometric enrollment per profile", async () => {

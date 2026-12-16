@@ -1,10 +1,10 @@
-# Contributing to passmgr
+# Contributing to Lutrel
 
 Thanks for your interest in helping out.
 
 ## Project status
 
-passmgr is an **early prototype**. The architecture, API, and storage format are all subject to change without notice. Expect breaking changes between commits.
+Lutrel is an **early prototype**. The architecture, API, and storage format are all subject to change without notice. Expect breaking changes between commits.
 
 Before you sink time into a large contribution, **open an issue first** to discuss the direction.
 
@@ -31,7 +31,7 @@ pnpm rebuild ssh2 cpu-features
 
 ## Commits
 
-This repo uses [Conventional Commits](https://www.conventionalcommits.org/) and enforces them via commitlint (see `commitlint.config.js`). Pre-push hooks run via Lefthook.
+This repo uses [Conventional Commits](https://www.conventionalcommits.org/) and enforces them via commitlint (see `commitlint.config.ts`). Pre-push hooks run via Lefthook.
 
 Allowed types: `feat`, `fix`, `refactor`, `chore`, `docs`, `test`, `style`, `perf`, `build`, `ci`.
 

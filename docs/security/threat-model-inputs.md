@@ -7,8 +7,12 @@ a full encrypted copy of its profiles. The key hierarchy and the server side are
 
 ## Assets on a device
 
-One SQLite database per profile (web: OPFS via SQLocal; mobile: expo-sqlite in `Documents/SQLite`
-/ `files/SQLite`) plus the device registry (`pass-mgr-profiles`).
+One SQLite database per profile (web: OPFS via SQLocal; browser extension: OPFS via SQLocal in the
+extension's own origin, apart from the web app's; mobile: expo-sqlite in `Documents/SQLite` / `files/SQLite`; desktop
+app: plain SQLite files in `~/Library/Application Support/com.lutrel.pass.desktop/databases/`, mode 0600 in a
+0700 directory) plus the device registry (`lutrel-profiles`). The desktop files have no encryption of their own:
+any process running as the user can read them, and Time Machine backs them up; what they expose is what any device
+copy does (the table below: records and keys stay encrypted, the plaintext metadata does not).
 
 | Data | Protection |
 | --- | --- |
@@ -18,17 +22,24 @@ One SQLite database per profile (web: OPFS via SQLocal; mobile: expo-sqlite in `
 | Vaults lost or left with unsent changes (`revoked_vaults` / `revoked_records`) | the vault's last wrap and chain (as above) and the latest unsent version of each record, under the vault key, until the user copies or discards them |
 | Pinned peer keys (`peerKey:<userId>`), removed members (`removedPeer:<vaultId>:<userId>`) in `key_material` | plaintext public keys of other users this device shared with, and whom it removed from which vault (who you share with is visible) |
 | Account key | wrapped by the Argon2id password KEK, and by the recovery KEK (needs the recovery key to open): `local` profiles keep that recovery wrap + the recovery verifier, `linked` ones the server's recovery wrap without the verifier, refreshed by every login (since 2026-10-23, for a password reset offline) |
-| Pending recovery (`pendingRecovery` in `key_material`; a `linked` profile's password reset made on the device, until the server took or refused it) | XChaCha20-Poly1305 under the account key (AAD `passmgr/pending-recovery/v1`): the old recovery key's proof (`recoveryAuthKey`, never the key) and the new key set (password + recovery wraps, verifier) |
+| Pending recovery (`pendingRecovery` in `key_material`; a `linked` profile's password reset made on the device, until the server took or refused it) | XChaCha20-Poly1305 under the account key (AAD `lutrel/pending-recovery/v1`): the old recovery key's proof (`recoveryAuthKey`, never the key) and the new key set (password + recovery wraps, verifier) |
 | Web biometric enrollment | account key, wrapped with a WebAuthn-PRF-derived key (`packages/crypto/src/biometric.ts`), plus the credential id. A linked profile logs in to the server with the credential itself (device login: the server holds its public key, the private key stays in the authenticator), so nothing stored on the device logs in |
+| Browser extension biometric enrollment (`apps/extension`, Touch ID) | as the web one: the account key, wrapped with a WebAuthn-PRF-derived key, plus the credential id and the PRF salt, in the extension's profile database (`key_material`). The credential's rpId is the web app's host (a host permission; the extension's credential is not the web app's): code on that domain can prompt for it too and, with the credential id and PRF salt (only in the extension's database), would get the same PRF output, still behind the user's Touch ID (see web served-code trust). A linked profile logs in with the credential as web does (device login: the server holds its public key and takes its assertions only from the extension origins it is configured with, `EXTENSION_ORIGINS`, with the web app's host as rpId), so nothing stored on the device logs in; code on the web app's domain that prompts for the credential could sign a device login too, behind the same Touch ID. Dropped by Remove Touch ID unlock (online, the server's copy too) and when a login here brings a new password wrap (a password change elsewhere); the credential itself stays in the OS passkey store |
+| Browser extension unlocked state (`apps/extension`, while unlocked) | the profile id and its login bundle (account key + server session: session id, `authKey`, salt) in `chrome.storage.session`, so the vault reopens after the browser stops the background or the offscreen document. In memory only (never written to disk by the browser), cleared on browser close, on the auto-lock (the web app's default, 15 min without using the popup), on Lock and on a sign-out from elsewhere; readable by the extension's own pages only (default `TRUSTED_CONTEXTS`, not content scripts), never sent to the popup. No master password and no OPAQUE password; a site's login captured from a submitted form (origin, username, password) waits there too, also while locked, for at most 5 min (see Browser extension save prompt). The extension's preferences (generator defaults & co.) sit in its `localStorage` (no key material); a TOTP secret stays in the vault host, the popup gets only the current code |
+| Browser extension desktop pairing (`apps/extension`, Chrome and Firefox) | the Ed25519 secret key paired with the desktop app and its last unlock counter, in IndexedDB of the extension's origin (on disk, in the browser profile; not readable by content scripts or web pages, never sent to the popup). Whoever holds it gets the paired profile's login bundle from the running desktop app while that profile's vault is open there (see Desktop extension pairings). Not a non-extractable key: it must also open the app's answer through its X25519 form. Stored only once the app confirmed the pairing; dropped by Forget desktop pairing and when the app answers `not_paired` (revoked there) |
+| Native messaging channel (`apps/desktop`, macOS) | between the browser's host process (`lutrel-native-host`) and the running app: a Unix socket `~/Library/Application Support/com.lutrel.pass.desktop/nmh/app.sock` (directory 0700, socket 0600, the app answers only a peer of its own user), one connection per request. Holds nothing at rest. In flight: pairing messages (public key, nonces, signature), signed unlock requests and the sealed login bundle (encrypted to the paired key; the host relays it and never logs it). The browser frames it over the host's stdin / stdout. Any process of the same user can connect to the socket or start the host, so nothing on the channel is trusted without the paired key's signature (see Browser extension unlock through the desktop app) |
 | Mobile login bundle | account key (+ optional server session) in Keychain / Keystore, `AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY`, read behind the OS biometric/passcode prompt; plus an unguarded marker item per profile that only says a bundle exists (no key material) |
+| Desktop login bundle (`apps/desktop`, macOS) | the unlocked profile's id and login bundle (account key + optional server session) in one login-keychain item (service `com.lutrel.pass.desktop`, account `session`), written on unlock, read without a prompt on start, so a restart reopens the vault without the password. Never in a file of the app's or in `localStorage`. Dropped on every lock (screen lock, fast user switching, display sleep, sleep, closing the window, the idle lock, Lock), sign out and profile removal; a quit while unlocked keeps it. Readable by the app's own process (the item's ACL; an unsigned build asks the user after each rebuild) and by any script in its window through the three session commands the window is granted (`apps/desktop/src-tauri/capabilities/main.json`), which can already read the unlocked keys from memory. The quick access panel's window (same bundled code, `capabilities/quick-access.json`) is granted the same three: it reads the item each time it opens and holds the unlocked keys only while it is open (the window and its page are destroyed on close; the shell's locks and quit close it first, the main page's own lock and sign out when they drop the item, after the main page's keys are wiped); no copy is kept by the shell |
+| Desktop Touch ID enrollment (`apps/desktop`, macOS) | the account key, wrapped with a key derived from a random 32-byte secret, in the profile database (as the web enrollment); the secret in a data protection keychain item per profile (service `com.lutrel.pass.desktop.touch-id`) with `kSecAccessControlBiometryCurrentSet` and `WhenPasscodeSetThisDeviceOnly`: only a Touch ID match of the currently enrolled fingers releases it (no password fallback, never synced or backed up), and macOS invalidates it when fingers are added or removed. Neither half opens the account key alone. The secret also derives the device key (Ed25519, never stored) whose public half a linked profile registers with the server: the server sign-in needs the same Touch ID match, nothing stored on the device logs in on its own, and copying the profile database or the login keychain to another Mac gives no server credential (ADR 0004). Any script in the app's window can call `biometric_unlock` (the capability grants it), but it still needs the user's finger, and such a script can already read the unlocked keys from memory; with the finger it could also sign a device login, as the window itself does. Dropped by turning Touch ID off in Settings (online, the server's credential too), password change / recovery (`forgetQuickUnlock`; the server deletes every credential), profile removal, and when the OS invalidated it (the device key is gone with it, so the server's credential can't sign again); revoking the Mac's session on another device deletes its credential |
+| Desktop extension pairings (`apps/desktop`, macOS) | the public Ed25519 keys of the browser extensions paired with the app, each with its Lutrel profile, browser label, pairing time and last unlock counter, in one login-keychain item (service `com.lutrel.pass.desktop`, account `native-messaging-pairings`), not a file, so a process that can only write the user's files can't add a key. No secret: a copy lets nobody unlock. A paired key gets the profile's login bundle (account key + server session) from the running app while that profile's vault is open there, encrypted to the key, for a request it signed with a fresh counter (`docs/architecture/native-messaging.md`; the copies of the answer's ephemeral secret inside curve25519-dalek's multiplication are not wiped); whoever holds the extension's private key (in the browser profile) gets that bundle as the extension does after a password unlock. Pairing needs the 6-digit code the extension shows typed into the app and Touch ID. Revoked in Settings → Security; profile removal leaves the entry, which then unlocks nothing (its profile never opens again) |
 | Mobile autofill entries (only while the OS has the app's autofill on) | per profile, every login with a password (title, username, password, website hosts) in one file, encrypted to a device-only key: iOS a Secure Enclave P-256 key (ECIES), `WhenPasscodeSetThisDeviceOnly` + `biometryCurrentSet`; Android a Keystore RSA key wrapping a per-write AES-GCM key, strong biometric, usable 15 s after it, invalidated by a new enrollment. Encrypting needs no prompt (the public half); only the credential provider extension after Face ID / Touch ID (iOS, files and key shared through the app group and keychain access group; `AutofillVault.swift`) or `AutofillAuthActivity` after the biometric match (Android, `AutofillVault.kt`) reads them back. App group / `noBackupFilesDir`, excluded from backups. Kept across a lock, dropped on sign out (here or from another device), profile removal, recovery / password change (`forgetQuickUnlock`) and, once the profile is next open, when the OS autofill is off. iOS also hands the system a username + host per login (QuickType bar suggestions, `ASCredentialIdentityStore`), no password |
-| Mobile autofill "Create login" / "Save to Passmgr" (pending logins) | a login created or saved in the OS autofill (title, website, username, password), one file each, named `<profileId>.<loginId>.pending`, encrypted to the same device key as the autofill entries (encrypting needs no prompt; plaintext only in the extension / activity while the form is open). Same directory, excluded from backups. Read by the app behind a biometric prompt on its next unlock, written into the vault (outbox) and deleted. Dropped with the profile, and with the device key (a new biometric enrollment) — a login created then is lost from Passmgr, though the site already has it. Android passes a save's typed username / password through the system to the save form (`PendingIntent`, as the system's own `SaveRequest` does), and the fill list hands the profile labels and generator settings to the create form the same way |
+| Mobile autofill "Create login" / "Save to Lutrel" (pending logins) | a login created or saved in the OS autofill (title, website, username, password), one file each, named `<profileId>.<loginId>.pending`, encrypted to the same device key as the autofill entries (encrypting needs no prompt; plaintext only in the extension / activity while the form is open). Same directory, excluded from backups. Read by the app behind a biometric prompt on its next unlock, written into the vault (outbox) and deleted. Dropped with the profile, and with the device key (a new biometric enrollment) — a login created then is lost from Lutrel, though the site already has it. Android passes a save's typed username / password through the system to the save form (`PendingIntent`, as the system's own `SaveRequest` does), and the fill list hands the profile labels and generator settings to the create form the same way |
 | Known vaults (`known_vaults`) | plaintext: every vault id this device accepted, its kind and the highest key version seen, kept after the vault goes (continuity checks on the server's vault list) |
 | Breach check results (`breach_checks`, `profile_settings`; only once the user turned the check on) | plaintext: which record versions' passwords are in known breaches and how often, and when they were checked; no password, hash or hash prefix |
 | **Plaintext metadata** | email (`profile`, registry), local vault display name, record and vault ids, vault kind and role, record version counts, timestamps (created/updated/deleted, `clientUpdatedAt`, `lastUsedAt`, `lastExportAt`), sync state and outbox bookkeeping |
 
 The mobile share extension / `ShareActivity` store nothing: the shared text goes to the app in a
-`passmgr://share` link (any app can open one), and only prefills a new login the user still has to
+`lutrel://share` link (any app can open one), and only prefills a new login the user still has to
 save; while locked it waits in memory until the unlock.
 
 Keys in memory: web holds them in memory only (a reload locks); `secretsStore.wipe()` / lock
@@ -125,7 +136,8 @@ same content). What stays accepted:
 Opt-in per profile on each device (Pass Monitor → Breached passwords), off by default, in every
 mode (a `local` profile too: HIBP is a third party, not our server). With it on, the open Pass
 Monitor asks the HIBP range API (`api.pwnedpasswords.com`, the one third-party host in the web CSP's
-`connect-src`; `img-src` also allows the website icons host, below) about each login / Wi-Fi password without a result or with one 30 days old.
+`connect-src`; website icons go through our own host, below) about each login / Wi-Fi password without a result or
+with one 30 days old.
 
 - **What leaves the device:** the first 5 hex characters of each password's SHA-1, with
   `Add-Padding` so the response size doesn't tell how many suffixes matched. HIBP (and anything
@@ -136,15 +148,41 @@ Monitor asks the HIBP range API (`api.pwnedpasswords.com`, the one third-party h
 - Results are stored on the device only (never synced), per record version; turning the check off
   deletes them.
 
-## Website icons (DuckDuckGo)
+## Website icons (DuckDuckGo, through our host on the web)
 
 Opt-in per device (Settings → General → Show website icons), off by default, in every mode. With it
-on, each shown login asks `icons.duckduckgo.com` for its first website's favicon.
+on, each shown login asks for its first website's favicon from DuckDuckGo (`icons.duckduckgo.com/ip3/`).
 
 - **What leaves the device:** the host name of each saved login that is rendered (list rows, detail,
-  a website field once left, never while typing), with the device's IP address and timing:
-  DuckDuckGo (and anything on the path that breaks TLS) learns which sites the user has logins for.
-- Our server sees nothing of it; off, no request is made.
+  a website field once left, never while typing), with the device's IP address and timing.
+- **Web:** the page is cross-origin isolated with COEP `require-corp` (OPFS storage needs it, and
+  WebKit has no `credentialless`), which blocks DuckDuckGo's images (no CORP header). So the browser
+  asks our web host (`/icons/<host>.ico`, `Caddyfile`), which fetches the icon from DuckDuckGo.
+  **Our host (and its logs) sees which sites the user has logins for**, tied to the IP address and,
+  for a signed-in user, to the session's timing. DuckDuckGo sees the host names from our server's IP,
+  without the user's IP, cookies or referrer (stripped). The route forwards only a host name
+  (DNS labels, `apps/web/src/lib/icon-proxy.ts`) to that one path: not an open proxy.
+- **Mobile and desktop apps:** the device asks DuckDuckGo directly: DuckDuckGo (and anything on the
+  path that breaks TLS) learns which sites the user has logins for; our server sees nothing of it.
+- Off, no request is made.
+
+## Error reports (our own server, opt-in)
+
+Opt-in per device (Settings → Security on web, Settings → General on mobile), off by default (ADR 0003).
+
+- **What leaves the device:** error ID, error type and code, stack frames (function, file name, line, column), app
+  version, platform and OS version, and the route pattern (`/record/:id`). No message text, no record or form data,
+  no user ID or email. The server refuses any other field (`errorReportSchema`).
+- **When:** only errors that happen while the toggle is on are sent, and only while an account session is attached.
+  One that happens without a session (a local vault, the unlock screen) waits on the device and is sent the next time
+  an account session is attached. The request carries no session headers.
+- **On the server:** the report is one log line without a request ID, and the request log leaves out the client
+  address for this route. The per-IP limits hold the address in memory (and in Redis for the general rate limit). A
+  proxy in front may still log it, and timing can correlate log lines.
+- **On the device:** up to 10 unsent reports sit in the app's preferences, to view, copy or delete.
+- **Native mobile crashes** are not covered: the stores' crash reports go to Apple / Google under the phone's system
+  setting, not this toggle.
+- The anonymous crash counter (`clientError.report`: kind, area, platform, version) is not behind this toggle.
 
 ## Two-factor (TOTP + backup codes)
 
@@ -168,6 +206,172 @@ but no authenticator can't pull the password wrap or the vault ciphertext from t
 - Keeping this account's TOTP secret only inside this vault locks the user out once no device is
   signed in; the UI warns against it.
 
+## Browser extension inline menu
+
+The extension's content script runs in every http(s) frame and offers the logins for a focused login field in an
+iframe of its own (`apps/extension/CLAUDE.md`, Inline menu). What a web page can see or do:
+
+- **The extension is detectable once its UI shows, not by a probe.** The menu and the save prompt pages are the only
+  web-accessible resources. Firefox serves them under the extension's random per-install origin
+  (`moz-extension://<uuid>`); Chrome, whose extension id is fixed, only under a dynamic id it picks per browser
+  session (`use_dynamic_url`, Chrome 130+), and refuses them under the fixed id. So a page can't fetch or frame a
+  known URL to learn the extension is installed. Once the menu or the prompt opens, the page sees the iframe in its
+  DOM (its `src` holds the session's dynamic URL and the token): in-page UI can't be hidden, for any manager.
+  Bitwarden sets `use_dynamic_url` on its inline menu and notification pages too; Proton Pass and KeePassXC-Browser
+  expose theirs under the fixed id.
+- **Not the logins.** The list (titles, usernames, hosts; never a password) goes from the background to the menu
+  iframe only, an extension origin the page can't read or script. The background picks it from the frame URL the
+  browser reports for the content script, never from what the page or the content script says.
+- **One login on a fill.** The page's frame gets a password only for the login the user clicked in the menu, for
+  that frame's origin. One click fills only a login saved for the frame's exact origin in a frame of the top page's
+  origin; a covering domain or any cross-origin frame (an embedded login of another site) needs a confirm.
+- **Clickjacking is checked, not ruled out.** The iframe sits in the page's DOM, so the page can cover, fade or
+  frame it itself to lure the clicks a fill needs (two for a confirm). A click counts only when (1) what it hits
+  (the list, the confirm) was on screen for 500 ms (`MIN_VISIBLE_MS`), and on Chrome IntersectionObserver v2
+  saw the menu visible and unobscured for as long; (2) it comes from the first menu frame that used the token
+  (a copy of `menu/index.html#<token>` the page frames itself gets nothing once ours asked, and on Firefox the
+  content script checks the iframe's frame id too); (3) the content script saw its iframe a child of the root,
+  not hidden, faded, filtered, clipped or masked (nor the root) and not under a positioned later element or the
+  top layer, for 500 ms without a break. Still possible: on Firefox, a cover the content script's heuristics
+  miss (an element painted above the iframe some other way, or a fade shorter than its 50 ms samples made by a
+  stylesheet rule, which touches neither the frame's nor the root's attributes); on Chrome, a copy the page
+  framed itself whose request beat ours (a race the page can win), as long as the copy stays visible and
+  unobscured to IntersectionObserver v2; and on both, a page that keeps the menu plainly visible for 500 ms and
+  lures the click anyway (a decoy around it, a sudden layout move). Each fill is still only of a login offered
+  for the page's own frame.
+- `storage.session` keeps the frames that opened a menu (tab, frame id, URL; at most `MENU_FRAMES_LIMIT`) in memory
+  until the browser closes.
+
+## Browser extension save prompt
+
+After a login form is submitted the content script sends the typed username and password to the background, which
+offers to save or update it (`apps/extension/CLAUDE.md`, Save prompt):
+
+- **A site's password waits in memory.** One pending login (origin, username, password) sits in `storage.session`,
+  also while the vault is locked, until it is saved, dismissed, 5 min pass, the vault locks or the browser closes.
+  Like the unlocked state it is memory only and not readable by content scripts; a memory dump of the browser
+  process in that window yields it, locked or not.
+- **The origin is the browser's word.** The background takes it from the frame the browser reports, never from the
+  message; a page can only make the extension offer a login for its own origin. The in-page prompt opens only for a
+  login submitted in a frame on the top page's site (an https frame in an http page is not), and only on a top page
+  on the site of both that frame and that top page (the same host, or one covering the other; never http after
+  https; the port is not compared): a tab that moved to another site within the 5 min gets no prompt and no token.
+  A login submitted in a frame of another site gets no in-page prompt, only the popup's offer behind the badge, so
+  a page that frames another site's login form can't clickjack its save or
+  update. A sibling host (`app.example.com` after `login.example.com`) gets no prompt either: without the public
+  suffix list it can't be told from a stranger on a shared hosting domain (`bob.github.io` after `alice.github.io`).
+  An update is offered only for a login saved for exactly that origin with exactly that username, in a vault the user
+  can write; a login captured without a username updates the origin's one writable login, or the user picks one of
+  several; anything else is a new login. Nothing is written without the user's click in the prompt (an extension frame
+  the page can't script) or the popup.
+- **No password goes back.** The prompt and the popup get the host, the username and the matching login's title
+  (or, for a choice, the titles and usernames of the origin's writable logins); a content script gets only the
+  prompt's token.
+- **What a page can do.** It can submit made-up credentials (only the user's own, trusted events count, but a page
+  can lure a click) to put an offer on screen, replacing a waiting one; and see that a prompt appeared. A save
+  counts only under the inline menu's clickjacking checks (500 ms on screen, IntersectionObserver v2 on Chrome,
+  the token bound to the first prompt frame that asks, the top frame's content script check); what they leave
+  open (see the inline menu) lets a page have its own login saved as new for its origin, or its own login updated.
+  The top frame of every page asks the background once on load whether a prompt waits for its tab. A page on a
+  domain covering or below the captured host (`example.com` for `login.example.com`) gets that login's prompt
+  and can clickjack it; a site whose subdomains belong to different people (a hosting domain) is that case too.
+
+## Browser extension passkey provider (create and sign-in)
+
+A page's `navigator.credentials.create` can save a passkey in the vault instead of the OS dialog, and its
+`navigator.credentials.get` can sign in with one (`apps/extension/CLAUDE.md`, Passkeys). A second content script runs
+in the page's own JavaScript world (MAIN) to wrap the calls; it relays the request over `window.postMessage` to the
+extension's content script, which frames an extension prompt. What a page can see or do:
+
+- **The bridge is the page's.** The page-world wrapper runs among the page's scripts: the page can read, replace or
+  undo it, and see every bridge message (the request it made itself, the ack, the response it gets anyway). So it
+  gets no extension API, no token check and no vault data; it carries nothing the page doesn't already have. A page
+  can send the content script requests of its own making: they count as its own `create` calls, nothing more.
+- **Detectable, by design.** The wrapper is a Proxy of the browser's `create` under the same property descriptor, so
+  its name, length and `call` look the browser's, but `Function.prototype.toString` of a Proxy reads
+  `function () { [native code] }` without the name in Chrome, and the bridge's messages show once a request is made. A
+  page can tell that some extension wraps WebAuthn (not which, before the prompt shows), or get an unwrapped
+  `create` from a fresh `about:blank` frame, where the wrapper doesn't run: that only skips the provider. Patching
+  `toString` too would itself be detectable and touches every function of the page; not done.
+- **The origin and the rpId are the browser's word.** The background takes the frame's origin from the sender and
+  serves only a frame of the top page's origin (cross-origin frames go to the browser, which enforces the
+  `publickey-credentials-create` permissions policy), on https or http `localhost`. The rpId must be the host or a
+  domain above it of at least two labels. Without the public suffix list a page on `a.co.uk` or `alice.github.io`
+  can have a passkey saved for `co.uk` or `github.io`, which the browser would refuse: it is a credential of that
+  page's own making, never one another site's request (which names its own rpId) would be offered: a sign-in lists
+  only the passkeys of exactly the rpId asked for, never one of a domain above or below it (`passkeysFor`).
+- **No key leaves the host.** The prompt gets the rpId and the account names; the content script and the page get the
+  public key, the attestation (`none`, no AAGUID) and the credential id, after the record is saved. The private key
+  (PKCS8) sits in the record, encrypted with the vault key like every record, and in the host's memory while it signs.
+  A sign-in hands the page the assertion (authenticator data, client data, signature, user handle) only after the
+  user chose the passkey in the prompt.
+- **Clickjacking is checked, not ruled out,** with the inline menu's checks (500 ms on screen, IntersectionObserver v2
+  on Chrome, the token bound to the first prompt frame, the requesting frame's content script check). What they leave
+  open lets a page have a passkey of its own request saved for its own rpId. "Use browser passkey instead" and Cancel
+  only need a trusted click: they lead to the browser's dialog or an error.
+- **A sign-in tells the page whether the vault holds a passkey for its rpId,** before any consent: unlocked, without
+  one the browser's own dialog opens at once; with one the extension's prompt is framed into the page, which can see
+  the iframe. Locked, the prompt shows either way. Which passkeys and accounts the vault holds the page doesn't learn,
+  only the one the user picks.
+- **Exclusion leaks only after consent.** Whether the vault holds one of the page's `excludeCredentials` shows in the
+  prompt; the page learns it (`InvalidStateError`) only when the user closes that prompt, as WebAuthn specifies.
+- `storage.session` keeps the one pending request (frame, origin, rpId, the request's public fields) for at most
+  10 min; it holds no secret.
+
+## Browser extension unlock through the desktop app
+
+The extension asks the running desktop app for the login bundle over native messaging, after a one-time pairing
+(`docs/architecture/native-messaging.md`, `apps/extension/CLAUDE.md`, Desktop app unlock). What a local process
+or another extension can and cannot do:
+
+- **Start the host.** The browser starts it only for an extension its manifest lists, and the host checks the caller
+  again, but the check trusts the browser's arguments: any process of the user can run the host with the right ones,
+  or write the manifests (the app rewrites them at each start). That gives it the host's two messages, `ping` and the
+  relay to the app, nothing more: the host holds no key and no vault.
+- **Unlock without the key.** It cannot. The app answers `not_paired` for an unknown key and `bad_signature` for a
+  request not signed by a paired key, and `locked` while no vault is open. It gets no bundle in either case.
+- **Pair its own key.** It can send `pair_request` while the vault is open (at most one pairing at a time, 2
+  minutes, which makes the user's sheet appear and can keep a real pairing `busy`). A pairing completes only when the
+  user types the code into the app and passes Touch ID, and the code binds the key to the extension's commitment: a
+  key other than the extension's matches with 1 in 10^6, once per pairing. A user who types a code they did not get
+  from their own extension is the weak point.
+- **Replay.** A recorded `unlock` request is useless: the counter must rise, the app stores it before it answers
+  (also for `locked`), and the answer is sealed with the counter in its key derivation. A recorded answer opens
+  only for the paired secret key.
+- **Read stdout or the socket.** The host's stdout belongs to the browser (a pipe to its own child), the socket's
+  answers go to the connecting process. A process that is neither cannot read them. The bundle is encrypted to the
+  paired key, so even a process reading the pipe (a debugger, a process with the same user's rights) sees ciphertext.
+  The host never logs a message body.
+- **Another extension.** It cannot connect: the browser starts the host only for the listed ids (Chrome origins at
+  build time, the gecko id built in) and the host checks them again. It cannot read the paired key either: IndexedDB
+  is per extension origin, and the extension's content scripts get the page's origin, not the extension's.
+- **A process running as the user** can read the extension's IndexedDB in the browser profile on disk, and with the key
+  get the bundle while the vault is open. It can read the same bundle from `chrome.storage.session` memory only
+  through the browser process. This is the same level as the stored login bundle of the desktop app.
+
+### Residual risks for the human to decide
+
+1. A process running as the user can read the pairing key (secret key and counter) from the extension's IndexedDB. With
+   it, it signs unlock requests and opens the answer while the paired profile's vault is open in the app. It is not a
+   non-extractable key: the same key must open the answer through its X25519 form (WebCrypto can't). Options: leave it
+   (as the browser profile's other data), or wrap it with a key only a Touch ID match releases.
+2. The bundle (account key + server session) sits in `chrome.storage.session` after a desktop unlock, as after a
+   password unlock: in memory only, until the auto-lock, Lock or browser close. A dump of the browser process yields
+   it.
+3. The extension and the desktop app share one server session: the unlock hands the extension the app's own session.
+   A stolen bundle is valid for the server session's life, whichever of the two it came from.
+4. A `replay` answer (a restored browser profile whose counter is behind the app's) shows as `failed`. Each unlock
+   attempt raises the stored counter by 1 and saves it before it sends, so the counter catches up after enough
+   attempts, with no re-pairing. A `bad_signature` answer (a key the app does not accept) never recovers by itself:
+   only Forget desktop pairing plus a new pairing fixes it. No automatic recovery, by design: it must not be a way
+   around the counter.
+5. Forgetting the pairing in the extension does not remove it from the app: the app keeps listing the key until it
+   is revoked in Settings → Security, and the key then still unlocks for whoever holds its secret. Profile removal
+   leaves the entry too.
+6. A local process can start a pairing (above) and so show the user a sheet or hold the one slot busy: a denial of
+   the feature, not of the vault. The user's attention to the typed code is the control.
+7. The app's own copies of the answer's ephemeral secret inside curve25519-dalek's multiplication are not wiped.
+
 ## Device loss / theft scenarios
 
 | Attacker has | Gets |
@@ -177,15 +381,23 @@ but no authenticator can't pull the password wrap or the vault ciphertext from t
 | OS backup (iCloud / Finder / Android Auto Backup) | Same as the database file; Keychain/SecureStore items are excluded, so no login bundle. iOS backs up `Documents/SQLite` and the Keychain items are `*_THIS_DEVICE_ONLY`; on Android `apps/mobile/plugins/with-android-backup.js` (ADR 0001 D12) includes `files/SQLite/` and shared prefs but not the `SecureStore` prefs, sealed by a Keystore key that never leaves the device (it replaces expo-secure-store's own rules, `configureAndroidBackup: false`). Auto Backup skips the app entirely above 25 MB of data |
 | Unlocked phone with the app's biometric | The vault (login bundle → account key); the logins with a password through autofill, even after a password change until the next unlock |
 | Unlocked browser session (vault open) | The vault; an export additionally asks for the master password |
+| Mac with the user's session open, desktop app quit while unlocked | The vault and the server session: starting the app restores the keychain bundle without a password. The screen lock, fast user switching, display sleep (with or without a screen lock) and sleep drop it and lock the vault, so a locked, switched-away or asleep Mac doesn't (the login keychain also locks with the session as macOS is set to). On sleep the shell reloads the webview before the Mac sleeps, so the page holding the keys is gone then, not only after wake; the reload frees the page, it does not zero the WebKit process's memory. The reload skips the page's lock steps: the shell clears the clipboard itself (whatever is on it, Lutrel's copy or not), and the server session is not ended on sleep (by decision: it expires on its own, so a stolen session token stays valid until then) |
+| Browser with the extension unlocked (until the auto-lock or the browser closes) | The vault and a live server session through the extension, no password needed; a memory dump of the browser process yields the account key. The password typed into the popup passes through extension messaging (popup → background → offscreen document), in memory; so does a Touch ID unlock's or enrollment's WebAuthn PRF output (base64; it opens the account key), from the popup or its popout window to the vault host |
 | Plain JSON / CSV export file | Everything in it, unencrypted (behind a warning, not counted as a backup) |
 | Encrypted export file | Offline Argon2id guessing against the export password (independent of the master password) |
 | Emergency kit (printed page or its PDF, with the email and server for an account) | The recovery key: a profile's vault with a copy of its database (a local one's, and since the offline reset a linked one's, whose recovery wrap is cached); an account's master password reset (`recovery.startRecovery`, needs only email + key) and with it the vault, unless two-factor stops the login after. The PDF is built on the device and never uploaded; web leaves it in the downloads folder, mobile hands it to the print sheet as a data URI (no file written by the app; what the OS print service caches is outside its control) |
 
 ## Open items affecting the model
 
-- Web biometric device login: no attestation is checked, so the server can't tell a platform
+- Desktop Touch ID device login (ADR 0004): the device key exists in the page's memory for the moment it signs, so
+  code running in the app's window after a Touch ID match can sign one device login per prompt, and the server can't
+  tell the key from one held elsewhere (no attestation, no counter). A credential the OS invalidated stays on the
+  server, unusable, until the Mac's session is revoked or the password changes.
+- Web and extension biometric device login: no attestation is checked, so the server can't tell a platform
   authenticator from a software one or a synced passkey; JavaScript running on the app's origin can
-  still trigger the prompt (see web served-code trust below).
+  still trigger the prompt (see web served-code trust below). The extension origins are configured, not checked
+  against the store: a wrong `EXTENSION_ORIGINS` entry lets that extension's assertions in (still only with the
+  credential's private key and Touch ID).
 - Argon2 parameters are chosen per device from fixed sets, down to a 64 MiB × 3 floor; the web
   (WASM Argon2) reaches the strong set on a laptop, but lands on the floor where the WASM can't run
   (pure-JS fallback). A wrap is only redone below the floor, so an

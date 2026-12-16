@@ -3,19 +3,19 @@ import { CLIENT_ERROR_OTHER_VERSION, type ClientErrorInput } from "@repo/schema"
 
 export const metricsRegistry = new Registry();
 
-collectDefaultMetrics({ register: metricsRegistry, prefix: "passmgr_" });
+collectDefaultMetrics({ register: metricsRegistry, prefix: "lutrel_" });
 
 // Labelled by procedure path only: unknown paths never reach a middleware, so
 // the label set stays bounded by the router.
 const trpcRequests = new Counter({
-  name: "passmgr_trpc_requests_total",
+  name: "lutrel_trpc_requests_total",
   help: "tRPC calls by procedure, type and result code",
   labelNames: ["path", "type", "code"] as const,
   registers: [metricsRegistry],
 });
 
 const trpcDuration = new Histogram({
-  name: "passmgr_trpc_request_duration_seconds",
+  name: "lutrel_trpc_request_duration_seconds",
   help: "tRPC call duration by procedure and type",
   labelNames: ["path", "type"] as const,
   buckets: [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10],
@@ -34,7 +34,7 @@ export function recordTrpcCall(path: string, type: string, code: string, duratio
 export type AuthFlow = "login" | "device_login" | "second_factor";
 
 const authFailures = new Counter({
-  name: "passmgr_auth_failures_total",
+  name: "lutrel_auth_failures_total",
   help: "Denied login, device login and second factor steps by stage and reason",
   labelNames: ["flow", "stage", "reason"] as const,
   registers: [metricsRegistry],
@@ -45,7 +45,7 @@ export function recordAuthFailure(flow: AuthFlow, stage: string, reason: string)
 }
 
 const recoveryAttempts = new Counter({
-  name: "passmgr_recovery_attempts_total",
+  name: "lutrel_recovery_attempts_total",
   help: 'Account recovery steps by stage and outcome ("ok" or the denial reason)',
   labelNames: ["stage", "outcome"] as const,
   registers: [metricsRegistry],
@@ -56,7 +56,7 @@ export function recordRecoveryAttempt(stage: string, outcome: string) {
 }
 
 const logins = new Counter({
-  name: "passmgr_logins_total",
+  name: "lutrel_logins_total",
   help: "Completed logins (session created) by method and whether a second factor was checked",
   labelNames: ["method", "second_factor"] as const,
   registers: [metricsRegistry],
@@ -69,7 +69,7 @@ export function recordLogin(method: "password" | "device", secondFactor: boolean
 export type RateLimiter = "ip" | "login" | "email_code" | "mail" | "account_lookup";
 
 const rateLimited = new Counter({
-  name: "passmgr_rate_limited_total",
+  name: "lutrel_rate_limited_total",
   help: "Requests refused by a rate limit: per-IP request limit, per-account login throttle, email code resend / attempt cap, server mail caps, account lookups by email",
   labelNames: ["limiter"] as const,
   registers: [metricsRegistry],
@@ -87,7 +87,7 @@ export type EmailVerificationEvent =
   | "code_expired";
 
 const emailVerification = new Counter({
-  name: "passmgr_email_verification_total",
+  name: "lutrel_email_verification_total",
   help: "Email verification codes sent / failed to send and verification results",
   labelNames: ["event"] as const,
   registers: [metricsRegistry],
@@ -98,7 +98,7 @@ export function recordEmailVerification(event: EmailVerificationEvent) {
 }
 
 const clientErrors = new Counter({
-  name: "passmgr_client_errors_total",
+  name: "lutrel_client_errors_total",
   help: "Crashes reported by the apps: kind, area, platform and release only, never a message or an identifier",
   labelNames: ["kind", "area", "platform", "version"] as const,
   registers: [metricsRegistry],

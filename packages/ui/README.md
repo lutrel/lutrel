@@ -1,6 +1,6 @@
 # @repo/ui
 
-Web component library for [passmgr](../../README.md). shadcn-based, built on Tailwind v4.
+Web component library for [Lutrel](../../README.md). shadcn-based, built on Tailwind v4.
 
 ## Consumers
 

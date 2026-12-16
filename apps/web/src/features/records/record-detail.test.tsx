@@ -235,6 +235,37 @@ describe("record detail per type", () => {
     expect(screen.getByText("32 characters")).toBeInTheDocument();
   });
 
+  it("shows a passkey's site, username, created and last used, and nothing of its key", () => {
+    const privateKey = "fake-passkey-private-key";
+    const { container } = renderWithProviders(
+      <RecordDetail
+        record={makeRecord({
+          type: "passkey",
+          title: "GitHub",
+          rpId: "github.com",
+          credentialId: "q0VTn8kq3vL0Yb2dE5xwRg",
+          userName: "octo",
+          privateKey,
+          credentialCreatedAt: "2026-09-14T08:12:00.000Z",
+          lastUsedAt: "2026-12-01T19:40:00.000Z",
+        })}
+      />,
+    );
+
+    expect(screen.getByRole("heading", { name: "Passkey" })).toBeInTheDocument();
+    for (const label of ["Website", "Username", "Created", "Last used"]) {
+      expect(screen.getByText(label)).toBeInTheDocument();
+    }
+    expect(screen.getByText("github.com")).toBeInTheDocument();
+    expect(screen.getByText("octo")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open github.com" })).toHaveAttribute(
+      "href",
+      "https://github.com",
+    );
+    expect(container.innerHTML).not.toContain(privateKey);
+    expect(screen.queryByText("Private key")).not.toBeInTheDocument();
+  });
+
   it("starts a secure note with its note, counted", () => {
     renderWithProviders(
       <RecordDetail

@@ -6,7 +6,10 @@ import { visualizer } from "rollup-plugin-visualizer";
 import sqlocal from "sqlocal/vite";
 import { defineConfig, loadEnv } from "vite";
 import { webAlias } from "./alias";
+import { DEBUG_GLOBAL } from "./src/app/debug-global";
+import { ICON_ROUTE, ICON_UPSTREAM } from "./src/lib/icon-proxy";
 import { buildIntegrity } from "./vite-plugin-build-integrity";
+import { forbidInBundle } from "./vite-plugin-forbid-in-bundle";
 import { preloadFonts } from "./vite-plugin-preload-fonts";
 import { seo } from "./vite-plugin-seo";
 
@@ -30,6 +33,7 @@ export default defineConfig(({ mode }) => {
       seo(env.VITE_SITE_URL),
       preloadFonts([FONT_FACES.sans.file, FONT_FACES.display.file]),
       buildIntegrity(),
+      forbidInBundle([DEBUG_GLOBAL]),
       lan && basicSsl(),
       sqlocal({ coi: false }),
       !!process.env.ANALYZE &&
@@ -39,14 +43,36 @@ export default defineConfig(({ mode }) => {
           template: (process.env.ANALYZE_TEMPLATE as "treemap") ?? "treemap",
         }),
       {
-        name: "coi-headers-credentialless",
+        // WebKit has no COEP credentialless: only require-corp makes it cross-origin isolated.
+        name: "coi-headers",
         configureServer(server) {
           server.middlewares.use((_, res, next) => {
-            res.setHeader("Cross-Origin-Embedder-Policy", "credentialless");
+            res.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
             res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
             next();
           });
         },
+      },
+      {
+        // The Caddyfile's /icons/<host>.ico route, so website icons load under require-corp in dev.
+        name: "website-icon-proxy",
+        config: () => ({
+          server: {
+            proxy: {
+              [ICON_ROUTE]: {
+                target: ICON_UPSTREAM,
+                changeOrigin: true,
+                rewrite: (path: string) => path.replace(new RegExp(ICON_ROUTE), "/ip3/$1.ico"),
+                configure: (proxy) => {
+                  proxy.on("proxyReq", (proxyReq) => {
+                    for (const name of ["cookie", "authorization", "referer", "origin"])
+                      proxyReq.removeHeader(name);
+                  });
+                },
+              },
+            },
+          },
+        }),
       },
     ],
     optimizeDeps: {

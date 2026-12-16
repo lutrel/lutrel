@@ -34,7 +34,7 @@ export type ImportSource =
   | "bitwarden"
   | "1password"
   | "keepass"
-  | "passmgr";
+  | "lutrel";
 
 export const IMPORT_SOURCE_LABELS: Record<ImportSource, string> = {
   chrome: "Chrome / Edge",
@@ -43,19 +43,19 @@ export const IMPORT_SOURCE_LABELS: Record<ImportSource, string> = {
   bitwarden: "Bitwarden",
   "1password": "1Password",
   keepass: "KeePass",
-  passmgr: "passmgr CSV",
+  lutrel: "Lutrel CSV",
 };
 
 /** "Chrome / Edge, Firefox, … or KeePass", for help text. */
 export const IMPORT_SOURCE_LIST = (() => {
-  const { passmgr: _, ...others } = IMPORT_SOURCE_LABELS;
+  const { lutrel: _, ...others } = IMPORT_SOURCE_LABELS;
   const labels = Object.values(others);
   return `${labels.slice(0, -1).join(", ")} or ${labels.at(-1)}`;
 })();
 
 /** The apps whose exports import here, by name, in the order an import screen lists them. */
 export const IMPORT_APPS = [
-  { id: "passmgr", label: "passmgr" },
+  { id: "lutrel", label: "Lutrel" },
   { id: "bitwarden", label: "Bitwarden" },
   { id: "1password", label: "1Password" },
   { id: "keepass", label: "KeePass" },

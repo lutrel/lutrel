@@ -30,9 +30,9 @@ export type EmergencyKitInput = {
 
 export type EmergencyKitFile = { fileName: string; bytes: Uint8Array<ArrayBuffer> };
 
-/** `passmgr-emergency-kit-2026-10-11.pdf`: the local date. */
+/** `lutrel-emergency-kit-2026-10-11.pdf`: the local date. */
 export function emergencyKitFileName(now: Date = new Date()): string {
-  return `passmgr-emergency-kit-${localDateStamp(now)}.pdf`;
+  return `lutrel-emergency-kit-${localDateStamp(now)}.pdf`;
 }
 
 // A4 in PDF points.
@@ -81,9 +81,9 @@ export async function createEmergencyKit(input: EmergencyKitInput): Promise<Emer
 
   const doc = await PDFDocument.create();
   // Nothing personal in the metadata: file managers and previews show it.
-  doc.setTitle("passmgr Emergency Kit");
-  doc.setCreator("passmgr");
-  doc.setProducer("passmgr");
+  doc.setTitle("Lutrel Emergency Kit");
+  doc.setCreator("Lutrel");
+  doc.setProducer("Lutrel");
   doc.setCreationDate(createdAt);
   doc.setModificationDate(createdAt);
 
@@ -125,7 +125,7 @@ export async function createEmergencyKit(input: EmergencyKitInput): Promise<Emer
     text(value, { font: bold, size: 12 });
   };
 
-  text("passmgr Emergency Kit", { font: bold, size: 24 });
+  text("Lutrel Emergency Kit", { font: bold, size: 24 });
   y -= 4;
   text(`Created ${localDateStamp(createdAt)}`, { size: 10, muted: true });
   y -= 6;
@@ -141,7 +141,7 @@ export async function createEmergencyKit(input: EmergencyKitInput): Promise<Emer
   } else {
     text("A vault on this device only: no account, no server. Recovery works on that device.");
   }
-  if (input.appUrl) field("Open passmgr at", input.appUrl);
+  if (input.appUrl) field("Open Lutrel at", input.appUrl);
   if (input.name) field("Name", input.name);
 
   heading("Password");
@@ -196,8 +196,8 @@ export async function createEmergencyKit(input: EmergencyKitInput): Promise<Emer
   heading("Forgot your password?");
   text(
     input.account
-      ? '1. Open passmgr and choose "Forgot password?" on the sign-in page.'
-      : '1. Open passmgr on the device that holds the vault and choose "Forgot password?".',
+      ? '1. Open Lutrel and choose "Forgot password?" on the sign-in page.'
+      : '1. Open Lutrel on the device that holds the vault and choose "Forgot password?".',
   );
   text(
     input.account
@@ -212,7 +212,7 @@ export async function createEmergencyKit(input: EmergencyKitInput): Promise<Emer
   y -= 18;
   text(
     "Generated on your device. The recovery key was never sent to the server; " +
-      "passmgr cannot recover your vault without it.",
+      "Lutrel cannot recover your vault without it.",
     { size: 9, muted: true },
   );
 

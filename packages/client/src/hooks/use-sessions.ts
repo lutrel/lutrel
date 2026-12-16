@@ -2,6 +2,7 @@ import type { SessionInfo } from "@repo/schema";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useContext } from "react";
 import { SessionContext } from "../providers/SessionProvider";
+import { liveQueryOptions } from "../util/live-query-options";
 import { localQueryOptions } from "../util/local-query-options";
 import { useTRPCClient } from "../util/trpc";
 import { ACCOUNT_ACTIVITY_KEY } from "./use-account-activity";
@@ -22,6 +23,7 @@ export function useSessions() {
   const { data, isPending, error } = useQuery({
     queryKey: [SESSIONS_KEY],
     enabled: online,
+    ...liveQueryOptions,
     queryFn: async (): Promise<SessionInfo[]> => {
       const sessions = await trpc.session.list.query();
       return [...sessions].sort((a, b) => Number(b.current) - Number(a.current));

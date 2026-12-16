@@ -8,6 +8,7 @@ import { normalizeWebsite } from "@repo/util";
 import { EarthIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { type Control, type UseFormSetValue, useFieldArray, useWatch } from "react-hook-form";
+import { websiteIconUrl } from "@/lib/website-icons";
 
 /** Any form with a websites list: a login. */
 type WebsiteFormValues = { websites?: { value: string }[] };
@@ -98,7 +99,11 @@ export default function WebsiteFormFields<T extends WebsiteFormValues>(
 }
 
 function WebsiteFavicon({ website }: { website: string }) {
-  const { src, status } = useWebsiteAvatar({ title: "", websites: [{ value: website }] });
+  const { src, status } = useWebsiteAvatar({
+    title: "",
+    websites: [{ value: website }],
+    iconUrl: websiteIconUrl,
+  });
 
   return (
     <span aria-hidden className="mr-1 grid size-4.5 shrink-0 place-items-center">

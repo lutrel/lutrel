@@ -3,7 +3,7 @@ import { useEffect } from "react";
 const SITE_URL = import.meta.env.VITE_SITE_URL?.replace(/\/+$/, "");
 
 type PageMetaProps = {
-  /** Page name; rendered as "<title> · passmgr". */
+  /** Page name; rendered as "<title> · Lutrel". */
   title?: string;
   description?: string;
   /** Route path for the canonical link. Only emitted when VITE_SITE_URL is set. */
@@ -21,7 +21,7 @@ export function PageMeta({ title, description, canonicalPath, noindex }: PageMet
   useEffect(() => {
     if (!title) return;
     const previous = document.title;
-    document.title = `${title} · passmgr`;
+    document.title = `${title} · Lutrel`;
     return () => {
       document.title = previous;
     };

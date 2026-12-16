@@ -5,8 +5,8 @@ import { useAppActive } from "@/hooks/use-app-active";
 
 const HOW_TO_ENABLE =
   Platform.OS === "ios"
-    ? "Turn on Passmgr in Settings → General → AutoFill & Passwords."
-    : "Pick Passmgr as the autofill service in the system settings.";
+    ? "Turn on Lutrel in Settings → General → AutoFill & Passwords."
+    : "Pick Lutrel as the autofill service in the system settings.";
 
 /** OS autofill: switched on in the system settings, not here. */
 export function AutofillSection() {

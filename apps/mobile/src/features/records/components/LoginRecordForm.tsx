@@ -99,12 +99,7 @@ export default function LoginRecordForm({
 
         <FieldSeparator />
 
-        <WebsiteFormFields
-          control={control}
-          register={register}
-          errors={errors}
-          setValue={setValue}
-        />
+        <WebsiteFormFields control={control} register={register} errors={errors} />
 
         <FieldSeparator />
 

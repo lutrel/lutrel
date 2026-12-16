@@ -89,6 +89,21 @@ const RECORDS: { [T in RecordType]: RecordOfType<T> } = {
     security: "wpa2",
     hidden: false,
   },
+  passkey: {
+    type: "passkey",
+    title: "GitHub",
+    rpId: "github.com",
+    credentialId: "q0VTn8kq3vL0Yb2dE5xwRg",
+    userHandle: "dXNlci0xMjM0NTY3OA",
+    userName: "octo",
+    displayName: "Octo Cat",
+    privateKey: "fake-passkey-private-key",
+    signCount: 7,
+    credentialCreatedAt: "2026-09-14T08:12:00.000Z",
+    lastUsedAt: "2026-12-01T19:40:00.000Z",
+    note: "Work account",
+    tags: ["work"],
+  },
 };
 
 describe("recordDataSchema", () => {
@@ -106,6 +121,12 @@ describe("recordDataSchema", () => {
 
   it("rejects a record without a type", () => {
     expect(recordDataSchema.safeParse({ title: "Untyped" }).success).toBe(false);
+  });
+
+  it("refuses a passkey sign count that isn't a whole number from 0", () => {
+    for (const signCount of [-1, 1.5]) {
+      expect(recordDataSchema.safeParse({ ...RECORDS.passkey, signCount }).success).toBe(false);
+    }
   });
 
   it("rejects an unknown type", () => {
@@ -190,6 +211,7 @@ describe("upgradeRecordPayload", () => {
     ["a numeric username", { ...MIN_LOGIN, username: 5 }],
     ["a string favorite", { ...MIN_LOGIN, favorite: "yes" }],
     ["a numeric wifi security", { type: "wifi", title: "x", security: 2 }],
+    ["a string passkey sign count", { type: "passkey", title: "x", signCount: "7" }],
   ])("rejects a payload with %s", (_label, data) => {
     const payload = { schemaVersion: CURRENT_SCHEMA_VERSION, ...data };
     expect(() => upgradeRecordPayload(payload)).toThrow(InvalidRecordPayloadError);
@@ -280,6 +302,11 @@ describe("recordFormSchemas", () => {
     );
     expect(recordFormSchemas.note.safeParse({ title: "x", tags: ["a,b"] }).success).toBe(false);
     expect(recordFormSchemas.note.safeParse({ title: "x", tags: [" "] }).success).toBe(false);
+  });
+
+  it("lets a passkey's form change only its title, note and tags", () => {
+    const parsed = recordFormSchemas.passkey.parse({ ...RECORDS.passkey, tags: ["a"] });
+    expect(parsed).toEqual({ title: "GitHub", note: "Work account", tags: ["a"] });
   });
 
   it.each([

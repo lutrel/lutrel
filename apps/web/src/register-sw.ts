@@ -1,4 +1,5 @@
 import { toast } from "@repo/ui";
+import { isDesktopShell } from "@/lib/desktop-shell";
 
 const UPDATE_TOAST_ID = "app-update";
 
@@ -9,7 +10,8 @@ const UPDATE_TOAST_ID = "app-update";
  * the user picks "Reload" on the update toast.
  */
 export function registerServiceWorker() {
-  if (!("serviceWorker" in navigator) || !import.meta.env.PROD) return;
+  // The desktop app bundles a signed build: nothing to fetch or cache.
+  if (!("serviceWorker" in navigator) || !import.meta.env.PROD || isDesktopShell()) return;
 
   window.addEventListener("load", () => {
     void navigator.serviceWorker.register("/sw.js").then((registration) => {

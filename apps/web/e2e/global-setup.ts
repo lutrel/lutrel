@@ -72,7 +72,11 @@ export default async function globalSetup() {
     // ignore — first run, nothing to stop
   }
 
+  // Measured to decide whether the image build is worth a layer cache in CI.
+  const started = performance.now();
   compose(["up", "-d", "--build", "--wait"]);
+  const seconds = ((performance.now() - started) / 1000).toFixed(1);
+  console.log(`[e2e] docker compose up --build --wait took ${seconds} s`);
 
   await waitForUrl(`http://localhost:${WEB_PORT}/`, 60_000);
   await waitForUrl(`http://localhost:${WEB_PORT}/trpc/appConfig.getConfig`, 60_000);

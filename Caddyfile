@@ -6,20 +6,53 @@
 	}
 }
 
-:8080 {
+# The landing page sends the app's headers too: one set to keep strict, and the served-code
+# check (apps/web/scripts/verify-deployment.ts) reads the one CSP here.
+(security_headers) {
 	header {
-		# sqlocal (OPFS) requires cross-origin-isolation in browsers.
-		Cross-Origin-Embedder-Policy credentialless
+		# sqlocal (OPFS) requires cross-origin-isolation in browsers. require-corp: WebKit has no
+		# credentialless, so Safari would keep every vault in memory.
+		Cross-Origin-Embedder-Policy require-corp
 		Cross-Origin-Opener-Policy same-origin
 
 		# sqlite-wasm and Argon2 (hash-wasm) need wasm-unsafe-eval; sqlite-wasm blob: workers.
-		Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://icons.duckduckgo.com; font-src 'self' data:; connect-src 'self' https://api.pwnedpasswords.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://api.pwnedpasswords.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 		X-Content-Type-Options nosniff
 		X-Frame-Options DENY
 		Referrer-Policy no-referrer
 		# camera: the TOTP QR scanner (record form), this origin only.
 		Permissions-Policy "camera=(self), microphone=(), geolocation=(), payment=()"
 		-Server
+	}
+}
+
+:8080 {
+	import security_headers
+
+	# Opt-in website icons: DuckDuckGo sends no CORP header, so require-corp blocks it cross-origin.
+	# Only /ip3/<host>.ico of that one host, nothing of the client's (apps/web/src/lib/icon-proxy.ts).
+	@icon {
+		method GET HEAD
+		path_regexp icon ^/icons/((?:[a-z0-9-]+\.)+[a-z0-9-]+)\.ico$
+	}
+	handle @icon {
+		rewrite * /ip3/{re.icon.1}.ico?
+		reverse_proxy https://icons.duckduckgo.com {
+			header_up Host {upstream_hostport}
+			header_up -Cookie
+			header_up -Authorization
+			header_up -Referer
+			header_up -X-Forwarded-For
+			header_up -X-Forwarded-Proto
+			header_up -X-Forwarded-Host
+			header_down -Set-Cookie
+			header_down Cache-Control no-store
+		}
+		header Cross-Origin-Resource-Policy same-origin
+		# Only a found icon is cached: an upstream error would otherwise stick for a day.
+		header Cache-Control "public, max-age=86400" {
+			match status 2xx
+		}
 	}
 
 	# Proxy tRPC API requests to the server
@@ -41,6 +74,10 @@
 		@pages not path /assets/*
 		header @pages Cache-Control no-cache
 
+		# Apple fetches this extensionless file and requires JSON (iOS associated domains); the
+		# file exists, so the SPA rewrite below leaves it alone.
+		header /.well-known/apple-app-site-association Content-Type application/json
+
 		# Brotli / gzip copies are written at build time (apps/web/scripts/precompress.ts);
 		# encode covers whatever has none. Only static files: API responses carry secrets
 		# (BREACH) and SSE streams.
@@ -57,4 +94,24 @@
 			precompressed br gzip
 		}
 	}
+}
+
+# The landing page (apps/landing), for the landing hostnames (docker-compose.prod.yml).
+:8081 {
+	import security_headers
+	header Cache-Control no-cache
+	encode zstd gzip
+	root * /landing
+	# Design notes for agents (apps/landing/PRODUCT.md, DESIGN.md, .impeccable/) are not part of the site.
+	file_server {
+		hide PRODUCT.md DESIGN.md .impeccable
+	}
+}
+
+# The former app hosts' /sw.js (infra/legacy-host/sw.js); the host proxy redirects the rest.
+:8082 {
+	header Cache-Control no-cache
+	header X-Content-Type-Options nosniff
+	root * /legacy-host
+	file_server
 }

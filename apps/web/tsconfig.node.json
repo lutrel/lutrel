@@ -29,6 +29,8 @@
     "vite-plugin-seo.test.ts",
     "vite-plugin-build-integrity.ts",
     "vite-plugin-preload-fonts.ts",
+    "vite-plugin-forbid-in-bundle.ts",
+    "vite-plugin-forbid-in-bundle.test.ts",
     "scripts"
   ]
 }

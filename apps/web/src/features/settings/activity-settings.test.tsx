@@ -1,12 +1,12 @@
 import { SessionContext, type SessionMode } from "@repo/client";
 import type { SealedAccountEvent } from "@repo/schema";
 import { type LocalProfile, secretsStore } from "@repo/store";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import type { ContextType } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createFakeStore, profileEntry } from "@/test/fake-store";
-import { renderWithProviders, screen, within } from "@/test/render";
+import { renderWithProviders, screen, waitFor, within } from "@/test/render";
 import ActivitySettings from "./ActivitySettings";
 
 // Real hook; the store and the server are replaced.
@@ -50,7 +50,9 @@ const event = (
 
 function renderActivity(mode: SessionMode = "online") {
   const session = { mode } as ContextType<typeof SessionContext>;
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: 60_000 } },
+  });
   return renderWithProviders(
     <QueryClientProvider client={queryClient}>
       <SessionContext.Provider value={session}>
@@ -60,7 +62,13 @@ function renderActivity(mode: SessionMode = "online") {
   );
 }
 
+afterEach(() => {
+  vi.useRealTimers();
+  focusManager.setFocused(undefined);
+});
+
 beforeEach(() => {
+  trpc.activity.list.query.mockReset();
   vi.spyOn(secretsStore, "openAccountEventDeviceName").mockImplementation(async (s) => s);
   store.profile = LINKED;
   store.profiles = [profileEntry(LINKED)];
@@ -95,6 +103,27 @@ describe("ActivitySettings", () => {
     expect(await within(list).findByText("Password changed")).toBeInTheDocument();
     expect(trpc.activity.list.query).toHaveBeenLastCalledWith({ before: 2 });
     expect(screen.queryByRole("button", { name: "Show older activity" })).not.toBeInTheDocument();
+  });
+
+  it("refreshes the list by itself", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    trpc.activity.list.query.mockResolvedValue({ events: [event(1)], nextBefore: null });
+    renderActivity();
+    await screen.findByRole("list", { name: "Account activity" });
+    expect(trpc.activity.list.query).toHaveBeenCalledOnce();
+
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(trpc.activity.list.query).toHaveBeenCalledTimes(2);
+  });
+
+  it("refreshes the list when the app gets the focus back", async () => {
+    trpc.activity.list.query.mockResolvedValue({ events: [event(1)], nextBefore: null });
+    renderActivity();
+    await screen.findByRole("list", { name: "Account activity" });
+
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+    await waitFor(() => expect(trpc.activity.list.query).toHaveBeenCalledTimes(2));
   });
 
   it("asks to connect while offline and doesn't call the server", () => {

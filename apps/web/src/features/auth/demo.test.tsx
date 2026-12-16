@@ -1,18 +1,15 @@
 import { SessionContext } from "@repo/client";
 import type { LocalProfile } from "@repo/store";
-import { fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ContextType } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 import { authPaths } from "@/app/route-paths";
-import { ImportDialog } from "@/features/import";
 import { createFakeStore, profileEntry } from "@/test/fake-store";
 import { renderWithProviders, screen, waitFor } from "@/test/render";
 import LoginPage from "./LoginPage";
 import AuthRoutes from "./routes";
-import WelcomePage from "./WelcomePage";
 
 const store = createFakeStore();
 vi.mock("@repo/client/src/providers/StoreProvider", async (importActual) => ({
@@ -52,50 +49,46 @@ function renderAt(path: string, ui = <AuthRoutes />) {
 }
 
 beforeEach(() => {
-  vi.stubEnv("VITE_DEMO_MODE", "true");
   localStorage.clear();
   store.loaded = true;
   store.profiles = [];
   store.profile = null;
   store.accountKeyMaterial = null;
+  demoVault.startDemo.mockClear();
+  demoVault.continueDemo.mockClear();
 });
-afterEach(() => vi.unstubAllEnvs());
 
-describe("demo mode", () => {
-  it("the welcome offers only the demo, and starts it", async () => {
-    renderAt(authPaths.welcome, <WelcomePage />);
-    expect(screen.queryAllByRole("link")).toEqual([]);
-    expect(screen.queryByText(/Import it/)).toBeNull();
+const demoEntry = () => ({ ...profileEntry(DEMO, "Demo vault"), demo: true });
 
-    await userEvent.click(screen.getByRole("button", { name: /Try the demo/ }));
+describe("the demo route", () => {
+  it("starts a demo right away on a device without one", async () => {
+    renderAt(authPaths.demo);
+    await waitFor(() => expect(demoVault.startDemo).toHaveBeenCalledTimes(1));
+  });
+
+  it("opens this device's demo vault to continue it or start over", async () => {
+    store.profiles = [demoEntry()];
+    store.profile = DEMO;
+    store.accountKeyMaterial = {} as typeof store.accountKeyMaterial;
+    renderAt(authPaths.demo);
+
+    await userEvent.click(await screen.findByRole("button", { name: /Continue demo/ }));
+    expect(demoVault.continueDemo).toHaveBeenCalledTimes(1);
+    await userEvent.click(screen.getByRole("button", { name: /Start a new demo/ }));
     expect(demoVault.startDemo).toHaveBeenCalledTimes(1);
   });
 
-  it("seven taps on the welcome bring the normal app back in this browser", async () => {
-    renderAt(authPaths.welcome, <WelcomePage />);
-    const card = screen.getByText(/Explore passmgr/);
-    for (let i = 0; i < 7; i++) fireEvent.pointerDown(card);
-
-    await waitFor(() =>
-      expect(screen.getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual([
-        authPaths.create,
-        authPaths.accountLogin,
-        authPaths.restore,
-      ]),
-    );
+  it("picks the demo vault when another one is active", async () => {
+    const other: LocalProfile = { ...DEMO, profileId: "p-other" };
+    store.profiles = [profileEntry(other, "Mine"), demoEntry()];
+    store.profile = other;
+    renderAt(authPaths.demo);
+    await waitFor(() => expect(store.selectProfile).toHaveBeenCalledWith(DEMO.profileId));
     expect(demoVault.startDemo).not.toHaveBeenCalled();
   });
 
-  it.each([authPaths.create, authPaths.accountLogin, authPaths.restore, authPaths.recover])(
-    "%s goes back to the welcome",
-    async (path) => {
-      const location = renderAt(path);
-      await waitFor(() => expect(location.history.at(-1)).toBe(authPaths.welcome));
-    },
-  );
-
   it("the unlock of a demo vault continues it or starts over, without a password", async () => {
-    store.profiles = [{ ...profileEntry(DEMO, "Demo vault"), demo: true }];
+    store.profiles = [demoEntry()];
     store.profile = DEMO;
     store.accountKeyMaterial = {} as typeof store.accountKeyMaterial;
     renderAt(authPaths.unlock, <LoginPage />);
@@ -106,27 +99,5 @@ describe("demo mode", () => {
     expect(demoVault.continueDemo).toHaveBeenCalledTimes(1);
     await userEvent.click(screen.getByRole("button", { name: /Start a new demo/ }));
     expect(demoVault.startDemo).toHaveBeenCalledTimes(1);
-  });
-
-  it("the switch sheet adds no vault or account", async () => {
-    store.profiles = [{ ...profileEntry(DEMO, "Demo vault"), demo: true }];
-    store.profile = DEMO;
-    store.accountKeyMaterial = {} as typeof store.accountKeyMaterial;
-    renderAt(authPaths.unlock, <LoginPage />);
-
-    await userEvent.click(screen.getByRole("button", { name: /Switch/ }));
-    expect(await screen.findByRole("list", { name: "Vaults on this device" })).toBeTruthy();
-    expect(screen.queryByText(/Create new vault/)).toBeNull();
-    expect(screen.queryByText(/Log in to another account/)).toBeNull();
-  });
-
-  it("hides import inside the app", () => {
-    renderAt(
-      "/",
-      <ImportDialog>
-        <button type="button">Import</button>
-      </ImportDialog>,
-    );
-    expect(screen.queryByRole("button", { name: "Import" })).toBeNull();
   });
 });

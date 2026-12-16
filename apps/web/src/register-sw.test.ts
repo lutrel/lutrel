@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { watchForUpdates } from "./register-sw";
+import { registerServiceWorker, watchForUpdates } from "./register-sw";
 
 class FakeWorker extends EventTarget {
   state: ServiceWorkerState = "installing";
@@ -97,5 +97,30 @@ describe("watchForUpdates", () => {
     container.dispatchEvent(new Event("controllerchange"));
     expect(onUpdateReady).not.toHaveBeenCalled();
     expect(reload).not.toHaveBeenCalled();
+  });
+});
+
+describe("registerServiceWorker", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("registers no worker in the desktop shell, which bundles its build", () => {
+    vi.stubEnv("PROD", true);
+    vi.stubGlobal("isTauri", true);
+    const addEventListener = vi.spyOn(window, "addEventListener");
+
+    registerServiceWorker();
+
+    expect(addEventListener).not.toHaveBeenCalledWith("load", expect.any(Function));
+  });
+
+  it("registers on load in a browser", () => {
+    vi.stubEnv("PROD", true);
+    const addEventListener = vi.spyOn(window, "addEventListener");
+
+    registerServiceWorker();
+
+    expect(addEventListener).toHaveBeenCalledWith("load", expect.any(Function));
   });
 });

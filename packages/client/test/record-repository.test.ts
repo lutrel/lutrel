@@ -56,6 +56,26 @@ describe("RecordRepository", () => {
     expect(onWrite).toHaveBeenCalledTimes(1);
   });
 
+  it("stores a passkey encrypted and opens it unchanged, its type inside the ciphertext", async () => {
+    const passkey: RecordData = {
+      type: "passkey",
+      title: "GitHub",
+      rpId: "github.com",
+      credentialId: "q0VTn8kq3vL0Yb2dE5xwRg",
+      userHandle: "dXNlci0x",
+      userName: "octo",
+      privateKey: "fake-passkey-private-key",
+      signCount: 7,
+      credentialCreatedAt: "2026-09-14T08:12:00.000Z",
+      lastUsedAt: "2026-12-01T19:40:00.000Z",
+    };
+    const created = await repository.create(passkey);
+    const stored = (await repository.getById(created.recordId))!;
+
+    expect(decryptRecord(stored)).toEqual({ schemaVersion: 1, ...passkey });
+    expect(JSON.stringify(stored)).not.toContain("passkey");
+  });
+
   it("keeps every version in the local history, newest first", async () => {
     const created = await repository.create(login("v1"));
     await repository.update(created, login("v2"));

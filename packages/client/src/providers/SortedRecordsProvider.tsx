@@ -17,6 +17,7 @@ import { useTags } from "../hooks/use-tags";
 import { useVaults } from "../hooks/use-vaults";
 import { PREF_KEYS } from "../preferences/preference-keys";
 import { RECORD_TYPE_LABELS } from "../records/record-field-specs";
+import { CREATABLE_RECORD_TYPES } from "../records/record-form-fields";
 import {
   addRecentSearch,
   filterByTagText,
@@ -73,13 +74,13 @@ export function emptyCategoryHint(
   return `No ${RECORD_TYPE_LABELS[category].nouns} yet.`;
 }
 
-/** The record type an empty list offers to create: only a type category, with no tags picked. */
+/** The record type an empty list offers to create: only a creatable type's category, with no tags picked. */
 export function emptyCategoryCreateType(
   category: CategoryFilter,
   tags: readonly string[] = [],
 ): RecordType | undefined {
-  if (tags.length > 0 || category === "all" || category === "favorites") return undefined;
-  return category;
+  if (tags.length > 0) return undefined;
+  return CREATABLE_RECORD_TYPES.find((type) => type === category);
 }
 
 export const DEFAULT_SORT: SortOption = "most-recent";

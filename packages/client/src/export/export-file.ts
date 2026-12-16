@@ -224,12 +224,10 @@ export function exportToCsv(data: ExportData): string {
 
 export type ExportFile = { fileName: string; mimeType: string; content: string };
 
-/** `passmgr-backup-2026-10-08.json`, `passmgr-export-2026-10-08.csv`, …: the local date. */
+/** `lutrel-backup-2026-10-08.json`, `lutrel-export-2026-10-08.csv`, …: the local date. */
 export function exportFileName(format: ExportFormat, now: Date = new Date()): string {
   const date = localDateStamp(now);
-  return format === "encrypted"
-    ? `passmgr-backup-${date}.json`
-    : `passmgr-export-${date}.${format}`;
+  return format === "encrypted" ? `lutrel-backup-${date}.json` : `lutrel-export-${date}.${format}`;
 }
 
 /** The file for `format`. `password` is the export password, needed for `encrypted`. */

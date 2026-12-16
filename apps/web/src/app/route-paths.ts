@@ -3,6 +3,8 @@ export const recoverActiveSearch = "vault=active";
 export const authPaths = {
   /** First visit, no vault on the device: how to start (ADR 0001 D2). Else → unlock. */
   welcome: "/welcome",
+  /** The demo vault: opens this device's, or starts one with example data. Linked from the landing page. */
+  demo: "/demo",
   /** The last used vault's unlock. */
   unlock: "/login",
   /** Email + password of an account: unlocks its vault on the device, or brings it here. */

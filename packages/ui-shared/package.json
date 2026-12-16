@@ -8,6 +8,7 @@
   "main": "index.ts",
   "exports": {
     ".": "./index.ts",
+    "./brand-glyph": "./src/tokens/brand-glyph.ts",
     "./theme.css": "./src/tokens/theme.css",
     "./presets.css": "./src/tokens/presets.css"
   },

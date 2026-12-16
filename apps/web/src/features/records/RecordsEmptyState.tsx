@@ -41,7 +41,7 @@ function VaultIllustration() {
       <div className="absolute inset-x-2 top-6 h-24 -rotate-6 rounded-2xl border border-foreground/10 bg-foreground/[0.04] dark:border-white/10 dark:bg-white/[0.05]" />
       <div className="absolute inset-x-2 top-6 h-24 rotate-6 rounded-2xl border border-foreground/10 bg-foreground/[0.04] dark:border-white/10 dark:bg-white/[0.05]" />
       <div className="absolute inset-x-7 top-0 grid h-24 place-items-center rounded-2xl bg-primary shadow-primary/30 shadow-xl">
-        <BrandMark className="size-12 bg-transparent" />
+        <BrandMark className="size-12" />
       </div>
     </div>
   );

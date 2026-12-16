@@ -1,5 +1,5 @@
-import { RECORD_TYPE_LABELS } from "@repo/client";
-import { RECORD_TYPES, type RecordType } from "@repo/schema";
+import { CREATABLE_RECORD_TYPES, RECORD_TYPE_LABELS } from "@repo/client";
+import type { RecordType } from "@repo/schema";
 import { cn, SectionGroup } from "@repo/ui-native";
 import { ChevronRight } from "lucide-react-native";
 import { Pressable, Text, View } from "react-native";
@@ -12,7 +12,7 @@ export function RecordTypePicker({ onPick }: { onPick: (type: RecordType) => voi
 
   return (
     <SectionGroup>
-      {RECORD_TYPES.map((type, index) => (
+      {CREATABLE_RECORD_TYPES.map((type, index) => (
         <Pressable
           key={type}
           accessibilityRole="button"

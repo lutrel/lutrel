@@ -164,7 +164,7 @@ export function SignInSheet({ ref, onForgotPassword }: SignInSheetProps) {
               ? `${activeLabel} · no account`
               : unlocking
                 ? storedEmail
-                : "Welcome back to Passmgr."}
+                : "Welcome back to Lutrel."}
           </Text>
         </View>
 

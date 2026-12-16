@@ -8,12 +8,15 @@ import {
 } from "@repo/client";
 import Link from "@repo/ui/components/Link";
 import { useIsMobile } from "@repo/ui/hooks/use-is-mobile";
-import { WEBSITE_ICONS_HINT } from "@repo/ui-shared";
 import { settingsPaths } from "@/app/route-paths";
+import { websiteIconsHint } from "@/lib/website-icons";
+import { BrowserExtensionsSetting } from "./BrowserExtensionsSetting";
+import { ErrorReportsSettings } from "./ErrorReportsSettings";
 import { SettingsChoiceRow } from "./SettingsChoiceRow";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsPage } from "./SettingsPage";
 import { SettingsRow, SettingsSwitch } from "./SettingsRow";
+import { TouchIdSetting } from "./TouchIdSetting";
 
 const LOCK_HINT = "Locking clears every key from memory. Unsaved edits are lost.";
 const CLIPBOARD_HINT =
@@ -80,6 +83,8 @@ export default function SecuritySettingsPage() {
       <SettingsGroup label="Locking" footnote={isMobile ? LOCK_HINT : undefined}>
         <ChoiceSetting label="Lock when idle" hint={LOCK_HINT} preference={AUTO_LOCK_PREFERENCE} />
       </SettingsGroup>
+      <TouchIdSetting />
+      <BrowserExtensionsSetting />
       <SettingsGroup
         label="Secrets on screen"
         footnote={
@@ -99,13 +104,14 @@ export default function SecuritySettingsPage() {
           preference={REVEAL_TIMEOUT_PREFERENCE}
         />
       </SettingsGroup>
-      <SettingsGroup label="Privacy" footnote={isMobile ? WEBSITE_ICONS_HINT : undefined}>
+      <SettingsGroup label="Privacy" footnote={isMobile ? websiteIconsHint() : undefined}>
         <SettingsRow
           label="Show website icons"
-          hint={isMobile ? undefined : WEBSITE_ICONS_HINT}
+          hint={isMobile ? undefined : websiteIconsHint()}
           control={<SettingsSwitch checked={websiteIcons} onCheckedChange={setWebsiteIcons} />}
         />
       </SettingsGroup>
+      <ErrorReportsSettings />
       <AccountHint />
     </SettingsPage>
   );

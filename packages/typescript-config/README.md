@@ -1,6 +1,6 @@
 # @repo/typescript-config
 
-Shared `tsconfig.json` base files for the [passmgr](../../README.md) monorepo.
+Shared `tsconfig.json` base files for the [Lutrel](../../README.md) monorepo.
 
 ## Consumers
 

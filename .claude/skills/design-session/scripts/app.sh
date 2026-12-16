@@ -6,7 +6,7 @@
 #   seed                   demo records into an empty vault
 #   go <path>              client-side navigation
 #   state                  app / unlock / welcome / accountLogin / …
-#   js <expr>              any expression; \`p\` is window.passmgr
+#   js <expr>              any expression; \`p\` is window.lutrel
 source "$(dirname "$0")/common.sh"
 cmd="${1:-state}"; shift || true
 
@@ -29,7 +29,7 @@ esac
 
 ab eval --stdin <<JS
 (async () => {
-  const p = window.passmgr ?? (await import("/@fs$SESSION_JS?t=" + Date.now()), window.passmgr);
+  const p = window.lutrel ?? (await import("/@fs$SESSION_JS?t=" + Date.now()), window.lutrel);
   return $expr;
 })()
 JS

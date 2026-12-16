@@ -219,9 +219,9 @@ describe("generateTotpSecret / totpUri", () => {
   });
 
   it("builds an otpauth URI", () => {
-    const uri = totpUri("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", "passmgr", "a@b.c");
+    const uri = totpUri("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", "lutrel", "a@b.c");
     expect(uri).toMatch(/^otpauth:\/\/totp\//);
     expect(uri).toContain("secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ");
-    expect(uri).toContain("issuer=passmgr");
+    expect(uri).toContain("issuer=lutrel");
   });
 });

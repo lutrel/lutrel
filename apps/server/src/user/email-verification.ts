@@ -113,8 +113,8 @@ export async function sendVerificationCode(userId: string): Promise<void> {
   try {
     await mailer.send({
       to: email,
-      subject: `${code} is your passmgr verification code`,
-      text: `Enter this code in passmgr to verify your email address:\n\n${code}\n\nIt expires in 15 minutes. If you didn't create a passmgr account, ignore this email: the account is deleted after 7 days.`,
+      subject: `${code} is your Lutrel verification code`,
+      text: `Enter this code in Lutrel to verify your email address:\n\n${code}\n\nIt expires in 15 minutes. If you didn't create a Lutrel account, ignore this email: the account is deleted after 7 days.`,
     });
   } catch (err) {
     recordEmailVerification("code_send_failed");

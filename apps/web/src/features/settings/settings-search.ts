@@ -144,6 +144,12 @@ export const SETTINGS_INDEX: readonly SettingEntry[] = [
     synonyms: ["favicons", "privacy"],
   },
   {
+    path: security,
+    label: "Send error reports",
+    row: "Send error reports",
+    synonyms: ["crash", "diagnostics", "telemetry", "privacy"],
+  },
+  {
     path: appearance,
     label: "Theme",
     group: "Theme",

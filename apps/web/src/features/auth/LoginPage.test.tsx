@@ -9,6 +9,7 @@ import {
   SecondFactorExpiredError,
   type SecondFactorPrompt,
 } from "@repo/client/src/login";
+import { staleDeviceCredentialKey } from "@repo/client/src/preferences/preference-keys";
 import {
   createUserKeyPair,
   deriveOpaquePassword,
@@ -74,7 +75,10 @@ vi.mock("@repo/client/src/providers/StoreProvider", async (importActual) => ({
   ...(await importActual<object>()),
   useStore: () => store,
 }));
-const trpcClient = { login: { logout: { mutate: vi.fn() } } };
+const trpcClient = {
+  login: { logout: { mutate: vi.fn() } },
+  user: { removeDeviceCredential: { mutate: vi.fn(async () => ({ ok: true })) } },
+};
 vi.mock("@repo/client/src/util/trpc", () => ({
   useTRPC: () => ({}),
   useTRPCClient: () => trpcClient,
@@ -264,6 +268,37 @@ describe("LoginPage offline", () => {
 
 describe("LoginPage stored vault", () => {
   beforeEach(resetMocks);
+
+  describe("after the fingerprints changed (a stale device credential is noted)", () => {
+    const noteKey = staleDeviceCredentialKey(linkedProfile.profileId);
+
+    beforeEach(() => {
+      trpcClient.user.removeDeviceCredential.mutate.mockClear();
+      localStorage.setItem(noteKey, "stale-credential");
+    });
+
+    it("an online password unlock deletes it on the server and drops the note", async () => {
+      vi.mocked(loginUserCore).mockImplementation(serverLogin());
+      renderPage({ networkOffline: false });
+      await unlockStored("right password");
+
+      await waitFor(() =>
+        expect(trpcClient.user.removeDeviceCredential.mutate).toHaveBeenCalledWith({
+          credentialId: "stale-credential",
+        }),
+      );
+      await waitFor(() => expect(localStorage.getItem(noteKey)).toBeNull());
+    });
+
+    it("an offline password unlock leaves it for later", async () => {
+      renderPage({ networkOffline: true });
+      await unlockStored("right password");
+
+      await waitFor(() => expect(unlockVault).toHaveBeenCalledTimes(1));
+      expect(trpcClient.user.removeDeviceCredential.mutate).not.toHaveBeenCalled();
+      expect(localStorage.getItem(noteKey)).toBe("stale-credential");
+    });
+  });
 
   it("unlocks locally first, then attaches the server session in the background", async () => {
     vi.mocked(loginUserCore).mockImplementation(serverLogin());

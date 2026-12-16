@@ -12,7 +12,7 @@ import LazyImportDialog from "./LazyImportDialog";
 const tileClassName = "size-11 rounded-xl";
 
 // Edge has no mark in Simple Icons (Microsoft's were taken out at its request): a plain browser globe.
-const APP_ICONS: Record<Exclude<ImportApp, "passmgr">, ReactNode> = {
+const APP_ICONS: Record<Exclude<ImportApp, "lutrel">, ReactNode> = {
   bitwarden: <BrandIcon brand="bitwarden" />,
   "1password": <BrandIcon brand="1password" />,
   keepass: <BrandIcon brand="keepassxc" />,
@@ -30,7 +30,7 @@ function AppTiles() {
     >
       {IMPORT_APPS.map((app) => (
         <li key={app.id} className="flex flex-col items-center gap-1.5 max-sm:gap-1">
-          {app.id === "passmgr" ? (
+          {app.id === "lutrel" ? (
             <BrandMark className={tileClassName} />
           ) : (
             <span

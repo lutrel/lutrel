@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "type": "module",
   "sideEffects": false,
-  "description": "End-to-end encryption for passmgr",
+  "description": "End-to-end encryption for Lutrel",
   "main": "index.ts",
   "types": "index.ts",
   "scripts": {

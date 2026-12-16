@@ -1,0 +1,47 @@
+name: Install Playwright browsers
+description: >-
+  Restores the browsers from the Actions cache, keyed by the package's Playwright version, and
+  installs them on a miss. The system packages they need are installed either way.
+
+inputs:
+  package:
+    description: The workspace package whose Playwright runs the tests (pnpm --filter).
+    required: true
+  browsers:
+    description: Space-separated browser names, as playwright install takes them.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - id: key
+      shell: bash
+      env:
+        PACKAGE: ${{ inputs.package }}
+        BROWSERS: ${{ inputs.browsers }}
+      run: |
+        version=$(pnpm --filter "$PACKAGE" exec playwright --version | awk '{print $2}')
+        if [ -z "$version" ]; then
+          echo "::error::no Playwright version found for ${PACKAGE}"
+          exit 1
+        fi
+        echo "key=playwright-${RUNNER_OS}-${RUNNER_ARCH}-${version}-${BROWSERS// /-}" >> "$GITHUB_OUTPUT"
+
+    - id: cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/ms-playwright
+        key: ${{ steps.key.outputs.key }}
+
+    - shell: bash
+      env:
+        PACKAGE: ${{ inputs.package }}
+        BROWSERS: ${{ inputs.browsers }}
+        CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
+      run: |
+        read -ra browsers <<< "$BROWSERS"
+        if [ "$CACHE_HIT" = true ]; then
+          pnpm --filter "$PACKAGE" exec playwright install-deps "${browsers[@]}"
+        else
+          pnpm --filter "$PACKAGE" exec playwright install --with-deps "${browsers[@]}"
+        fi

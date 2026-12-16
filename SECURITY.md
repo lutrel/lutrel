@@ -1,12 +1,12 @@
 # Security Policy
 
-passmgr is a password manager. Security reports are taken seriously even though the project is in an early, unaudited state.
+Lutrel is a password manager. Security reports are taken seriously even though the project is in an early, unaudited state.
 
 ## Reporting a vulnerability
 
 **Do not open a public GitHub issue.** Report privately by email:
 
-**`bastipnt@posteo.org`**
+**`security@lutrel.com`**
 
 Please include:
 
@@ -25,7 +25,7 @@ If you'd like to encrypt the report, ask in your first message and a PGP key wil
 
 ## Project status — read this first
 
-passmgr is an **early prototype**. The cryptographic stack has **not been audited**. Do not store real passwords with it yet.
+Lutrel is an **early prototype**. The cryptographic stack has **not been audited**. Do not store real passwords with it yet.
 
 That said, reports about the following are very welcome:
 

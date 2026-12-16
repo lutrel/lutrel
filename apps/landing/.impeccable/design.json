@@ -1,0 +1,421 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-10T08:31:19.920Z",
+  "title": "Design System: Lutrel",
+  "extensions": {
+    "colorMeta": {
+      "peach": {
+        "role": "tertiary",
+        "displayName": "Sunset Peach",
+        "canonical": "#fdba74",
+        "tonalRamp": [
+          "#4c3823",
+          "#7f5d3a",
+          "#b18251",
+          "#dfa466",
+          "#fdc890",
+          "#fed9b3",
+          "#feead5",
+          "#fff7ee"
+        ]
+      },
+      "rose": {
+        "role": "tertiary",
+        "displayName": "Afterglow Rose",
+        "canonical": "#f9a3a0",
+        "tonalRamp": [
+          "#4b3130",
+          "#7d5250",
+          "#ae7270",
+          "#db8f8d",
+          "#fab5b3",
+          "#fccccb",
+          "#fde3e3",
+          "#fef4f4"
+        ]
+      },
+      "pink": {
+        "role": "tertiary",
+        "displayName": "Dusk Pink",
+        "canonical": "#f472b6",
+        "tonalRamp": [
+          "#492237",
+          "#7a395b",
+          "#ab507f",
+          "#d764a0",
+          "#f68ec5",
+          "#f9b1d7",
+          "#fcd5e9",
+          "#feeef6"
+        ]
+      },
+      "violet": {
+        "role": "primary",
+        "displayName": "Wave Violet",
+        "canonical": "#7c3aed",
+        "tonalRamp": [
+          "#251147",
+          "#3e1d77",
+          "#5729a6",
+          "#6d33d1",
+          "#9661f1",
+          "#b793f5",
+          "#d8c4fa",
+          "#efe7fd"
+        ]
+      },
+      "wave-deep": {
+        "role": "primary",
+        "displayName": "Deep Wave Violet",
+        "canonical": "#4c1d95",
+        "tonalRamp": [
+          "#17092d",
+          "#260f4b",
+          "#351468",
+          "#431a83",
+          "#704aaa",
+          "#9d83c5",
+          "#c9bbdf",
+          "#eae4f2"
+        ]
+      },
+      "lagoon": {
+        "role": "secondary",
+        "displayName": "Lagoon Periwinkle",
+        "canonical": "#6d5bd0",
+        "tonalRamp": [
+          "#211b3e",
+          "#372e68",
+          "#4c4092",
+          "#6050b7",
+          "#8a7cd9",
+          "#afa5e5",
+          "#d3cef1",
+          "#edebf9"
+        ]
+      },
+      "deep": {
+        "role": "neutral",
+        "displayName": "Deep Indigo",
+        "canonical": "#2e2560",
+        "tonalRamp": [
+          "#0e0b1d",
+          "#171330",
+          "#201a43",
+          "#282154",
+          "#585180",
+          "#8c87a8",
+          "#c0becf",
+          "#e6e5ec"
+        ]
+      },
+      "night": {
+        "role": "neutral",
+        "displayName": "Night Ink",
+        "canonical": "#1a1440",
+        "tonalRamp": [
+          "#080613",
+          "#0d0a20",
+          "#120e2d",
+          "#171238",
+          "#484366",
+          "#817e96",
+          "#bab9c6",
+          "#e4e3e8"
+        ]
+      },
+      "plum": {
+        "role": "neutral",
+        "displayName": "Otter Plum",
+        "canonical": "#2b1b3a",
+        "tonalRamp": [
+          "#0d0811",
+          "#160e1d",
+          "#1e1329",
+          "#261833",
+          "#554961",
+          "#8a8293",
+          "#bfbbc4",
+          "#e6e4e7"
+        ]
+      },
+      "foam": {
+        "role": "neutral",
+        "displayName": "Sea Foam Cream",
+        "canonical": "#fbefe3",
+        "tonalRamp": [
+          "#4b4844",
+          "#7e7872",
+          "#b0a79f",
+          "#ddd2c8",
+          "#fcf2e9",
+          "#fdf6f0",
+          "#fefaf7",
+          "#fffdfc"
+        ]
+      },
+      "moon": {
+        "role": "secondary",
+        "displayName": "Moon Yellow",
+        "canonical": "#fde68a",
+        "tonalRamp": [
+          "#4c4529",
+          "#7f7345",
+          "#b1a161",
+          "#dfca79",
+          "#fdeba1",
+          "#fef1bf",
+          "#fef8dc",
+          "#fffcf1"
+        ]
+      },
+      "sun": {
+        "role": "tertiary",
+        "displayName": "Pale Sun",
+        "canonical": "#ffe1b8",
+        "tonalRamp": [
+          "#4d4437",
+          "#80715c",
+          "#b39e81",
+          "#e0c6a2",
+          "#ffe7c6",
+          "#ffefd8",
+          "#fff6ea",
+          "#fffbf6"
+        ]
+      },
+      "otter-paper": {
+        "role": "tertiary",
+        "displayName": "Otter Paper",
+        "canonical": "#fcd9b6",
+        "tonalRamp": [
+          "#4c4137",
+          "#7e6d5b",
+          "#b0987f",
+          "#debfa0",
+          "#fde1c5",
+          "#fdead7",
+          "#fef4e9",
+          "#fffaf6"
+        ]
+      },
+      "white": {
+        "role": "neutral",
+        "displayName": "White",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "#4d4d4d",
+          "#808080",
+          "#b3b3b3",
+          "#e0e0e0",
+          "#ffffff",
+          "#ffffff",
+          "#ffffff",
+          "#ffffff"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "The hero hook only."
+      },
+      "display-numeral": {
+        "displayName": "Display Numeral",
+        "purpose": "One oversized word that is a section's whole message, in moon yellow."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "The closing line on the night sky."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Section headings."
+      },
+      "lede": {
+        "displayName": "Lede",
+        "purpose": "The sentence under the hook."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Short paragraphs, at most 40ch."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Nav, buttons, feature titles, platform names, stage headers."
+      },
+      "wordmark": {
+        "displayName": "Wordmark",
+        "purpose": "The Lutrel wordmark in the header."
+      }
+    },
+    "shadows": [
+      {
+        "name": "pill-lift",
+        "value": "0 14px 28px -14px rgb(0 0 0 / .35)",
+        "purpose": "Grounds a CTA pill."
+      },
+      {
+        "name": "pill-lift-hover",
+        "value": "0 18px 30px -14px rgb(0 0 0 / .4)",
+        "purpose": "Pill hover."
+      },
+      {
+        "name": "pill-lift-night",
+        "value": "0 14px 28px -14px rgb(0 0 0 / .6)",
+        "purpose": "Moon pill in the water."
+      },
+      {
+        "name": "window-float",
+        "value": "0 40px 80px -30px rgb(0 0 0 / .55)",
+        "purpose": "Lifts the product screenshot."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-out-expo",
+        "value": "cubic-bezier(.16, 1, .3, 1)",
+        "purpose": "Pill lift and arrow nudge; 0.3s."
+      },
+      {
+        "name": "sunset",
+        "value": "scroll(root), range 0 to 90svh, translate 0 62svh",
+        "purpose": "Sun sets on scroll; static fallback; off under reduced motion."
+      },
+      {
+        "name": "bob",
+        "value": "6s ease-in-out infinite, 5px",
+        "purpose": "Peek otter."
+      },
+      {
+        "name": "drift",
+        "value": "7s ease-in-out infinite, 5px and -1deg",
+        "purpose": "Float otter."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "stack",
+        "value": "900px"
+      }
+    ],
+    "gradients": [
+      {
+        "name": "sunset-sky",
+        "value": "linear-gradient(180deg, #fdba74 0%, #f9a3a0 32%, #f472b6 66%, #c45ad6 100%)",
+        "purpose": "Hero only, above the waves."
+      },
+      {
+        "name": "night-water",
+        "value": "linear-gradient(180deg, #4c1d95 0%, #3d1f84 22%, #2e2560 48%, #1a1440 78%, #120d30 100%)",
+        "purpose": "Everything after the hero; starts at the status strip color so the waves lead into it."
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Pill",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Main CTA on the light sky.",
+      "html": "<a class=\"ds-cta\" href=\"#\">Try the demo <svg class=\"ds-ico\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M5 12h13M13 6l6 6-6 6\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg></a>",
+      "css": ".ds-cta{display:inline-flex;gap:.6rem;align-items:center;padding:1.05rem 1.7rem;font:700 1.2rem/1 \"Bricolage Grotesque\",system-ui,sans-serif;color:#fbefe3;text-decoration:none;background:#2b1b3a;border-radius:999px;box-shadow:0 14px 28px -14px rgb(0 0 0 / .35);transition:translate .3s cubic-bezier(.16,1,.3,1),box-shadow .3s}.ds-ico{width:1.1em;height:1.1em;transition:translate .3s cubic-bezier(.16,1,.3,1)}.ds-cta:hover{translate:0 -2px;box-shadow:0 18px 30px -14px rgb(0 0 0 / .4)}.ds-cta:hover .ds-ico{translate:.25rem 0}.ds-cta:focus-visible{outline:3px solid currentColor;outline-offset:3px}"
+    },
+    {
+      "name": "Moon Pill",
+      "kind": "button",
+      "refersTo": "button-moon",
+      "description": "CTA on the dark sky.",
+      "html": "<div class=\"ds-night\"><a class=\"ds-cta-moon\" href=\"#\">Try the demo</a></div>",
+      "css": ".ds-night{padding:2rem;background:#1a1440}.ds-cta-moon{display:inline-flex;padding:1.05rem 1.7rem;font:700 1.2rem/1 \"Bricolage Grotesque\",system-ui,sans-serif;color:#2b1b3a;text-decoration:none;background:#fde68a;border-radius:999px;box-shadow:0 14px 28px -14px rgb(0 0 0 / .6);transition:translate .3s cubic-bezier(.16,1,.3,1)}.ds-cta-moon:hover{translate:0 -2px}.ds-cta-moon:focus-visible{outline:3px solid #fde68a;outline-offset:3px}"
+    },
+    {
+      "name": "Navigation",
+      "kind": "nav",
+      "description": "Wordmark left, two plain links right.",
+      "html": "<header class=\"ds-top\"><a class=\"ds-word\" href=\"#\">Lutrel</a><nav><a href=\"#\">Features</a><a href=\"#\">GitHub</a></nav></header>",
+      "css": ".ds-top{display:flex;justify-content:space-between;align-items:center;padding:1.4rem 2rem;background:#fdba74;color:#2b1b3a;font-family:\"Bricolage Grotesque\",system-ui,sans-serif}.ds-word{font:800 1.85rem/1 inherit;letter-spacing:-.03em;color:inherit;text-decoration:none}.ds-top nav{display:flex;gap:1.5rem}.ds-top nav a{font-weight:600;color:inherit;text-decoration:none}.ds-top nav a:hover{text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:.22em}"
+    },
+    {
+      "name": "Status Strip",
+      "kind": "custom",
+      "refersTo": "status-strip",
+      "description": "Honest-status band under the waves.",
+      "html": "<p class=\"ds-status\"><strong>Still in heavy development.</strong> Keep your real passwords where they are for now.</p>",
+      "css": ".ds-status{margin:0;padding:1.1rem 2rem 1.3rem;color:#fbefe3;background:#4c1d95;font:400 1rem/1.6 \"Bricolage Grotesque\",system-ui,sans-serif}.ds-status strong{color:#fde68a}"
+    },
+    {
+      "name": "Progress Track",
+      "kind": "custom",
+      "description": "Platforms against four stages as pill bars; moon shows progress reached.",
+      "html": "<div class=\"ds-stages\" role=\"table\" aria-label=\"Platform progress\"><div class=\"ds-row ds-head\" role=\"row\"><span role=\"columnheader\">Platform</span><span role=\"columnheader\">In progress</span><span role=\"columnheader\">Demo</span><span role=\"columnheader\">Beta</span><span role=\"columnheader\">Ready</span></div><div class=\"ds-row\" role=\"row\"><b role=\"rowheader\">Web</b><span role=\"cell\" class=\"ds-step done\" aria-label=\"done\"></span><span role=\"cell\" class=\"ds-step now\" aria-label=\"current stage\"></span><span role=\"cell\" class=\"ds-step\" aria-label=\"not yet\"></span><span role=\"cell\" class=\"ds-step\" aria-label=\"not yet\"></span></div><div class=\"ds-row\" role=\"row\"><b role=\"rowheader\">Desktop</b><span role=\"cell\" class=\"ds-step now\" aria-label=\"current stage\"></span><span role=\"cell\" class=\"ds-step\" aria-label=\"not yet\"></span><span role=\"cell\" class=\"ds-step\" aria-label=\"not yet\"></span><span role=\"cell\" class=\"ds-step\" aria-label=\"not yet\"></span></div></div>",
+      "css": ".ds-stages{display:grid;padding:2rem;background:#2e2560;color:#fff;font-family:\"Bricolage Grotesque\",system-ui,sans-serif}.ds-row{display:grid;grid-template-columns:minmax(10rem,1.3fr) repeat(4,1fr);gap:0 .5rem;align-items:center;padding:1rem 0}.ds-row+.ds-row{border-top:1.5px solid rgb(255 255 255 / .2)}.ds-row b{font-size:1.2rem}.ds-head{padding:0 0 .75rem;font-size:.95rem;font-weight:600;color:rgb(255 255 255 / .8)}.ds-step{position:relative;height:8px;border-radius:999px;background:rgb(255 255 255 / .16)}.ds-step.done{background:#fde68a}.ds-step.now::before{content:\"\";position:absolute;inset:0 25% 0 0;border-radius:inherit;background:#fde68a}@media (max-width:900px){.ds-row{grid-template-columns:repeat(4,1fr);gap:.6rem .35rem}.ds-row b{grid-column:1/-1}.ds-head span:first-child{display:none}.ds-head{font-size:.8rem}}"
+    },
+    {
+      "name": "Feature Grid",
+      "kind": "card",
+      "description": "Its own section title, then three columns of title over description under a top hairline; one column under 900px. No box.",
+      "html": "<div class=\"ds-featwrap\"><h2 class=\"ds-feat-h\">What's inside</h2><ul class=\"ds-feat\"><li><b>Pass Monitor</b>Flags passwords that are weak, reused or in a known breach.</li><li><b>Shared vaults</b>Share logins with family or a team, each with their own role.</li><li><b>Easy to move in</b>Import from 1Password, Bitwarden, KeePass or your browser.</li></ul></div>",
+      "css": ".ds-feat{display:grid;grid-template-columns:repeat(3,1fr);gap:1.75rem 2.5rem;margin:0;padding:0;list-style:none;margin-top:2.5rem;font-family:\"Bricolage Grotesque\",system-ui,sans-serif}.ds-feat li{padding-top:1rem;font-size:1.05rem;line-height:1.45;color:rgb(255 255 255 / .88);border-top:1.5px solid rgb(255 255 255 / .3)}.ds-feat b{display:block;margin-bottom:.25rem;font-size:1.2rem;color:#fff}@media (max-width:900px){.ds-feat{grid-template-columns:1fr;gap:1.25rem}}.ds-featwrap{padding:2rem;background:#2e2560;color:#fff;font-family:\"Bricolage Grotesque\",system-ui,sans-serif}.ds-feat-h{margin:0;font-size:clamp(2rem,3.6vw,3.2rem);font-weight:800;line-height:1;letter-spacing:-.035em}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Evening Sky",
+    "overview": "The page is a sunset above the waterline and night water below it. The hero is the sky: peach, rose and pink falling to magenta at the horizon. Below the waves the page dives: it starts at the deep wave violet of the status strip and sinks through indigo to night, with pixel stars glinting in the lower half. The sun sinks with the scroll and comes back as the moon. Two flat cut-shape otters frame the story: the peek otter on the sunset horizon, the float otter on the night lagoon. Your passwords stay yours and sleep safe.\n\nCopy is short and large, set in one grotesque at heavy weight, laid straight onto the sky. Nothing sits in a card or a panel. Below the waterline, sections are horizontal bands of one continuous water gradient, split by hairlines and white space. The system rejects the category default of a dark navy page with a glowing shield and a feature-card grid.",
+    "keyCharacteristics": [
+      "Two grounds meeting at the waves: a sunset sky in the hero, one continuous water gradient behind everything after it; sections are transparent.",
+      "The ink flips at the waterline: plum on the sunset sky, white and foam in the water.",
+      "Moon yellow is the single highlight in the water.",
+      "Flat brand illustration: otters, layered violet waves, a plain disc sun and moon.",
+      "Pill buttons, hairline dividers, no cards."
+    ],
+    "rules": [
+      {
+        "name": "The Two Grounds Rule",
+        "body": "The hero owns the sunset gradient; everything after it shares one water gradient that begins exactly at the status strip's deep wave violet, so passing the waves reads as diving in. Never give a later section its own background, and never restart the sky below the waterline; the only solid bands are the water-colored status strip and footer.",
+        "section": "colors"
+      },
+      {
+        "name": "The Ink Flips at the Waterline Rule",
+        "body": "Text in the sunset hero is plum; text below the waves is white or foam. Never put plum in the water or white on the peach sky.",
+        "section": "colors"
+      },
+      {
+        "name": "The One Moon Rule",
+        "body": "In the water, moon yellow carries one meaning per section: the single most important thing, or, in the progress track, how far each platform has got. Yellow used for a second, different meaning in the same section is a mistake.",
+        "section": "colors"
+      },
+      {
+        "name": "The One Face Rule",
+        "body": "Bricolage Grotesque only. Hierarchy comes from size and weight, never from a second family.",
+        "section": "typography"
+      },
+      {
+        "name": "The Tight Display Rule",
+        "body": "Every heading is 800 weight at -0.035em with balanced wrapping and line height of 1 or less.",
+        "section": "typography"
+      },
+      {
+        "name": "The Flat Sky Rule",
+        "body": "Text, lists and illustrations never cast shadows. Only something you can press or the real product gets lift.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** add a section below the hero as a new band of the existing water gradient.",
+      "**Do** switch text to white or foam once a section sits below the waves.",
+      "**Do** spend moon yellow once per section in the water.",
+      "**Do** set every heading in Bricolage Grotesque 800 at -0.035em.",
+      "**Do** separate content with hairlines and space.",
+      "**Do** keep motion slow and gentle, and turn it off under prefers-reduced-motion."
+    ],
+    "donts": [
+      "**Don't** use cards, panels or boxed feature grids; a feature grid is columns under hairlines.",
+      "**Don't** use a dark navy page with a glowing shield or lock imagery.",
+      "**Don't** give the otters outlines, gradients or 3D shading; they are flat cut shapes.",
+      "**Don't** add a second typeface.",
+      "**Don't** shadow text, lists or illustrations.",
+      "**Don't** fill a stage bar further than the platform has really got; a full moon bar means that stage is done."
+    ]
+  }
+}

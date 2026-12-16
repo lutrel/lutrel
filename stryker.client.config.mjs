@@ -6,7 +6,7 @@ const config = {
   packageManager: "pnpm",
   testRunner: "vitest",
   vitest: {
-    configFile: "apps/server/vitest.integration.config.ts",
+    configFile: "stryker.client.vitest.config.ts",
     related: false,
   },
   coverageAnalysis: "perTest",
@@ -14,8 +14,12 @@ const config = {
   ignorePatterns: ["**/dist/**", "**/coverage/**", "reports/**", ".stryker-tmp/**"],
   disableTypeChecks: true,
   tempDirName: ".stryker-tmp/client",
+  incremental: true,
+  incrementalFile: "reports/stryker-incremental-client.json",
   concurrency: 2,
   timeoutMS: 180000,
+  // The dry run includes the server integration suite: about 4 min on a CI runner, the default is 5.
+  dryRunTimeoutMinutes: 15,
   reporters: ["progress", "html", "json", "clear-text"],
   htmlReporter: { fileName: "reports/mutation/client/index.html" },
   jsonReporter: { fileName: "reports/mutation/client/mutation.json" },

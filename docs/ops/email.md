@@ -6,7 +6,7 @@ speaks plain SMTP through nodemailer (`apps/server/src/mail/mailer.ts`), so the 
 | Env         | Meaning                                                                                       |
 | ----------- | --------------------------------------------------------------------------------------------- |
 | `SMTP_URL`  | nodemailer connection URL. Unset = no mailer: email verification is off.                      |
-| `MAIL_FROM` | Sender, e.g. `passmgr <noreply@mail.example.com>`. Required with `SMTP_URL`.                  |
+| `MAIL_FROM` | Sender, e.g. `Lutrel <noreply@mail.example.com>`. Required with `SMTP_URL`.                  |
 
 `SMTP_URL` forms: `smtp://host:587` (STARTTLS when offered), `smtps://user:pass@host:465` (implicit TLS). Query
 parameters set nodemailer options, `tls.*` its TLS options (`?tls.servername=mail.example.com`). URL-encode
@@ -40,10 +40,10 @@ works the same way: set `SMTP_URL` / `MAIL_FROM` and leave the profile off.
    - Server → Network: hostname = `MAIL_HOSTNAME`.
    - TLS: ACME with the **DNS-01** challenge (ports 80 / 443 belong to the host Caddy), for `MAIL_HOSTNAME`.
    - Domains: add the sending domain; Stalwart generates the DKIM key and shows the DNS records to publish.
-   - Accounts: add an account for the server to authenticate with (e.g. `passmgr`), allowed to send as `MAIL_FROM`.
+   - Accounts: add an account for the server to authenticate with (e.g. `lutrel`), allowed to send as `MAIL_FROM`.
 6. Point the server at it, inside the Docker network (no hairpin through the host):
-   `SMTP_URL=smtp://passmgr:<password>@stalwart:587?tls.servername=mail.example.com` (STARTTLS, certificate checked
-   against the public name), `MAIL_FROM=passmgr <noreply@mail.example.com>`. Port 587 is not published on the host.
+   `SMTP_URL=smtp://lutrel:<password>@stalwart:587?tls.servername=mail.example.com` (STARTTLS, certificate checked
+   against the public name), `MAIL_FROM=Lutrel <noreply@mail.example.com>`. Port 587 is not published on the host.
 7. Redeploy; register a test account and check that the code arrives.
 
 Ports published on the host: 25 (inbound: bounces, DMARC reports, MX), 465 (submission, for clients outside the

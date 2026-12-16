@@ -100,7 +100,7 @@ export function useRecordForm(
     if (sessionId === lastSessionId.current) return;
     lastSessionId.current = sessionId;
     if (sessionId !== null) form.reset(withBlankWebsite(type, latestDefaults.current) ?? {});
-  }, [sessionId, form]);
+  }, [sessionId, form, type]);
 
   return { form, isDirty };
 }
@@ -242,7 +242,7 @@ export function RecordFormFields<T extends RecordType>({
               <ExtraFormFields control={control} setValue={setValue} />
             </div>
           ) : (
-            <ExtraFormFields control={control} setValue={setValue} wide />
+            !layout.fixedFields && <ExtraFormFields control={control} setValue={setValue} wide />
           )}
 
           {!layout.noteFirst && (

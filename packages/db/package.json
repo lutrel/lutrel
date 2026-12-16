@@ -32,7 +32,6 @@
     "pg": "^8.22.0"
   },
   "devDependencies": {
-    "@dotenvx/dotenvx": "catalog:",
     "@repo/typescript-config": "workspace:*",
     "@testcontainers/postgresql": "catalog:",
     "@types/pg": "^8.20.0",

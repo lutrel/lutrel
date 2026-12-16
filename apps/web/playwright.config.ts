@@ -25,5 +25,11 @@ export default defineConfig({
       name: "chromium",
       use: { ...devices["Desktop Chrome"] },
     },
+    {
+      // Safari needs COEP require-corp to keep vaults on disk; WebKit grants no clipboard-read.
+      name: "webkit",
+      testMatch: /cross-origin-isolation\.e2e\.ts$/,
+      use: { ...devices["Desktop Safari"], permissions: [] },
+    },
   ],
 });

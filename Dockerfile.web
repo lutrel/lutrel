@@ -46,10 +46,6 @@ ENV VITE_SITE_URL=${VITE_SITE_URL}
 ARG VITE_APP_VERSION=""
 ENV VITE_APP_VERSION=${VITE_APP_VERSION}
 
-# "true" (default, as in apps/web/.env.production): the public demo build. "false": the normal app.
-ARG VITE_DEMO_MODE="true"
-ENV VITE_DEMO_MODE=${VITE_DEMO_MODE}
-
 # Build the web app (turborepo handles dependency order)
 # Disable pre-run deps check: mobile pkg (react-native-argon2 patch target)
 # is intentionally absent from this image, which would fail the check.
@@ -67,10 +63,14 @@ RUN apk add --no-cache libcap && setcap -r /usr/bin/caddy && apk del libcap && \
 
 # Copy built static files
 COPY --from=build /app/apps/web/dist /srv
+# The landing page, served on :8081 (Caddyfile)
+COPY apps/landing /landing
+# The former app hosts' /sw.js, served on :8082 (Caddyfile)
+COPY infra/legacy-host /legacy-host
 
 # Copy Caddyfile
 COPY Caddyfile /etc/caddy/Caddyfile
 
 USER caddy
 
-EXPOSE 8080
+EXPOSE 8080 8081 8082

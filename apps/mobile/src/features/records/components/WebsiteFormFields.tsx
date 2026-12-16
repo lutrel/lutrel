@@ -8,14 +8,12 @@ import {
   FieldSet,
   RemoveDialog,
 } from "@repo/ui-native";
-import { normalizeWebsite } from "@repo/util";
 import { EarthIcon, PlusIcon, TrashIcon } from "lucide-react-native";
 import { useEffect } from "react";
 import {
   type Control,
   type FieldErrors,
   type UseFormRegister,
-  type UseFormSetValue,
   useFieldArray,
 } from "react-hook-form";
 import { Text } from "react-native";
@@ -25,10 +23,9 @@ type WebsiteFieldsProps = {
   control: Control<FormValues>;
   register: UseFormRegister<FormValues>;
   errors: FieldErrors<FormValues>;
-  setValue: UseFormSetValue<FormValues>;
 };
 
-export default function WebsiteFormFields({ control, setValue }: WebsiteFieldsProps) {
+export default function WebsiteFormFields({ control }: WebsiteFieldsProps) {
   const iconColor = useCSSVariable("--color-muted-foreground") as string;
 
   const { fields, append, replace, remove } = useFieldArray({
@@ -41,10 +38,6 @@ export default function WebsiteFormFields({ control, setValue }: WebsiteFieldsPr
 
     replace({ value: "" });
   }, [fields.length, replace]);
-
-  function normalizeRow(index: number, value: string) {
-    setValue(`websites.${index}.value`, normalizeWebsite(value));
-  }
 
   return (
     <FieldSet>

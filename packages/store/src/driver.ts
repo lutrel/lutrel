@@ -11,8 +11,8 @@ export type QueryResult = { rows: unknown[] };
 /**
  * Platform-agnostic SQL driver interface.
  *
- * Concrete impls live in `./drivers/web.ts` (SQLocal/OPFS) and
- * `./drivers/native.ts` (expo-sqlite). The Vault talks to it through Drizzle's
+ * Concrete impls live in `./drivers/web.ts` (SQLocal/OPFS), `./drivers/native.ts`
+ * (expo-sqlite) and `./drivers/ipc.ts` (the desktop app's native SQLite). The Vault talks to it through Drizzle's
  * sqlite-proxy (`./local-db.ts`) and the migration runner.
  */
 export interface SqlDriver {

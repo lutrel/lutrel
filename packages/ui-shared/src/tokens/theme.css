@@ -50,7 +50,7 @@
   --color-input: unset;
   --color-field: unset;
   --color-ring: unset;
-  /* Page ground (stack content, behind the light-field). A preset sets it to
+  /* Page ground (stack content). A preset sets it to
      the background (presets.css on web, accentVariables on mobile). */
   --color-edge-tint: unset;
 }

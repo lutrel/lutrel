@@ -4,6 +4,9 @@
     "apps/web/src/main.{ts,tsx}",
     "apps/web/src/App.{ts,tsx}",
     "apps/web/public/sw.js",
+    "apps/extension/src/**/*.ts",
+    "apps/extension/scripts/build.ts",
+    "apps/extension/scripts/fixtures/src/**/*.ts",
     "scripts/*.mjs",
     "apps/server/src/server.ts",
     "apps/mobile/app/**/*.{ts,tsx}",
@@ -51,6 +54,7 @@
     "zones": [
       { "name": "web", "patterns": ["apps/web/**"] },
       { "name": "mobile", "patterns": ["apps/mobile/**"] },
+      { "name": "extension", "patterns": ["apps/extension/**"] },
       { "name": "server", "patterns": ["apps/server/**"] },
       { "name": "client", "patterns": ["packages/client/**"] },
       { "name": "store", "patterns": ["packages/store/**"] },
@@ -63,6 +67,7 @@
     "rules": [
       { "from": "web", "allow": ["client", "store", "ui", "crypto", "schema", "util"] },
       { "from": "mobile", "allow": ["client", "store", "ui", "crypto", "schema", "util"] },
+      { "from": "extension", "allow": ["client", "store", "ui", "crypto", "schema", "util"] },
       { "from": "server", "allow": ["crypto", "schema", "db", "util"] },
       { "from": "client", "allow": ["server", "store", "crypto", "schema", "ui", "util"] },
       { "from": "store", "allow": ["crypto", "schema", "util"] },

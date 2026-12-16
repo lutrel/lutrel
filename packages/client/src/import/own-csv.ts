@@ -1,5 +1,6 @@
-import { RECORD_TYPES, type RecordType, recordDataSchema } from "@repo/schema";
+import { type RecordType, recordDataSchema } from "@repo/schema";
 import { CSV_COLUMNS, unescapeFormula } from "../export/export-file";
+import { CREATABLE_RECORD_TYPES } from "../records/record-form-fields";
 import { csvRecords } from "./csv";
 import {
   type ForeignField,
@@ -32,7 +33,7 @@ const BASE_KEYS = new Set([
 ]);
 
 const isRecordType = (type: string): type is RecordType =>
-  (RECORD_TYPES as readonly string[]).includes(type);
+  (CREATABLE_RECORD_TYPES as readonly string[]).includes(type);
 
 /** The fields of a type's own payload, with whether each one is a boolean. */
 function typeFields(type: RecordType): Map<string, boolean> {
@@ -71,7 +72,7 @@ function keyValueEntries(
 const lines = (text: string) => text.split("\n").filter((line) => line.trim() !== "");
 
 export function importOwnCsv(rows: string[][]): ForeignImport {
-  const builder = new ForeignImportBuilder("passmgr");
+  const builder = new ForeignImportBuilder("lutrel");
 
   for (const raw of csvRecords(rows)) {
     const row = Object.fromEntries(

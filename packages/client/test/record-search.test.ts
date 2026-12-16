@@ -56,6 +56,22 @@ describe("matchRecords", () => {
     expect(matchRecords(records, "dep")[2]).toMatchObject({ tag: "deploy" });
   });
 
+  it("matches a passkey by its site and its username", () => {
+    const passkey = {
+      recordId: "p",
+      type: "passkey",
+      title: "Work",
+      rpId: "github.com",
+      userName: "octo",
+    } as DecryptedRecord;
+    expect(matchRecords([passkey], "github")).toEqual([
+      { record: passkey, field: "subtitle", subtitle: "github.com" },
+    ]);
+    expect(matchRecords([passkey], "oct")).toEqual([
+      { record: passkey, field: "subtitle", subtitle: "octo" },
+    ]);
+  });
+
   it("matches a login's email as its subtitle, also next to a username", () => {
     const withEmail = [
       { ...login("Shop", "shopper"), email: "anna@mail.example" },

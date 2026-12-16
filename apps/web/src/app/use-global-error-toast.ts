@@ -1,5 +1,5 @@
-import { logError } from "@repo/client";
 import { toast } from "@repo/ui";
+import { logError } from "@repo/util";
 import { useEffect } from "react";
 import { copyErrorDetails, describeWebError, reportWebError } from "@/lib/error-report";
 

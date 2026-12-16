@@ -13,7 +13,7 @@ export function SplashScreen() {
       <View className="items-center gap-5">
         <BrandGlyph size={88} color={onPrimary} />
         <Text className="font-display-bold text-[40px] text-primary-foreground tracking-[-0.8px]">
-          passmgr
+          Lutrel
         </Text>
       </View>
 

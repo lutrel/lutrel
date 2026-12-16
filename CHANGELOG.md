@@ -10,6 +10,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
+- **Breaking:** passmgr is now Lutrel (repository `lutrel/lutrel`, app `pass.lutrel.com`, landing page `lutrel.com`).
+  App identifiers (bundle IDs, package names, native messaging host, Firefox id, URL scheme, desktop keychain
+  services), crypto protocol strings and stored format markers, and deploy and metrics names (compose project,
+  networks, `lutrel-server`, `lutrel_` metrics) changed with it. There is no migration: production starts with a
+  fresh database and volumes, deployed together with the monitoring setup.
 - Server: `/health` and `/metrics` moved to their own listener on port 3001 (`OPS_PORT`); point the Prometheus
   scrape and the Gatus check at `passmgr-server:3001`.
 
@@ -18,6 +23,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 ### Removed
 
 ### Fixed
+
+- The former app hosts now unregister the old service worker, so browsers that visited them before follow the
+  redirect to the app instead of loading the cached copy.
 
 ### Security
 

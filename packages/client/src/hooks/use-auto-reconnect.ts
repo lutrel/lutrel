@@ -79,10 +79,11 @@ export function useReconnect() {
     const epoch = secretsStore.lockEpoch;
     const opaquePassword = secretsStore.copyOpaquePassword();
     const material = store.biometricKeyMaterial;
+    const profileId = store.current()?.entry.profileId;
     let result: ConnectResult;
     if (opaquePassword) result = await connect(opaquePassword);
-    else if (hasDeviceLogin(material))
-      result = await reconnectWithDevice(material, deviceLogin, connectWithDevice);
+    else if (hasDeviceLogin(material) && profileId)
+      result = await reconnectWithDevice(profileId, material, deviceLogin, connectWithDevice);
     else return;
     noteResult(result, epoch);
     if (canReleaseOpaquePassword(result, store.needsBiometricEnroll))

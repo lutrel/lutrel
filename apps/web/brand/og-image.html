@@ -2,68 +2,50 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <!-- Source for public/og-image.png (1200×630). Re-render: pnpm --filter web brand:render
-         @font-face rules for "Display" and "Sans" are injected by scripts/render-brand.ts. -->
+    <!-- Source for public/og-image.png (1200×630), styled after apps/landing/DESIGN.md. Re-render:
+         pnpm --filter web brand:render (scripts/render-brand.ts injects the "Display" @font-face). -->
     <style>
       * { box-sizing: border-box; margin: 0; }
       html, body { width: 1200px; height: 630px; overflow: hidden; }
       body {
         position: relative;
-        background: #0a0a12;
-        color: #f5f3fa;
-        font-family: "Sans", sans-serif;
-        padding: 72px 80px;
-        display: flex;
-        flex-direction: column;
-        justify-content: space-between;
+        background: linear-gradient(180deg, #fdba74 0%, #f9a3a0 32%, #f472b6 66%, #c45ad6 100%);
+        color: #2b1b3a;
+        font-family: "Display", sans-serif;
       }
-      .glow { position: absolute; border-radius: 50%; filter: blur(90px); z-index: -1; }
-      .glow.a { width: 560px; height: 560px; right: -140px; top: -200px; background: #7B5CFF; opacity: .55; }
-      .glow.b { width: 480px; height: 480px; right: 180px; bottom: -300px; background: #3417A8; opacity: .7; }
-      .glow.c { width: 320px; height: 320px; left: -160px; bottom: -160px; background: #ff3d8b; opacity: .18; }
-      .brand { display: flex; align-items: center; gap: 20px; }
-      .tile {
-        width: 72px; height: 72px; border-radius: 22px;
-        background: #6E56F5; display: grid; place-items: center;
-        box-shadow: 0 12px 40px rgb(110 86 245 / .5);
+      .sun {
+        position: absolute; top: 80px; right: 100px;
+        width: 340px; height: 340px; border-radius: 50%; background: #ffe1b8;
       }
-      .tile svg { width: 46px; height: 46px; }
-      .name { font-family: "Display", sans-serif; font-weight: 700; font-size: 40px; letter-spacing: -0.02em; }
+      .copy { position: absolute; top: 56px; left: 80px; }
+      .name { display: block; font-weight: 800; font-size: 44px; line-height: 1; letter-spacing: -0.03em; }
       h1 {
-        font-family: "Display", sans-serif; font-weight: 800;
-        font-size: 92px; line-height: 0.95; letter-spacing: -0.035em;
+        max-width: 780px; margin-top: 52px;
+        font-weight: 800; font-size: 84px; line-height: 0.95; letter-spacing: -0.035em; text-wrap: balance;
       }
-      .accent {
-        display: block; color: transparent; background-clip: text;
-        background-image: linear-gradient(90deg, #ff3d8b, #ffb23f 40%, #2ec5ff 80%, #7a5cff);
+      .cta {
+        display: inline-flex; align-items: center; gap: 16px; margin-top: 40px; padding: 26px 44px;
+        border-radius: 999px; background: #2b1b3a; color: #fbefe3;
+        font-weight: 700; font-size: 32px; line-height: 1;
+        box-shadow: 0 14px 28px -14px rgb(0 0 0 / .35);
       }
-      .chips { display: flex; gap: 14px; }
-      .chip {
-        display: flex; align-items: center; gap: 12px;
-        padding: 12px 22px; border-radius: 999px; font-size: 24px; font-weight: 500;
-        background: rgb(255 255 255 / .07); border: 1px solid rgb(255 255 255 / .14);
-      }
-      .dot { width: 10px; height: 10px; border-radius: 50%; }
+      .ico { width: 1.1em; height: 1.1em; }
+      .peek { position: absolute; right: 0; bottom: 36px; height: 210px; color: #2b1b3a; }
+      .sea { position: absolute; left: 0; bottom: 0; width: 1200px; height: 100px; }
+      .w1 { fill: #7c3aed; }
+      .w2 { fill: #4c1d95; }
     </style>
   </head>
   <body>
-    <div class="glow a"></div>
-    <div class="glow b"></div>
-    <div class="glow c"></div>
+    <div class="sun"></div>
 
-    <div class="brand">
-      <div class="tile">
-        <svg viewBox="4.4 2.6 15.2 18.9"><path fill="#fff" fill-rule="evenodd" d="M12 2.6 19.6 5.5v5.9c0 4.8-3.2 8.8-7.6 10.1-4.4-1.3-7.6-5.3-7.6-10.1V5.5zM14.3 9.8a2.3 2.3 0 1 0-3.4 2l-.7 3.9h3.6l-.7-3.9a2.3 2.3 0 0 0 1.2-2z"/></svg>
-      </div>
-      <span class="name">passmgr</span>
+    <div class="copy">
+      <span class="name">Lutrel</span>
+      <h1>An open-source password manager that works offline.</h1>
+      <span class="cta">Try the demo <svg class="ico" viewBox="0 0 24 24"><path d="M5 12h13M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
     </div>
 
-    <h1>Your secrets, <span class="accent">seen by no one</span>but you.</h1>
-
-    <div class="chips">
-      <span class="chip"><span class="dot" style="background:#ff3d8b"></span>Zero-knowledge</span>
-      <span class="chip"><span class="dot" style="background:#ffb23f"></span>OPAQUE login</span>
-      <span class="chip"><span class="dot" style="background:#2ec5ff"></span>End-to-end encrypted</span>
-    </div>
+    <svg class="peek" viewBox="170 356 760 574"><g transform="translate(70 0)"><g stroke="currentColor" stroke-width="7" stroke-linecap="round" fill="none"><path d="M214 566 q -56 -8 -106 10 M218 586 q -50 12 -94 42 M224 548 q -44 -22 -98 -20"/></g><g fill="currentColor"><ellipse cx="682" cy="402" rx="42" ry="36"/><path d="M380 924 C 372 840, 352 762, 368 702 C 300 692, 232 670, 206 624 C 186 590, 186 550, 212 524 C 236 500, 262 492, 290 488 C 344 422, 442 382, 560 378 C 690 374, 790 418, 852 496 C 884 536, 908 554, 924 558 L 924 924 Z"/></g><g class="eye" fill="#fcd9b6"><ellipse cx="682" cy="406" rx="16" ry="14" opacity=".85"/><ellipse cx="425" cy="482" rx="23" ry="26"/><path d="M200 534 q 22 -16 48 -6 q -4 28 -26 34 q -20 -6 -22 -28z"/><circle cx="292" cy="560" r="7"/><circle cx="318" cy="574" r="7"/><circle cx="294" cy="588" r="7"/></g><path d="M234 614 q 34 16 72 0" fill="none" stroke="#fcd9b6" stroke-width="11" stroke-linecap="round"/></g></svg>
+    <svg class="sea" viewBox="0 0 1440 120" preserveAspectRatio="none"><path class="w1" d="M0 40 C 160 10, 320 70, 480 40 S 800 10, 960 40 S 1280 70, 1440 40 V120 H0Z"/><path class="w2" d="M0 78 C 160 50, 320 106, 480 78 S 800 50, 960 78 S 1280 106, 1440 78 V120 H0Z"/></svg>
   </body>
 </html>

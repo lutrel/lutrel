@@ -112,6 +112,10 @@ password won. Edit times are clamped against clock skew (ADR 0001 D5). **Pending
    open it) keeps the plain move.
 3. The pulled rows are written, then `dropPurgedHistory` drops what is left below a purged tombstone.
 
+Record types (`login`, `card`, `identity`, `note`, `ssh_key`, `api_key`, `wifi`, `passkey`; ADR 0001 D4) live inside
+the ciphertext and sync alike: the server never sees a type, so a new one (the `passkey`,
+`docs/architecture/records.md`) needs no server change and keeps `schemaVersion` 1.
+
 ## Live updates
 
 `StoreProvider` syncs only while the mode is `online` (not `networkOffline`, see Session modes in `auth.md`): a first

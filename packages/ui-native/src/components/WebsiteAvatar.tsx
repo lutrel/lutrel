@@ -2,6 +2,7 @@ import {
   AVATAR_FALLBACK,
   AVATAR_TILE,
   type AvatarTileSize,
+  duckDuckGoIconUrl,
   useWebsiteAvatar,
 } from "@repo/ui-shared";
 import { Image, Text, useColorScheme, View } from "react-native";
@@ -26,7 +27,7 @@ const CONTENT = {
 
 /** Site favicon on a white rounded tile, or a hue-tinted initial. */
 export function WebsiteAvatar({ title, websites, size = "default" }: WebsiteAvatarProps) {
-  const { hue, src, status } = useWebsiteAvatar({ title, websites });
+  const { hue, src, status } = useWebsiteAvatar({ title, websites, iconUrl: duckDuckGoIconUrl });
   const scheme = useColorScheme();
   const { box, radius } = AVATAR_TILE[size];
   const { pad, text } = CONTENT[size];

@@ -1,4 +1,4 @@
-import { logError, useBiometricRestore, useStore } from "@repo/client";
+import { useBiometricRestore, useStore } from "@repo/client";
 import {
   BiometricUnlockButton,
   type BottomSheetRef,
@@ -9,6 +9,7 @@ import {
   toast,
 } from "@repo/ui-native";
 import { FIELD_COLORS } from "@repo/ui-shared";
+import { logError } from "@repo/util";
 import { ShieldCheck } from "lucide-react-native";
 import { useRef, useState } from "react";
 import { Alert, Pressable, ScrollView, Text, View } from "react-native";
@@ -38,7 +39,7 @@ function HeroLine({ children }: { children: string }) {
   );
 }
 
-/** Web's auth screen at phone width: light field, display hero, chips. */
+/** Web's auth screen at phone width: display hero, chips. */
 export default function LoginScreen() {
   const insets = useSafeAreaInsets();
   const muted = useCSSVariable("--color-muted-foreground") as string;
@@ -73,7 +74,7 @@ export default function LoginScreen() {
   }
 
   return (
-    <Screen field>
+    <Screen>
       <View
         className="flex-1 px-5"
         style={{ paddingTop: Math.max(insets.top, 24), paddingBottom: insets.bottom + 16 }}
@@ -86,18 +87,18 @@ export default function LoginScreen() {
           showsVerticalScrollIndicator={false}
         >
           <View accessibilityRole="header">
-            <HeroLine>Your secrets,</HeroLine>
+            <HeroLine>An open-source</HeroLine>
             <SpectrumText
               fontSize={HERO_SIZE}
               lineHeight={HERO_LEADING}
               letterSpacing={HERO_TRACKING}
             >
-              seen by no one
+              password manager
             </SpectrumText>
-            <HeroLine>but you.</HeroLine>
+            <HeroLine>that works offline.</HeroLine>
           </View>
           <Text className="text-[16px] text-muted-foreground leading-6">
-            passmgr encrypts your vault on this device before anything leaves it. The server never
+            Lutrel encrypts your vault on this device before anything leaves it. The server never
             learns your password — not even once.
           </Text>
           <View className="flex-row flex-wrap gap-2">

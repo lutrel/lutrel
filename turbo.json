@@ -6,7 +6,7 @@
       "dependsOn": ["^build", "^db:generate"],
       "inputs": ["$TURBO_DEFAULT$", ".env*", "!**/*.stories.{tsx,jsx,mdx}"],
       "outputs": ["dist/**", "storybook-static/**"],
-      "env": ["DATABASE_URL"]
+      "env": ["DATABASE_URL", "EXTENSION_SERVER_URL", "EXTENSION_WEB_URL"]
     },
     "lint": {
       "dependsOn": ["^lint"]
@@ -36,13 +36,18 @@
     "e2e": {
       "cache": false,
       "dependsOn": ["^build"],
+      "env": ["SERVER_DATA_KEY", "POSTGRES_PASSWORD", "REDIS_PASSWORD", "WEB_PORT", "SERVER_PORT"]
+    },
+    "extension#e2e": {
+      "cache": false,
+      "dependsOn": ["^build", "web#e2e"],
       "env": [
         "SERVER_DATA_KEY",
-        "OPAQUE_SERVER_SETUP",
         "POSTGRES_PASSWORD",
         "REDIS_PASSWORD",
         "WEB_PORT",
-        "SERVER_PORT"
+        "SERVER_PORT",
+        "EXTENSION_SITE_PORT"
       ]
     },
     "dev": {

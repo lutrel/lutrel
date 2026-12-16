@@ -1,8 +1,8 @@
-# Bulletproof Testing Strategy — passmgr
+# Bulletproof Testing Strategy — Lutrel
 
 ## Context
 
-`passmgr` is a zero-knowledge OPAQUE password manager. Its correctness IS its security: a single off-by-one in HMAC signing, a timestamp window bug, a missed nonce reuse, or a leaky key wipe can compromise every user vault.
+Lutrel is a zero-knowledge OPAQUE password manager. Its correctness IS its security: a single off-by-one in HMAC signing, a timestamp window bug, a missed nonce reuse, or a leaky key wipe can compromise every user vault.
 
 Layers 1 and 2 are implemented. After review the unit layer drifted into heavy mocking (`ioredis-mock`, a `cryptoMockFactory` that stubbed `genPasswordKek` to skip Argon2id, a `wipe` spy that replaced the real function) and large parts of it duplicated the integration layer with weaker guarantees. The strategy below is the slimmed version: pure-function units stay, mocked router/handshake units are removed, the surviving server-side units share the same testcontainers Postgres+Redis as integration, and Argon2id is the only thing we tune for speed — via a module-level setter, not a mock.
 
@@ -175,36 +175,30 @@ Already used above for schemas. Additional dedicated suites:
 
 | Stryker config                  | Vitest config used                              | Mutated paths                                                | Target score |
 | ------------------------------- | ----------------------------------------------- | ------------------------------------------------------------ | ------------ |
-| `stryker.crypto.config.mjs`     | `packages/crypto/vitest.config.ts`              | `packages/crypto/src/**/*.ts` (minus `wordlist-eff-large.ts`, `services/**`, `workers/**`) | 90 |
+| `stryker.crypto.config.mjs`     | `packages/crypto/vitest.config.ts`              | `packages/crypto/src/**/*.ts` (minus `wordlist-eff-large.ts`, `services/**`, `workers/**`, `*.native.ts`) | 90 |
 | `stryker.store.config.mjs`      | `packages/store/vitest.config.ts`               | `packages/store/src/secrets-store.ts`                        | 85 |
 | `stryker.server-auth.config.mjs`| `apps/server/vitest.integration.config.ts`      | `apps/server/src/auth/**/*.ts` (minus `*.test.ts`)           | 90 |
 | `stryker.client.config.mjs`     | `apps/server/vitest.integration.config.ts`      | `packages/client/src/register.ts`, `packages/client/src/login.ts` | 85 |
 
-All four share `thresholds: { high: 95, low: 85, break: 80 }`, `coverageAnalysis: "perTest"`, `disableTypeChecks: true` (TS 6.0.3 outside the version range of `@stryker-mutator/typescript-checker`; runtime test signal suffices), and write HTML + JSON reports to `reports/mutation/<target>/`. The two integration-runner configs set `concurrency: 2` because each Stryker worker spawns its own Postgres + Redis pair via `apps/server/test/setup/global-setup.ts`.
+All four share `thresholds: { high: 95, low: 85, break: 80 }` (server-auth breaks at 55, its score when the nightly first ran to the end: 56.58), `coverageAnalysis: "perTest"`, `disableTypeChecks: true` (TS 6.0.3 outside the version range of `@stryker-mutator/typescript-checker`; runtime test signal suffices), `incremental: true` (results kept in `reports/stryker-incremental-<target>.json`, so a rerun only tests mutants whose code or tests changed), and write HTML + JSON reports to `reports/mutation/<target>/`. The two integration-runner configs set `concurrency: 2` because each Stryker worker spawns its own Postgres + Redis pair via `apps/server/test/setup/global-setup.ts`.
 
 Root scripts: `pnpm stryker:crypto`, `pnpm stryker:store`, `pnpm stryker:server-auth`, `pnpm stryker:client`.
 
-Run nightly via `.github/workflows/nightly-mutation.yml` (cron `0 3 * * *`, GitHub Actions matrix across the four targets), not on every PR (5–15 min per target × 4 targets is too slow for PRs). Each matrix job uploads its `reports/mutation/<target>/` directory as a build artifact. Mutation scores are informational on PRs; a nightly run fails (and notifies via GitHub's default cron-failure email) when the `break` threshold is missed.
+Run nightly via `.github/workflows/nightly-mutation.yml` (cron `0 3 * * *`, GitHub Actions matrix across the four targets), not on every PR (5–15 min per target × 4 targets is too slow for PRs). Each matrix job uploads its `reports/mutation/<target>/` directory as a build artifact and keeps its incremental file in the Actions cache between runs. server-auth gets a 240-minute timeout: with a cold cache it reruns the integration suite for every mutant (about 2.5 h). Mutation scores are informational on PRs; a nightly run fails (and notifies via GitHub's default cron-failure email) when the `break` threshold is missed.
 
 ### Layer 7 — Supply-chain & static security
 
 CI split across `.github/workflows/ci.yml` (audit) and `.github/workflows/security.yml`
 (scanners, weekly cron + on every PR/push to `main`):
 
-- `pnpm audit --prod --audit-level=high` (in `ci.yml`) — fail on high/critical CVEs.
-- **Kingfisher** (`mongodb/kingfisher`, vendored install) — live-secret detection
-  on the working tree, uploads SARIF to GitHub code scanning. Picked over
-  `gitleaks-action` because Kingfisher validates secrets against issuing
-  services (fewer false positives) and its SARIF integrates with the same
-  Security tab. Pre-commit secret detection still runs locally via the
-  Lefthook `gitleaks protect --staged` hook.
-- **Semgrep** (`returntocorp/semgrep` container) with `p/owasp-top-ten` +
-  `p/javascript` + `p/typescript` rule packs.
-- **OSV Scanner** (`google/osv-scanner-action`) — covers the pnpm lockfile,
-  `--fail-on-severity=HIGH`.
-- **CodeQL** — *not enabled*. GitHub-hosted CodeQL is unavailable on private
-  repos outside a GitHub organisation account. Re-enable the commented-out
-  job in `security.yml` if/when the repo moves to an org.
+- `pnpm audit --prod --audit-level=high` (in `ci.yml`) — fail on high/critical CVEs in
+  the lockfile's production dependencies. Dependabot opens the update PRs.
+- **gitleaks** (pinned release, checksum-verified install) — scans the full git history
+  on every run, docs-only changes included. The same tool runs locally as the Lefthook
+  pre-commit hook (`gitleaks git --pre-commit --staged`).
+- **Semgrep** (image pinned in `.github/semgrep/Dockerfile`) with `p/owasp-top-ten` +
+  `p/javascript` + `p/typescript` rule packs; skipped on docs-only changes.
+- **CodeQL** — *not enabled*.
 
 ### Layer 8 — DB constraint tests *(implemented 2026-05-20)*
 
@@ -231,8 +225,8 @@ Location: `packages/db/test/`. Own testcontainers Postgres 16 per run, migration
 | `docker-compose.test.yml`                                 | E2E test stack.                                                                      |
 | `stryker.config.json` (root)                              | Mutation testing config.                                                             |
 | `.github/workflows/nightly-mutation.yml`                  | Nightly Stryker run.                                                                 |
-| `.github/workflows/security.yml`                          | Kingfisher + Semgrep + OSV (CodeQL disabled — private repo).                         |
-| `.github/workflows/e2e.yml`                               | Playwright job booting `docker-compose.test.yml`.                                    |
+| `.github/workflows/security.yml`                          | gitleaks + Semgrep.                                                                  |
+| `.github/workflows/e2e.yml`                               | Playwright shards, each booting `docker-compose.test.yml`.                           |
 
 ## Files removed in the slim-down
 
@@ -254,29 +248,86 @@ Location: `packages/db/test/`. Own testcontainers Postgres 16 per run, migration
 
 ## CI gating
 
-`ci.yml` `check` job: install → audit → lint → typecheck →
-`pnpm test:coverage` (unit + Layer 3 component + Layer 8 DB constraint suites;
-per-package `coverage.thresholds` in each `vitest.config.ts` enforce the
-table below — failing a threshold fails the step) →
-`pnpm test:integration:coverage` (Layer 2 server integration suite, runs
-against testcontainers Postgres + Redis; enforces the
-`apps/server/src/auth/**` + client `register`/`login` thresholds) → build.
+`ci.yml` runs the code checks as four parallel jobs, each with its own install (the shared
+`.github/actions/setup` action) and a `timeout-minutes`:
+
+- `static`: the Bun pin check, `pnpm audit`, lint, `lint:md`, `lint:old-name` (old product name outside its allowlist), typecheck, build.
+- `unit`: `test:packages` (unit + Layer 3 component + Layer 8 DB constraint suites) and `test:scripts`.
+- `integration`: `test:integration` (Layer 2 server integration suite, against testcontainers Postgres + Redis).
+- `browser`: `test:browser`. A turbo dry run first checks whether an affected package has that script;
+  Chromium is installed only then.
+
+A summary job named `check` needs all four and is the required check. The lint, typecheck, test and build
+steps take only the affected packages (see below). CI runs the suites without coverage: the thresholds in the
+table below are enforced by `pnpm test:coverage` and `pnpm test:integration:coverage`, run locally.
 
 The server's unit `vitest.config.ts` excludes `test/integration/**`, so the
-integration suite needs its own CI step. Both steps run on `ubuntu-latest`
+integration suite needs its own CI job. Both jobs run on `ubuntu-latest`
 which ships Docker for the testcontainers backend.
 
-`security.yml` runs Kingfisher, Semgrep, and OSV on every PR + push to `main`
+`security.yml` runs gitleaks and Semgrep on every PR + push to `main`
 plus a weekly cron.
 
-`e2e.yml` boots `docker-compose.test.yml` (handled inside Playwright's
-`globalSetup`) and runs the Playwright suite on every PR + push to `main`.
+`e2e.yml` runs the web Playwright suite in three shards (`playwright 1/3` … `3/3`, a matrix over
+`--shard`, `fail-fast: false`). Each shard boots its own `docker-compose.test.yml` (Playwright's
+`globalSetup`, which logs how long `docker compose up --build` took), so shards share no state; inside a
+shard the specs still run one at a time (`workers: 1`). The summary job `playwright` needs the shards and
+is the required check. The `extension` job runs the extension suite in Chromium.
+
+The summary jobs (`check`, `playwright`) run on `always()` and fail when a job they need failed or was
+cancelled; a skipped one passes. Not `!cancelled()`: a summary skipped in a cancelled run would count as a
+passed required check. The Playwright browsers are cached per Playwright version and browser list
+(`.github/actions/playwright`, `~/.cache/ms-playwright`); their system packages come from
+`playwright install-deps` on every run.
+
+The Actions cache holds 10 GB per repository, and GitHub evicts the least recently used entries beyond it.
+The pnpm store (one entry per lockfile and OS) takes most of it. `cache-cleanup.yml` deletes a PR's caches
+when the PR closes (they are reachable only from that PR), and `release.yml` writes its image layer cache with
+`mode=min`. Dependabot groups every npm minor and patch update into one weekly PR, so fewer lockfile
+versions are cached.
 
 `nightly-mutation.yml` cron at 03:00 UTC, matrix over the four Stryker
 targets, uploads `reports/mutation/<target>/` as artifacts.
 
-Branch protection on `main`: require `check`, `e2e`, `security`. Mutation
-score artifacts are informational (nightly job, not blocking PRs).
+Branch protection on `main` is the `General` ruleset: no deletion, no force
+push, signed commits, and the required checks `check`, `markdown`, `desktop`,
+`playwright`, `extension`, `gitleaks` and `semgrep` (job names, from GitHub
+Actions). A job skipped by its `if` counts as passed. Repository admins bypass
+the ruleset, so a signed push straight to `main` lands before CI has run; PRs
+(Dependabot, contributors) wait for the checks. Mutation score artifacts are
+informational (nightly job, not blocking PRs).
+
+### Which changes run which job
+
+Each of `ci.yml`, `e2e.yml` and `security.yml` starts with a `changes` job, the reusable
+`.github/workflows/changes.yml`. It runs `scripts/ci-changes.mjs`, which diffs the push or PR against its base
+(`pull_request.base.sha`, else `before`) and sets one output per area. Files under `docs/` and Markdown files
+anywhere count for no area. "Install files" are `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`,
+`turbo.json`, `.node-version`, `.bun-version`, `.npmrc` and `patches/`.
+
+| Job                             | Runs when the change touches                                                        |
+| ------------------------------- | ----------------------------------------------------------------------------------- |
+| `ci.yml` `check` (its four jobs) | any file outside `docs/` and Markdown                                               |
+| `ci.yml` `markdown`             | only `docs/` or Markdown (the Markdown line check that `check`'s `pnpm lint` runs)    |
+| `ci.yml` `desktop`              | `apps/desktop`, `apps/web`, `packages/`, install files, `ci.yml`                       |
+| `e2e.yml` `playwright` (shards)   | `apps/web`, `apps/server`, `apps/landing`, `packages/`, install files, `Dockerfile.web`, `Dockerfile.server`, `docker-compose.test.yml`, `Caddyfile`, `.dockerignore`, `e2e.yml`, `.github/actions/` |
+| `e2e.yml` `extension`           | `apps/extension` or anything that runs `playwright` (it boots the same stack)        |
+| `security.yml` `semgrep`        | any file outside `docs/` and Markdown                                               |
+| `security.yml` `gitleaks`       | always: a secret can land in any file                                               |
+
+A change to `changes.yml` or `scripts/ci-changes.mjs` runs every job. So do a tag build (also when `release.yml`
+reuses `ci.yml` and `e2e.yml`: a reused workflow sees its caller's event, so the tag shows only in the ref), a push
+whose base is not in the history (first push, force push) and the weekly `security.yml` cron. Gated jobs test
+`!= 'false'`, so a failed `changes` job runs them instead of skipping them. A job skipped by its `if` reports
+success, so the required checks pass on a skip.
+
+`check`'s four jobs run for every code change, `apps/mobile` and `apps/server` included, and let Turborepo pick
+the packages: their lint, typecheck, `test:packages`, `test:integration`, `test:browser` and build steps run with
+`--affected` (the changed packages and every package that depends on them), diffed against the `affected_base`
+output of `changes`. That output is the base only when every changed file outside `docs/` and Markdown lies
+inside a workspace package (`apps/*`, `packages/*`, `infra/*`). Turborepo does not see files outside the
+packages, so a change to the lockfile, `turbo.json`, a workflow or `scripts/` leaves it empty, and so do a
+release and an unknown base: then every package runs. The audit, `lint:md`, `lint:old-name` and `test:scripts` steps always run.
 
 ## Coverage thresholds (enforced)
 
@@ -302,8 +353,8 @@ Notes on numbers that drift from the obvious 95/95/95 baseline:
   below them while leaving headroom for the noisy branches in OPAQUE +
   Redis error paths. Raise as those branches get tightened.
 - Mutation scores are still aspirational: enforced by Stryker config
-  `thresholds: { high: 95, low: 85, break: 80 }` per target, but only
-  nightly.
+  `thresholds: { high: 95, low: 85, break: 80 }` per target (server-auth:
+  break 55), but only nightly.
 
 ## Verification
 
@@ -326,10 +377,9 @@ After implementation:
    `docker-compose.test.yml`.
 8. `pnpm stryker:crypto` (or any of the four targets) — mutation score
    ≥ 85 on configured paths.
-9. Push a commit with a validated live secret — Kingfisher fails the
-   `security.yml` run; pre-commit `gitleaks protect --staged` catches it
-   even earlier.
-10. Push a dep with a known high CVE — `pnpm audit` and OSV both fail.
+9. Push a commit with a secret — gitleaks fails the `security.yml` run; the
+   pre-commit `gitleaks git --pre-commit --staged` hook catches it even earlier.
+10. Push a dep with a known high CVE — `pnpm audit` fails.
 11. Manually replay a captured authenticated request after 6 min — server
     returns 401 (proves integration test reflects reality).
 
@@ -358,5 +408,5 @@ Layers 1 and 2 already exist. The remaining work splits into a **slim-down** pas
 8. Playwright E2E + `docker-compose.test.yml` (Layer 4).
 9. Property-based & fuzz expansion (Layer 5).
 10. Stryker nightly (Layer 6).
-11. Supply-chain & static security (Kingfisher + Semgrep + OSV; CodeQL disabled on private repos) (Layer 7).
+11. Supply-chain & static security (audit + gitleaks + Semgrep) (Layer 7).
 12. DB constraint tests (Layer 8).

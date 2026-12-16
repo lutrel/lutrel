@@ -141,10 +141,10 @@ Rules:
   one wins). Picked in Settings → Appearance (`AccentPicker`, `ThemeProvider`'s `accent`, per device next to the theme,
   `ACCENT_STORAGE_KEY`; `applyStoredAccent` in `main.tsx` sets it before React renders). List: `@repo/ui-shared`
   `ACCENT_PRESETS`. Accent as text is `text-primary-text`, never `text-primary` (that's the fill: buttons, the TOTP
-  ring). Meaning colors (strength, warnings, destructive) never take the accent. The light field is for auth screens
-  only: unlocked shells call `useFlatGround` (`@repo/ui/hooks/use-flat-ground`, `data-ground="flat"` on `<html>`), which
-  gives the flat ground and turns `glass` / `glass-popover` solid without blur. The logo (`BrandMark`) is a `bg-primary`
-  tile, so it follows the accent (auth screens too).
+  ring). Meaning colors (strength, warnings, destructive) never take the accent. Auth screens and
+  unlocked shells call `useFlatGround` (`@repo/ui/hooks/use-flat-ground`, `data-ground="flat"` on `<html>`), which
+  gives the flat ground and turns `glass` / `glass-popover` solid without blur. Auth forms sit straight on it
+  (`Card variant="plain"`). The logo (`BrandMark`) is the app icon, the same in every theme and accent.
 - **Full-height phone layouts use `dvh`, never `100vh` / `min-h-screen`**: on iOS Safari `vh` is the large viewport
   (toolbar hidden), so a `min-h-screen` box makes every page scroll by the toolbar's height (`#root` in `index.html`
   too).
@@ -153,12 +153,10 @@ Rules:
   floating page-bar buttons use `size="icon-xl"` / `"lg"`. Bottom-dock FABs stay `fab` (56px). The bars'
   sticky-title math (`MobileVault` `--list-top`, `MobileListTitle`, `MobileRecordPage` h1) assumes 48px.
 
-## Demo build
+## Demo
 
-`VITE_DEMO_MODE=true` (`.env.production`, `Dockerfile.web`'s default; `docker-compose.test.yml` builds with `false`)
-makes the public demo: `features/demo` (`isDemoBuild`, `isDemoMode`, `useDemoMode`; always check `isDemoMode()`, never
-the env var). `passmgr:demo-override` in `localStorage`, toggled by 7 taps on the welcome or unlock page, turns it off
-in that browser. Run it locally: `.claude/launch.json` `web-demo` (port 5179). Flow:
+`/demo` (`features/auth/DemoPage`) opens the device's demo vault or starts one, on every build; there is no demo
+build or mode. `features/demo` holds what a demo profile shows in the app (`DemoVaultNotice`). Flow:
 `docs/architecture/local-vaults.md`.
 
 ## E2E tests
@@ -175,6 +173,10 @@ the sidebar, sync status), `e2e/helpers/a11y.ts` (`expectAccessible`: axe, WCAG 
 called inside existing flows, not a spec of its own). The styled `Link` from `@repo/ui` has role `button`; plain wouter
 links stay `link`. Every context runs with reduced motion (`playwright.config.ts`, the device fixtures too): no
 sidebar collapse transition or sync spin. Sheet, dialog and menu animations ignore it: let them settle before measuring.
+Only `cross-origin-isolation.e2e.ts` also runs in WebKit (`webkit` project; `pnpm --filter web e2e:install` installs
+it): Safari keeps vaults on disk only with COEP `require-corp`. Its vault test launches a persistent context: WebKit
+gives Playwright's ephemeral contexts no OPFS, so a vault there always stays in memory. Linux WebKit (CI) has none
+even then, so that test is skipped there and only runs on macOS.
 
 ## Web served-code trust
 
@@ -185,6 +187,14 @@ with `integrity`, all or nothing), then `SHA256SUMS` of `dist`. `release.yml` at
 (files, SPA fallback routes, CSP / COOP / COEP), hourly and after each deploy (`.github/workflows/web-served-code.yml`;
 its exit codes tell mismatch, unreachable and error apart, `EXIT_CODES`, pinned by its test).
 What it does and doesn't protect against: `docs/security/web-served-code-trust.md`.
+The desktop app bundles this build (apps/desktop/CLAUDE.md): `lib/desktop-shell.ts` swaps WebAuthn for Touch ID
+(`desktopTouchId`, Settings → Security `TouchIdSetting`) and turns off the service worker there, locks on
+`DESKTOP_LOCK_EVENT` (`VaultLock`) and keeps the session in the OS keychain
+(`installDesktopShell`, restored by `app/SessionRestore.tsx`; `useLockVault` drops it). Its quick access panel is
+a page of its own in its own window (`app/QuickAccessApp.tsx`, picked by `main.tsx`, and `features/quick-access`):
+apps/desktop/CLAUDE.md, Quick access; pairing the browser
+extension (`app/DesktopExtensionPairing.tsx`, Settings → Security `BrowserExtensionsSetting`) is
+`docs/architecture/native-messaging.md`, Pairing.
 
 Updates (`src/register-sw.ts`): navigations are served cache-first, so a release found during a visit installs in the
 background and is offered by a "New version available" toast (Reload locks the vault); never activated mid-session
@@ -201,8 +211,10 @@ a chunk is loaded whole, so a tiny shared export (an error class) in a module ne
 (treemap at `apps/web/stats.html`). CSS goes through `@tailwindcss/vite` (it rebases the `@fontsource` URLs; the
 PostCSS plugin didn't, and the fonts 404ed). `vite-plugin-preload-fonts.ts` preloads the two latin fonts. Serving:
 `Caddyfile` sends the `.br` / `.gz` copies `scripts/precompress.ts` writes in `Dockerfile.web` (`encode` for the rest,
-static files only), and a missing `/assets/*` is a 404, never `index.html`. `verify:deployment` fetches every file in
-each encoding, so a tampered precompressed copy fails it too.
+static files only), and a missing `/assets/*` is a 404, never `index.html`. It sends COEP `require-corp` (the Vite dev
+server too): WebKit has no `credentialless`, and without isolation sqlocal keeps every database in memory. So every
+subresource is same-origin; website icons come through `/icons/<host>.ico` (`docs/architecture/records.md`).
+`verify:deployment` fetches every file in each encoding, so a tampered precompressed copy fails it too.
 
 ## Preferences
 
@@ -216,8 +228,9 @@ values pass); the theme is parsed by `@repo/ui-shared` `parseThemePreference`.
 
 - Shared logic lives in `packages/client/src/errors`: `userMessage` (tRPC error code → fixed text, never the
   error's own message), `describeError` (message + short error ID + copyable details: ID, version, platform,
-  error name, code, stack frames; **no message text, no record data**) and `logError` / `logWarning`. Never call
-  `console.*` directly (a test enforces it): production logs only the error's name, messages can hold secrets.
+  error name, code, stack frames; **no message text, no record data**) and, from `@repo/util` (not `@repo/client`),
+  `logError` / `logWarning`. Never call `console.*` directly (a test enforces it): production logs only the
+  error's name, messages can hold secrets.
 - `RouteErrorBoundary` (`components/`) wraps the auth, settings and record route groups in `app/routes.tsx`, and the
   `Switch` inside the record and settings layouts. A crash shows the fallback in that view only; navigating clears it.
   `App.tsx` keeps the outermost boundary (`ErrorFallback`, reload only).
@@ -227,3 +240,5 @@ values pass); the theme is parsed by `@repo/ui-shared` `parseThemePreference`.
   server counter by kind / area / platform / release only, nothing from the error. `ClientErrorReporter` (in
   `App.tsx`, inside the providers) arms it while an account session is attached. A new `RouteErrorBoundary` needs
   its `area`. Details and limits: `docs/ops/monitoring.md`, "Client crashes".
+- Error reports (opt-in, ADR 0003): the same call captures an allowlisted report (`captureErrorReport`); toggle and
+  unsent list in Settings → Security (`ErrorReportsSettings`).

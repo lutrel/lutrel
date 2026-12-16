@@ -201,8 +201,20 @@ function detailField(
   return spec;
 }
 
+/** Two to a row: the fields of a type without inputs (`fixedFields`), which has no form rows to follow. */
+function pairedRows(fields: Map<string, FieldSpec>, record: RecordData, now: Date) {
+  const rows: DetailFieldSpec[][] = [];
+  [...fields.values()].forEach((field, i) => {
+    const spec = detailField(field, undefined, record, now);
+    if (i % 2 === 0) rows.push([spec]);
+    else rows.at(-1)?.push(spec);
+  });
+  return rows;
+}
+
 /** The rows of a type's own section: the form's rows, empty fields left out. */
 function fieldRows(record: RecordData, fields: Map<string, FieldSpec>, now: Date) {
+  if (RECORD_FORM_LAYOUT[record.type].fixedFields) return pairedRows(fields, record, now);
   // A hidden network is a hint on its security or name, a row of its own only without either.
   const hiddenHintOn = ["security", "ssid"].find((key) => fields.has(key) && fields.has("hidden"));
   const forms = (RECORD_FORM_FIELDS[record.type] as readonly FormFieldSpec[]).filter(

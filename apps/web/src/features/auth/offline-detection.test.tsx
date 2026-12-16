@@ -29,10 +29,14 @@ describe("SessionProvider offline detection", () => {
     renderSession();
     expect(screen.getByText("online")).toBeInTheDocument();
 
-    act(() => window.dispatchEvent(new Event("offline")));
+    act(() => {
+      window.dispatchEvent(new Event("offline"));
+    });
     expect(screen.getByText("offline")).toBeInTheDocument();
 
-    act(() => window.dispatchEvent(new Event("online")));
+    act(() => {
+      window.dispatchEvent(new Event("online"));
+    });
     expect(screen.getByText("online")).toBeInTheDocument();
   });
 });

@@ -63,7 +63,7 @@ export function useDiscardGuard({
       setPendingClose(() => () => setHeld(false));
     }
     closing.current = false;
-  });
+  }, [routeOpen, shown, isDirty]);
 
   const ask = (action: () => void) => {
     if (isDirty()) setPendingClose(() => action);

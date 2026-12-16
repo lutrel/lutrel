@@ -55,7 +55,7 @@ const DESCRIPTIONS: Record<TwoFactorAction, string> = {
 const groupSecret = (secret: string) => secret.match(/.{1,4}/g)?.join(" ") ?? secret;
 
 const codesText = (codes: string[]) =>
-  `passmgr two-factor backup codes\nEach code works once.\n\n${codes.join("\n")}\n`;
+  `Lutrel two-factor backup codes\nEach code works once.\n\n${codes.join("\n")}\n`;
 
 function EnrollmentQr({ uri }: { uri: string }) {
   const qr = useMemo(() => qrCodePath(uri), [uri]);

@@ -94,6 +94,15 @@ describe("copyToClipboard", () => {
     expect(board.text).toBe("");
   });
 
+  it("clears through the platform's own clear where it has one", async () => {
+    const write = vi.fn(async (_text: string) => undefined);
+    const clear = vi.fn(async () => undefined);
+    await copyToClipboard({ write, clear }, "hunter2", 15);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(clear).toHaveBeenCalledOnce();
+    expect(write).toHaveBeenCalledExactlyOnceWith("hunter2");
+  });
+
   it("restarts the delay on a fresh copy", async () => {
     const board = fakeClipboard();
     await copyToClipboard(board.clipboard, "first", 15);

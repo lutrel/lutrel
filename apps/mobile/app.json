@@ -1,26 +1,26 @@
 {
   "expo": {
-    "name": "Passmgr",
-    "slug": "passmgr",
+    "name": "Lutrel",
+    "slug": "lutrel",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "passmgr",
+    "scheme": "lutrel",
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.bastipnt.passmgr",
-      "appleTeamId": "PFU6ZCQ336"
+      "bundleIdentifier": "com.lutrel.pass",
+      "appleTeamId": "PFU6ZCQ336",
+      "associatedDomains": ["webcredentials:pass.lutrel.com", "applinks:pass.lutrel.com"]
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#FDBA74",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
-        "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.bastipnt.passmgr"
+      "package": "com.lutrel.pass"
     },
     "web": {
       "output": "static",
@@ -55,7 +55,7 @@
         "expo-secure-store",
         {
           "configureAndroidBackup": false,
-          "faceIDPermission": "Allow Passmgr to unlock your vault with Face ID."
+          "faceIDPermission": "Allow Lutrel to unlock your vault with Face ID."
         }
       ],
       "./plugins/with-android-backup",

@@ -1,4 +1,5 @@
 import {
+  CREATABLE_RECORD_TYPES,
   duplicateValues,
   newLoginValues,
   RECORD_TYPE_LABELS,
@@ -10,12 +11,7 @@ import {
   userMessage,
   useTargetVault,
 } from "@repo/client";
-import {
-  type DecryptedRecord,
-  RECORD_TYPES,
-  type RecordFormValues,
-  type RecordType,
-} from "@repo/schema";
+import type { DecryptedRecord, RecordFormValues, RecordType } from "@repo/schema";
 import { OptionList, SettingsSection, toast } from "@repo/ui-native";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { ScrollView, View } from "react-native";
@@ -34,7 +30,7 @@ export default function NewRecordScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ type?: string; website?: string; duplicate?: string }>();
   if (params.duplicate) return <DuplicateRecordForm recordId={params.duplicate} />;
-  const type = RECORD_TYPES.find((option) => option === params.type);
+  const type = CREATABLE_RECORD_TYPES.find((option) => option === params.type);
   const website = params.website ? sharedWebsite(params.website) : undefined;
 
   if (!type) {
@@ -51,8 +47,8 @@ export default function NewRecordScreen() {
 
 function DuplicateRecordForm({ recordId }: { recordId: string }) {
   const router = useRouter();
-  const record = useDuplicateSource(recordId, () => {
-    toast.error("This item is no longer available");
+  const record = useDuplicateSource(recordId, (message) => {
+    toast.error(message);
     if (router.canGoBack()) router.back();
     else router.replace(recordPaths.index);
   });

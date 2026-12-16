@@ -8,6 +8,7 @@ function getAbsolutePath(value: string) {
 }
 
 export default defineMain({
+  staticDirs: ["../../../apps/web/public"],
   stories: ["../src/stories/**/*.mdx", "../src/**/*.stories.@(js|jsx|mjs|ts|tsx)"],
   addons: [
     getAbsolutePath("@chromatic-com/storybook"),

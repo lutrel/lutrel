@@ -1,7 +1,7 @@
 import UIKit
 import UniformTypeIdentifiers
 
-/// Hands what was shared (a page URL, or text) to the app as `passmgr://share?text=…`,
+/// Hands what was shared (a page URL, or text) to the app as `lutrel://share?text=…`,
 /// where the website goes into a new login. Nothing is stored here: the vault may be locked.
 final class ShareViewController: UIViewController {
   override func viewDidAppear(_ animated: Bool) {
@@ -37,7 +37,7 @@ final class ShareViewController: UIViewController {
     guard let value = String(text.prefix(2048)).addingPercentEncoding(withAllowedCharacters: allowed) else {
       return nil
     }
-    return URL(string: "passmgr://share?text=\(value)")
+    return URL(string: "lutrel://share?text=\(value)")
   }
 
   // `UIApplication.open` is unavailable to extensions at compile time, but the app object is

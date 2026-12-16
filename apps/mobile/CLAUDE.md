@@ -24,8 +24,8 @@ compile in the Metro transform via `withUniwindConfig` (`apps/mobile/metro.confi
 - Read tokens in JS via `useCSSVariable(name)` (in components) or
   `Uniwind.getCSSVariable(name)` (outside). Wrap non-core third-party components with
   `withUniwind` to give them `className`; reanimated's view is wrapped once, `AnimatedView` (`@repo/ui-native`).
-- **Look = web at phone width.** Screens wrap in `Screen` (`@repo/ui-native`; flat ground, `field` on auth
-  renders the `LightField` blob backdrop). Stack `contentStyle`: pages `bg-edge-tint`,
+- **Look = web at phone width.** Screens wrap in `Screen` (`@repo/ui-native`; flat ground).
+  Stack `contentStyle`: pages `bg-edge-tint`,
   formSheets `bg-popover`. Lists and field groups are flush (`Section` / `SectionGroup`,
   `RecordListItem`, `RecordDetailsItem` — whole row copies), not boxed cards. Prefer native chrome:
   header bar items and `SegmentedControl` (SwiftUI picker). No bottom `Stack.Toolbar`: it collides with
@@ -90,7 +90,7 @@ Mobile autofill (iOS credential provider extension + Android `AutofillService`):
 unlocked tree) writes the open profile's `autofillEntries` (logins with a password) through `@repo/store`
 `writeAutofillEntries` while the OS has the app's autofill on (`autofillState`), else drops them; sign out, `signedOut`
 and profile removal drop them too (as does `forgetQuickUnlock`), a lock keeps them. Writes and clears of one profile run
-in order. Native side `apps/mobile/modules/autofill` (Expo module, `PassmgrAutofill`): encrypts to a biometric-gated
+in order. Native side `apps/mobile/modules/autofill` (Expo module, `LutrelAutofill`): encrypts to a biometric-gated
 device key (iOS Secure Enclave ECIES, Android Keystore RSA + AES-GCM), so writes never prompt and only the extension /
 `AutofillAuthActivity` reads them after a biometric match (the app reads only pending logins, see below). iOS extension
 `apps/mobile/targets/autofill` (`@bacons/apple-targets`; `AutofillVault.swift` is a symlink to the module's), groups
@@ -99,7 +99,7 @@ and opens the OS setting. "Create login" (Proton-style, both platforms native, n
 iOS extension's list always ends with "Create login for <host>" (SwiftUI form, generated password from the profile's
 generator defaults sent along in the entries payload, "Create & AutoFill"); Android's fill list ends with the same row
 (`AutofillCreateActivity`), and `SaveInfo` (login + sign-up forms, `FLAG_DELAY_SAVE` for multi-step) offers "Save to
-Passmgr?" into the same form. The login fills at once and is written encrypted to the autofill device key as a pending
+Lutrel?" into the same form. The login fills at once and is written encrypted to the autofill device key as a pending
 login; `useAutofillSync` imports them on the next foreground unlock (`importPendingAutofillLogins`, biometric prompt,
 personal vault, id kept so a repeat skips it) and deletes them. iOS also declares `ProvidesTextToInsert` (AutoFill
 context menu: inserts a username or password; "Create login" there asks for the website, the menu doesn't say, and
@@ -109,14 +109,15 @@ inserts the password).
 
 Mobile share ("save login from other apps"): the iOS share extension (`apps/mobile/targets/share`, no app group, nothing
 stored; needs `expo prebuild --clean`) and Android's `ShareActivity` (`apps/mobile/modules/share`, `ACTION_SEND` text)
-only open `passmgr://share?text=…`. `src/app/+native-intent.tsx` makes it `recordPaths.createLogin(sharedWebsite(text))`
+only open `lutrel://share?text=…`. `src/app/+native-intent.tsx` makes it `recordPaths.createLogin(sharedWebsite(text))`
 (new login, website + host title; `@repo/client` `records/shared-login.ts`); while locked `routeSharedLogin` sends it
 home and holds it until the unlocked tree mounts (`useOpenSharedLogin`).
 
 ## Error handling
 
 Shared logic is in `packages/client/src/errors` (see `apps/web/CLAUDE.md`, "Error handling"): `userMessage`,
-`describeError`, `logError`. Never call `console.*` directly, never render `error.message`.
+`describeError`; `logError` comes from `@repo/util`,
+not `@repo/client`. Never call `console.*` directly, never render `error.message`.
 
 - Route boundaries are expo-router's: route files and layouts re-export
   `RouteErrorFallback as ErrorBoundary` (`src/components/RouteErrorFallback.tsx`). Add the re-export to a new
@@ -127,3 +128,5 @@ Shared logic is in `packages/client/src/errors` (see `apps/web/CLAUDE.md`, "Erro
 - Crash counts: the fallback calls `reportNativeError` (server counter by kind / area / platform / release, nothing
   from the error); `routeErrorFallback(area)` takes the area. `ClientErrorReporter` sits in the root layout inside the
   providers. See `docs/ops/monitoring.md`, "Client crashes".
+- Error reports (opt-in, ADR 0003): `reportNativeError` also captures one; the root layout keeps its route current
+  (`setErrorRoute`). Toggle in Settings → General (`ErrorReportsSection`).

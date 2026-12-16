@@ -1,11 +1,16 @@
-import { x25519 } from "@noble/curves/ed25519.js";
+import { ed25519, x25519 } from "@noble/curves/ed25519.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { concatBytes } from "@noble/hashes/utils.js";
 import { fromString, toBase64 } from "@repo/util";
 import { hkdf } from "./hash";
 import { genKey, wipe } from "./util/secrets-utils";
 
-const CHALLENGE_DOMAIN = fromString("passmgr/device-login/v1");
+const CHALLENGE_DOMAIN = fromString("lutrel/device-login/v1");
+const DESKTOP_SIGNATURE_DOMAIN = fromString("lutrel/desktop-device-login/v1");
+// DER prefix of an Ed25519 SubjectPublicKeyInfo (RFC 8410); the 32-byte key follows.
+const ED25519_SPKI_PREFIX = Uint8Array.from([
+  0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
+]);
 
 /** An ephemeral X25519 key pair for one device login. */
 export function generateDeviceLoginKeyPair(): { privateKey: Uint8Array; publicKey: Uint8Array } {
@@ -56,4 +61,30 @@ export async function deviceSessionKey(
   } finally {
     wipe(key);
   }
+}
+
+/**
+ * What the desktop app's device key signs for a device login: the challenge under a purpose tag
+ * of its own, so its signatures never pass for anything else (ADR 0004).
+ */
+export function desktopDeviceLoginMessage(challenge: Uint8Array): Uint8Array {
+  return concatBytes(DESKTOP_SIGNATURE_DOMAIN, challenge);
+}
+
+/**
+ * The desktop app's device key (an Ed25519 secret key), derived from its Touch ID secret: it
+ * exists only while that keychain item does, so a change of the enrolled fingers ends it too.
+ */
+export async function desktopDeviceKey(touchIdSecret: Uint8Array): Promise<Uint8Array> {
+  return await hkdf(touchIdSecret, "desktopDeviceKey");
+}
+
+/** The device key's public half as the server stores a device credential: SPKI DER, base64. */
+export function desktopDevicePublicKey(deviceKey: Uint8Array): string {
+  return toBase64(concatBytes(ED25519_SPKI_PREFIX, ed25519.getPublicKey(deviceKey)));
+}
+
+/** The device login's proof from the desktop app: an Ed25519 signature (base64) over the challenge. */
+export function signDesktopDeviceLogin(deviceKey: Uint8Array, challenge: Uint8Array): string {
+  return toBase64(ed25519.sign(desktopDeviceLoginMessage(challenge), deviceKey));
 }

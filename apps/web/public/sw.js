@@ -4,7 +4,7 @@
 // SRI hash) and version; in dev it stays empty (the SW is only registered in production).
 const MANIFEST = self.__PRECACHE_MANIFEST__ ?? { version: "dev", files: {} };
 
-const CACHE_PREFIX = "pass-mgr-";
+const CACHE_PREFIX = "lutrel-";
 const CACHE_NAME = `${CACHE_PREFIX}${MANIFEST.version}`;
 const INDEX_URL = new URL("index.html", self.registration.scope).href;
 const PRECACHED = new Map(

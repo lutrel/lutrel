@@ -1,12 +1,20 @@
 import { generateKeyPairSync } from "node:crypto";
-import { COSE_ALG } from "@repo/schema";
+import { desktopDeviceKey, desktopDevicePublicKey, signDesktopDeviceLogin } from "@repo/crypto";
+import { COSE_ALG, DESKTOP_KEY_ALG } from "@repo/schema";
 import { fromBase64 } from "@repo/util";
 import { describe, expect, it } from "vitest";
 import { fakeAuthenticator } from "../../test/setup/fake-authenticator";
-import { credentialKey, verifyAssertion } from "./webauthn";
+import { credentialKey, verifyAssertion, verifyDeviceProof } from "./webauthn";
 
 const challenge = new Uint8Array(32).fill(7);
-const allowedOrigins = new Set(["http://localhost:8080", "https://vault.example.com"]);
+const CHROME = `chrome-extension://${"a".repeat(32)}`;
+const FIREFOX = `moz-extension://${"p".repeat(64)}`;
+const origins = new Map([
+  ["http://localhost:8080", "localhost"],
+  ["https://vault.example.com", "vault.example.com"],
+  [CHROME, "vault.example.com"],
+  [FIREFOX, "vault.example.com"],
+]);
 
 function check(
   authenticator: ReturnType<typeof fakeAuthenticator>,
@@ -24,7 +32,7 @@ function check(
       algorithm: authenticator.algorithm,
       signCount,
     },
-    { challenge: expected, allowedOrigins },
+    { challenge: expected, origins },
   );
 }
 
@@ -62,6 +70,32 @@ describe("verifyAssertion", () => {
     const authenticator = fakeAuthenticator();
     const assertion = authenticator.assert(challenge, { rpId: "vault.example.com" });
     expect(check(authenticator, assertion)).toEqual({ ok: false, reason: "rp_id" });
+  });
+
+  it.each([CHROME, FIREFOX])(
+    "accepts the extension origin %s with the configured rpId, the web app's host",
+    (origin) => {
+      const authenticator = fakeAuthenticator();
+      const assertion = authenticator.assert(challenge, { origin, rpId: "vault.example.com" });
+      expect(check(authenticator, assertion)).toEqual({ ok: true, signCount: 1 });
+    },
+  );
+
+  it("takes the rpId from the configuration, never from the origin's host", () => {
+    const authenticator = fakeAuthenticator();
+    const own = authenticator.assert(challenge, { origin: CHROME, rpId: "a".repeat(32) });
+    expect(check(authenticator, own)).toEqual({ ok: false, reason: "rp_id" });
+    const local = authenticator.assert(challenge, { origin: CHROME, rpId: "localhost" });
+    expect(check(authenticator, local)).toEqual({ ok: false, reason: "rp_id" });
+  });
+
+  it("refuses an extension origin that isn't configured", () => {
+    const authenticator = fakeAuthenticator();
+    const assertion = authenticator.assert(challenge, {
+      origin: `chrome-extension://${"b".repeat(32)}`,
+      rpId: "vault.example.com",
+    });
+    expect(check(authenticator, assertion)).toEqual({ ok: false, reason: "origin" });
   });
 
   it("requires user verification", () => {
@@ -107,5 +141,96 @@ describe("credentialKey", () => {
     expect(
       credentialKey(new Uint8Array(short.export({ format: "der", type: "spki" })), COSE_ALG.RS256),
     ).toBeUndefined();
+  });
+});
+
+describe("verifyDeviceProof", () => {
+  async function desktopKey(seed = 9) {
+    const key = await desktopDeviceKey(new Uint8Array(32).fill(seed));
+    const credential = {
+      publicKey: fromBase64(desktopDevicePublicKey(key)),
+      algorithm: DESKTOP_KEY_ALG,
+      signCount: 0,
+    };
+    return { key, credential };
+  }
+
+  it("accepts the desktop device key's signature over the challenge", async () => {
+    const { key, credential } = await desktopKey();
+    const signature = fromBase64(signDesktopDeviceLogin(key, challenge));
+    expect(verifyDeviceProof({ signature }, credential, { challenge, origins })).toEqual({
+      ok: true,
+      signCount: 0,
+    });
+  });
+
+  it("refuses the desktop key's signature over another challenge or by another key", async () => {
+    const { key, credential } = await desktopKey();
+    const other = await desktopKey(8);
+    const wrongChallenge = fromBase64(signDesktopDeviceLogin(key, new Uint8Array(32).fill(8)));
+    const wrongKey = fromBase64(signDesktopDeviceLogin(other.key, challenge));
+    for (const signature of [wrongChallenge, wrongKey, new Uint8Array(64)])
+      expect(verifyDeviceProof({ signature }, credential, { challenge, origins })).toEqual({
+        ok: false,
+        reason: "signature",
+      });
+  });
+
+  it("refuses a WebAuthn envelope for a desktop key: its holder can sign any bytes", async () => {
+    const { key, credential } = await desktopKey();
+    const proof = {
+      authenticatorData: new Uint8Array(37),
+      clientDataJSON: new Uint8Array(2),
+      signature: fromBase64(signDesktopDeviceLogin(key, challenge)),
+    };
+    expect(verifyDeviceProof(proof, credential, { challenge, origins })).toEqual({
+      ok: false,
+      reason: "assertion",
+    });
+    expect(verifyAssertion(proof, credential, { challenge, origins })).toEqual({
+      ok: false,
+      reason: "key",
+    });
+  });
+
+  it("refuses a bare signature for a WebAuthn credential", () => {
+    const authenticator = fakeAuthenticator("ed25519");
+    const { signature } = authenticator.assert(challenge);
+    const credential = {
+      publicKey: fromBase64(authenticator.publicKey),
+      algorithm: authenticator.algorithm,
+      signCount: 0,
+    };
+    expect(
+      verifyDeviceProof({ signature: fromBase64(signature) }, credential, { challenge, origins }),
+    ).toEqual({ ok: false, reason: "assertion" });
+  });
+
+  it("passes a WebAuthn credential's assertion on to verifyAssertion", () => {
+    const authenticator = fakeAuthenticator();
+    const assertion = authenticator.assert(challenge);
+    const proof = {
+      authenticatorData: fromBase64(assertion.authenticatorData),
+      clientDataJSON: fromBase64(assertion.clientDataJSON),
+      signature: fromBase64(assertion.signature),
+    };
+    const credential = {
+      publicKey: fromBase64(authenticator.publicKey),
+      algorithm: authenticator.algorithm,
+      signCount: 0,
+    };
+    expect(verifyDeviceProof(proof, credential, { challenge, origins })).toEqual({
+      ok: true,
+      signCount: 1,
+    });
+  });
+});
+
+describe("credentialKey, desktop device key", () => {
+  it("takes an Ed25519 key only", async () => {
+    const key = await desktopDeviceKey(new Uint8Array(32).fill(9));
+    expect(credentialKey(fromBase64(desktopDevicePublicKey(key)), DESKTOP_KEY_ALG)).toBeDefined();
+    const ec = fakeAuthenticator("ec");
+    expect(credentialKey(fromBase64(ec.publicKey), DESKTOP_KEY_ALG)).toBeUndefined();
   });
 });

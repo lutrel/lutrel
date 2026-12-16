@@ -2,7 +2,7 @@ import { Note } from "@repo/ui/components/Note";
 import { LogOutIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
-const SIGNED_OUT_KEY = "passmgr:signed-out";
+const SIGNED_OUT_KEY = "lutrel:signed-out";
 
 export const SIGNED_OUT_MESSAGE =
   "You were signed out from another device. Changes that hadn't synced stay on this device and sync after you sign in again.";

@@ -8,6 +8,9 @@ pre-commit:
     gitleaks:
       tags: security audit
       run: gitleaks git --pre-commit --staged --no-banner --redact -v
+    old-name:
+      tags: style
+      run: pnpm lint:old-name
     format:
       tags: style
       glob: "*.{ts,tsx,js,jsx,mjs,cjs,json,jsonc,css}"

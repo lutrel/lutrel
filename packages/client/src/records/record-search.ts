@@ -38,11 +38,15 @@ export type RecordMatch =
   | { record: DecryptedRecord; field: "subtitle"; subtitle: string }
   | { record: DecryptedRecord; field: "tag"; tag: string };
 
-// A login's subtitle is its username when it has one, which would hide the email.
+// A login's subtitle is its username when it has one, which would hide the email; a passkey's is its site.
 function searchedSubtitles(record: DecryptedRecord): string[] {
   const subtitle = getRecordSubtitle(record);
-  const email = isRecordType(record, "login") ? record.email : undefined;
-  return [subtitle, email !== subtitle ? email : undefined].filter(
+  const other = isRecordType(record, "login")
+    ? record.email
+    : isRecordType(record, "passkey")
+      ? record.userName
+      : undefined;
+  return [subtitle, other !== subtitle ? other : undefined].filter(
     (value): value is string => !!value,
   );
 }

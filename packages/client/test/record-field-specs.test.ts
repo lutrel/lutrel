@@ -18,7 +18,43 @@ function summary(record: RecordData, options?: { includeTitle?: boolean }) {
   }));
 }
 
+const passkey: RecordData = {
+  type: "passkey",
+  title: "GitHub",
+  rpId: "github.com",
+  credentialId: "q0VTn8kq3vL0Yb2dE5xwRg",
+  userHandle: "dXNlci0x",
+  userName: "octo",
+  displayName: "Octo Cat",
+  privateKey: "fake-passkey-private-key",
+  signCount: 7,
+  credentialCreatedAt: "2026-09-14T08:12:00.000Z",
+  lastUsedAt: "2026-12-01T19:40:00.000Z",
+};
+
+const day = (iso: string) =>
+  new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+
 describe("getRecordFieldSpecs", () => {
+  it("lists a passkey's site, username and days, never its private key", () => {
+    expect(summary(passkey)).toEqual([
+      { key: "rpId", group: "fields", kind: "text", value: "github.com" },
+      { key: "userName", group: "fields", kind: "text", value: "octo" },
+      {
+        key: "credentialCreatedAt",
+        group: "fields",
+        kind: "text",
+        value: day("2026-09-14T08:12:00.000Z"),
+      },
+      { key: "lastUsedAt", group: "fields", kind: "text", value: day("2026-12-01T19:40:00.000Z") },
+    ]);
+  });
+
+  it("leaves out a passkey date that isn't one", () => {
+    const record: RecordData = { type: "passkey", title: "x", lastUsedAt: "never" };
+    expect(summary(record)).toEqual([]);
+  });
+
   it("lists a login's fields in render order, username and password even when empty", () => {
     const record: RecordData = {
       type: "login",
@@ -93,6 +129,7 @@ describe("getRecordSubtitle", () => {
     ],
     ["a Wi-Fi's network name", { type: "wifi", title: "x", ssid: "FRITZ!Box" }, "FRITZ!Box"],
     ["nothing for a note", { type: "note", title: "x", note: "secret" }, undefined],
+    ["a passkey's site", { type: "passkey", title: "x", rpId: "github.com" }, "github.com"],
   ])("shows %s", (_label, record, expected) => {
     expect(getRecordSubtitle(record)).toBe(expected);
   });
@@ -153,6 +190,41 @@ describe("derived fields", () => {
 });
 
 describe("form helpers", () => {
+  it("saves a passkey's title, note and tags, keeping its credential and the rest as they were", () => {
+    const current: RecordData = {
+      ...passkey,
+      favorite: true,
+      note: "old",
+      tags: ["work"],
+      customFields: [{ type: "text", title: "Recovery", value: "x" }],
+    };
+
+    expect(recordFromForm("passkey", { title: "GitHub work", tags: [] }, current)).toEqual({
+      ...passkey,
+      title: "GitHub work",
+      favorite: true,
+      importedFrom: undefined,
+      customFields: [{ type: "text", title: "Recovery", value: "x" }],
+    });
+  });
+
+  it("keeps where a passkey is stored out of its saved content", () => {
+    const stored = { ...passkey, schemaVersion: 1, recordId: "r1", vaultId: "v1", version: 3 };
+
+    expect(recordFromForm("passkey", { title: "x" }, stored as RecordData)).toEqual({
+      ...passkey,
+      title: "x",
+    });
+  });
+
+  it("fills a passkey's form with its title, note and tags only", () => {
+    expect(recordFormDefaults({ ...passkey, note: "n", tags: ["a"] })).toEqual({
+      title: "GitHub",
+      note: "n",
+      tags: ["a"],
+    });
+  });
+
   it("keeps the fields the form doesn't edit", () => {
     const current: RecordData = {
       type: "login",

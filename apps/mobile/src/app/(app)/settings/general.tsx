@@ -15,6 +15,7 @@ import {
 import { ACCENT_HINT, WEBSITE_ICONS_HINT } from "@repo/ui-shared";
 import { ScrollView, Text, View } from "react-native";
 import { ThemeSwitch } from "@/components/ThemeSwitch";
+import { ErrorReportsSection } from "@/features/settings/components/ErrorReportsSection";
 import { useAccentPreference } from "@/hooks/use-theme-preference";
 
 const sortOptions = (Object.keys(SORT_LABELS) as SortOption[]).map((value) => ({
@@ -57,6 +58,8 @@ export default function GeneralSettingsScreen() {
             onChange={setWebsiteIcons}
           />
         </SettingsSection>
+
+        <ErrorReportsSection />
 
         <SettingsSection flush title="Default sort order">
           <OptionList options={sortOptions} value={sort} onChange={setSort} />

@@ -1,6 +1,6 @@
 # @repo/util
 
-Small, generic utilities shared across the [passmgr](../../README.md) monorepo. No domain logic.
+Small, generic utilities shared across the [Lutrel](../../README.md) monorepo. No domain logic.
 
 ## Consumers
 

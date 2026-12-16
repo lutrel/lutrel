@@ -1,3 +1,4 @@
+import { DEVICE_NAME_MAX_LENGTH } from "@repo/crypto";
 import { TRPCError } from "@trpc/server";
 import type { FastifyRequest } from "fastify";
 
@@ -12,8 +13,6 @@ export function getHeaderSave(
 
   return extractedHeaders;
 }
-
-const DEVICE_NAME_MAX_LENGTH = 64;
 
 /**
  * The client's device label, cleaned for display: URI-decoded (header values

@@ -47,7 +47,7 @@ vi.mock("@repo/client", async () => {
     SessionContext,
     signInToAccount: (...args: unknown[]) => signInToAccount(...args),
     useSecondFactorRequest,
-    useServerHost: () => "passmgr.example",
+    useServerHost: () => "lutrel.example",
     useLogin: () => ({ loginUser: vi.fn() }),
     useUnlock: () => ({ unlock: vi.fn(), unlockLocal, unlockByEmail: vi.fn() }),
     useRecovery: () => ({

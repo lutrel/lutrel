@@ -26,6 +26,15 @@ describe("demoSeed", () => {
     expect(seed.some((r) => r.deletedDaysAgo !== undefined)).toBe(true);
   });
 
+  it("keeps a login's favorite and password history off the passkey of the same title", () => {
+    const passkeys = seed.filter((r) => r.versions[0].data.type === "passkey");
+    expect(passkeys.length).toBeGreaterThan(1);
+    for (const { versions } of passkeys) {
+      expect(versions).toHaveLength(1);
+      expect(versions[0].data.favorite).toBeUndefined();
+    }
+  });
+
   it("leaves the QA edge cases out", () => {
     const titles = new Set(seed.map((r) => r.versions.at(-1)!.data.title));
     for (const { title } of edgeCaseLoginRecords) expect(titles.has(title)).toBe(false);

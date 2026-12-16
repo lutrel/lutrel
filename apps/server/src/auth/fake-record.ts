@@ -35,6 +35,6 @@ export async function fakeRegistrationRecord(email: string): Promise<Registratio
   return RegistrationRecord.deserialize(opaqueConfig, [
     ...public_key,
     ...maskingKey,
-    ...new Array<number>(envelopeSize).fill(0),
+    ...new Uint8Array(envelopeSize),
   ]);
 }

@@ -1,6 +1,6 @@
 # @repo/schema
 
-Zod schemas shared between client and server for [passmgr](../../README.md). Single source of truth for any payload that crosses the network boundary.
+Zod schemas shared between client and server for [Lutrel](../../README.md). Single source of truth for any payload that crosses the network boundary.
 
 ## Consumers
 

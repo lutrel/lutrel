@@ -168,7 +168,7 @@ function MasterPasswordInput<T extends { masterPassword: string }>({
     <ControlledPasswordInput
       control={control}
       name={"masterPassword" as Path<T>}
-      label="passmgr password"
+      label="Lutrel password"
       autoComplete="current-password"
       leadingIcon={<LockIcon />}
     />

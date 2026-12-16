@@ -27,6 +27,7 @@ export * from "./src/hooks/use-duplicate-source";
 export * from "./src/hooks/use-email-verification";
 export * from "./src/hooks/use-emergency-kit";
 export * from "./src/hooks/use-enroll-biometric";
+export * from "./src/hooks/use-error-reports";
 export * from "./src/hooks/use-export";
 export * from "./src/hooks/use-generator-defaults";
 export * from "./src/hooks/use-import";
@@ -69,7 +70,12 @@ export * from "./src/hooks/use-website-icons";
 export * from "./src/import/foreign-import";
 export type { ParseXml, XmlElement } from "./src/import/keepass";
 export * from "./src/import/read-import-file";
-export type { SecondFactorPrompt } from "./src/login";
+export {
+  DeviceLoginRejectedError,
+  type PendingDeviceLogin,
+  type SecondFactorPrompt,
+  startDeviceLogin,
+} from "./src/login";
 export * from "./src/preferences/PreferencesStore";
 export * from "./src/preferences/preference-keys";
 export * from "./src/preferences/security-choices";
@@ -98,6 +104,7 @@ export * from "./src/providers/StoreProvider";
 export * from "./src/records/breach-check";
 export * from "./src/records/card";
 export * from "./src/records/diff-fields";
+export * from "./src/records/login-hosts";
 export * from "./src/records/merge-record";
 export * from "./src/records/pass-monitor";
 export * from "./src/records/password-health";
@@ -120,10 +127,11 @@ export * from "./src/records/wifi";
 export type { SyncStatus } from "./src/sync-manager";
 export * from "./src/sync-summary";
 export * from "./src/util/account-event-label";
+export * from "./src/util/biometric-authenticator";
 export * from "./src/util/decrypt-record";
 export * from "./src/util/device-name";
 export * from "./src/util/encrypt-record";
-export { endServerSession } from "./src/util/end-server-session";
+export { END_SERVER_SESSION_TIMEOUT_MS, endServerSession } from "./src/util/end-server-session";
 export { generateAuthHeaders } from "./src/util/headers";
 export { timed } from "./src/util/perf";
 export * from "./src/util/profile-label";

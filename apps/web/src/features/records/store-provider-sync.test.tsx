@@ -50,7 +50,7 @@ const entry: ProfileEntry = {
   email: "alice@example.com",
   userId: "u-1",
   name: null,
-  databaseName: "pass-mgr-p-1",
+  databaseName: "lutrel-p-1",
   createdAt: "2026-10-01T00:00:00.000Z",
   lastUsedAt: "2026-10-01T00:00:00.000Z",
   lastExportAt: null,

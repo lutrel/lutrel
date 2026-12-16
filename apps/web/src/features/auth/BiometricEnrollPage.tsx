@@ -1,4 +1,4 @@
-import { logError, useEnrollBiometric, useStore } from "@repo/client";
+import { useEnrollBiometric, useStore } from "@repo/client";
 import { Button } from "@repo/ui/components/Button";
 import {
   Card,
@@ -10,6 +10,7 @@ import {
 } from "@repo/ui/components/Card";
 import { FieldError } from "@repo/ui/components/Field";
 import { Spinner } from "@repo/ui/components/Spinner";
+import { logError } from "@repo/util";
 import { CheckIcon, FingerprintIcon } from "lucide-react";
 import { useState } from "react";
 import { useLocation } from "wouter";
@@ -48,8 +49,8 @@ export default function BiometricEnrollPage() {
   }
 
   return (
-    <section className="w-full max-w-md justify-self-center lg:col-span-2">
-      <Card variant="glass">
+    <section className="w-full max-w-sm">
+      <Card variant="plain">
         <PageMeta title="Biometric unlock" noindex />
         <CardHeader className="gap-3">
           <span className="grid size-14 place-items-center rounded-2xl bg-primary text-primary-foreground">

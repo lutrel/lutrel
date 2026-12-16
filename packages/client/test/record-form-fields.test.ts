@@ -1,6 +1,8 @@
 import { generateSshKeyPair, sshKeyFingerprint } from "@repo/crypto";
+import { RECORD_TYPES } from "@repo/schema";
 import { describe, expect, it } from "vitest";
 import {
+  CREATABLE_RECORD_TYPES,
   type FormFieldSpec,
   multilineSummary,
   noteSummary,
@@ -12,6 +14,12 @@ const spec = (key: string) =>
   (RECORD_FORM_FIELDS.ssh_key as readonly FormFieldSpec[])
     .concat(RECORD_FORM_FIELDS.api_key as readonly FormFieldSpec[])
     .find((field) => field.key === key) as FormFieldSpec;
+
+describe("CREATABLE_RECORD_TYPES", () => {
+  it("is every type but the passkey, which only the extension makes", () => {
+    expect(CREATABLE_RECORD_TYPES).toEqual(RECORD_TYPES.filter((type) => type !== "passkey"));
+  });
+});
 
 describe("noteSummary", () => {
   it("says 0 words when empty or blank", () => {

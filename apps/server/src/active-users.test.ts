@@ -12,7 +12,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("passmgr_active_users", () => {
+describe("lutrel_active_users", () => {
   it("exposes distinct active users per window", async () => {
     const registry = new Registry();
     registerActiveUsersGauge(registry);
@@ -21,8 +21,8 @@ describe("passmgr_active_users", () => {
     await redisUtils.recordActiveUser("alice");
 
     const text = await registry.metrics();
-    expect(text).toContain('passmgr_active_users{window="1d"} 2');
-    expect(text).toContain('passmgr_active_users{window="30d"} 2');
+    expect(text).toContain('lutrel_active_users{window="1d"} 2');
+    expect(text).toContain('lutrel_active_users{window="30d"} 2');
   });
 
   it("drops the series instead of failing the scrape when Redis errors", async () => {
@@ -32,7 +32,7 @@ describe("passmgr_active_users", () => {
     vi.spyOn(redisUtils, "countActiveUsers").mockRejectedValue(new Error("redis down"));
 
     const text = await registry.metrics();
-    expect(text).not.toMatch(/passmgr_active_users\{/);
+    expect(text).not.toMatch(/lutrel_active_users\{/);
     expect(onError).toHaveBeenCalledOnce();
   });
 });

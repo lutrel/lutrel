@@ -1,28 +1,20 @@
 import { cn } from "@repo/ui/lib/utils";
 
-const SHIELD_KEYHOLE =
-  "M12 2.6 19.6 5.5v5.9c0 4.8-3.2 8.8-7.6 10.1-4.4-1.3-7.6-5.3-7.6-10.1V5.5zM14.3 9.8a2.3 2.3 0 1 0-3.4 2l-.7 3.9h3.6l-.7-3.9a2.3 2.3 0 0 0 1.2-2z";
-
-/** White shield with a keyhole cut-out on a solid accent tile. Size via `className` (default 36px). */
-function BrandMark({ className, ...props }: React.ComponentProps<"span">) {
+/** The app icon, from the host app's `/favicon.svg`. Size via `className` (default 36px). */
+function BrandMark({ className, ...props }: Omit<React.ComponentProps<"img">, "src" | "alt">) {
   return (
-    <span
+    <img
       data-slot="brand-mark"
+      src="/favicon.svg"
+      alt=""
       aria-hidden
-      className={cn(
-        "grid size-9 shrink-0 place-items-center rounded-[30%] bg-primary text-primary-foreground",
-        className,
-      )}
+      className={cn("size-9 shrink-0", className)}
       {...props}
-    >
-      <svg viewBox="0 0 24 24" fill="currentColor" fillRule="evenodd" className="size-[74%]">
-        <path d={SHIELD_KEYHOLE} />
-      </svg>
-    </span>
+    />
   );
 }
 
-/** Brand mark plus the "passmgr" wordmark. */
+/** Brand mark plus the "Lutrel" wordmark. */
 function BrandLockup({ className, ...props }: React.ComponentProps<"span">) {
   return (
     <span
@@ -31,7 +23,7 @@ function BrandLockup({ className, ...props }: React.ComponentProps<"span">) {
       {...props}
     >
       <BrandMark />
-      <span className="font-bold font-display text-xl tracking-[-0.02em]">passmgr</span>
+      <span className="font-bold font-display text-xl tracking-[-0.02em]">Lutrel</span>
     </span>
   );
 }

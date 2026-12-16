@@ -1,7 +1,8 @@
-import { type ExportRecord, RECORD_TYPES } from "@repo/schema";
+import type { ExportRecord } from "@repo/schema";
 import { describe, expect, it } from "vitest";
 import { buildExportData, exportToCsv } from "../src/export/export-file";
 import { readImportFile } from "../src/import/read-import-file";
+import { CREATABLE_RECORD_TYPES } from "../src/records/record-form-fields";
 
 const VAULT = "11111111-1111-4111-8111-111111111111";
 const NOW = new Date("2026-10-08T12:00:00.000Z");
@@ -92,13 +93,13 @@ function importCsv(rows: ExportRecord[]) {
 }
 
 describe("import from the app's own CSV export", () => {
-  it("covers every record type in this test", () => {
-    expect(records.map((r) => r.type).sort()).toEqual([...RECORD_TYPES].sort());
+  it("covers every record type it imports in this test", () => {
+    expect(records.map((r) => r.type).sort()).toEqual([...CREATABLE_RECORD_TYPES].sort());
   });
 
   it("round-trips every record type as new records in one vault", () => {
     const { data, source, report, vaultId } = importCsv(records);
-    expect(source).toBe("passmgr");
+    expect(source).toBe("lutrel");
     expect(report.skipped).toEqual([]);
     expect(data.vaults).toHaveLength(1);
     expect(data.records).toHaveLength(records.length);
@@ -136,7 +137,7 @@ describe("import from the app's own CSV export", () => {
     expect(data.records[0]!.title).toBe("'quoted");
   });
 
-  it("skips a row of an unknown type", () => {
+  it("skips a row of a type it doesn't import (a passkey, made by the extension only)", () => {
     const csv = "vault,type,title\r\nPersonal,passkey,Thing\r\n";
     const contents = readImportFile(bytes(csv));
     if (contents.kind !== "foreign") throw new Error(contents.kind);

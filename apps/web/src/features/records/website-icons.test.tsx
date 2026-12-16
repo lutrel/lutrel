@@ -33,7 +33,7 @@ describe("website icons", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it("sends no host to DuckDuckGo unless the user opted in", () => {
+  it("sends no host anywhere unless the user opted in", () => {
     renderWithProviders(<WebsiteAvatar title="GitHub" websites={[{ value: "github.com" }]} />);
 
     expect(requested).toEqual([]);
@@ -43,9 +43,7 @@ describe("website icons", () => {
     enableWebsiteIcons();
     renderWithProviders(<WebsiteAvatar title="GitHub" websites={[{ value: "github.com" }]} />);
 
-    await waitFor(() =>
-      expect(requested).toEqual(["https://icons.duckduckgo.com/ip3/github.com.ico"]),
-    );
+    await waitFor(() => expect(requested).toEqual(["/icons/github.com.ico"]));
   });
 
   it("looks up a typed website only once the field is left", async () => {
@@ -56,9 +54,7 @@ describe("website icons", () => {
     expect(requested).toEqual([]);
 
     await userEvent.tab();
-    await waitFor(() =>
-      expect(requested).toEqual(["https://icons.duckduckgo.com/ip3/github.com.ico"]),
-    );
+    await waitFor(() => expect(requested).toEqual(["/icons/github.com.ico"]));
   });
 
   it("looks up a typed website on Enter", async () => {
@@ -66,8 +62,6 @@ describe("website icons", () => {
     renderWithProviders(<RecordForm type="login" onSubmit={vi.fn()} />);
 
     await userEvent.type(screen.getByPlaceholderText("example.com"), "github.com{Enter}");
-    await waitFor(() =>
-      expect(requested).toEqual(["https://icons.duckduckgo.com/ip3/github.com.ico"]),
-    );
+    await waitFor(() => expect(requested).toEqual(["/icons/github.com.ico"]));
   });
 });

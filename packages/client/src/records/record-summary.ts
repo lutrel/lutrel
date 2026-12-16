@@ -30,6 +30,8 @@ export function getRecordSubtitle(record: RecordData): string | undefined {
       return record.host || record.keyId || undefined;
     case "wifi":
       return record.ssid || undefined;
+    case "passkey":
+      return record.rpId || undefined;
     case "note":
     case "ssh_key":
       return undefined;

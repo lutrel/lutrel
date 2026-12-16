@@ -1,14 +1,23 @@
-import { type BiometricKeyMaterial, enrollBiometric, wipe } from "@repo/crypto";
+import { type BiometricKeyMaterial, type EnrolledBiometric, wipe } from "@repo/crypto";
 import { secretsStore } from "@repo/store";
 import { canEnrollBiometric, requireActive, useStore } from "../providers/StoreProvider";
+import { biometricAuthenticator } from "../util/biometric-authenticator";
 import { profileLabel } from "../util/profile-label";
 import { useTRPCClient } from "../util/trpc";
 import { useConnectServer } from "./use-connect-server";
 
 /**
- * Enroll the biometric unlock of the active profile (web, WebAuthn PRF). A
- * linked profile registers the credential with the server, which needs a
- * fresh password login: enrollment follows the unlock. Throws when it fails.
+ * A linked profile without a server session or a kept password (after an unlock that stayed offline):
+ * registering the device credential needs a password login first.
+ */
+export class BiometricEnrollOfflineError extends Error {
+  override message = "BiometricEnrollOfflineError";
+}
+
+/**
+ * Enroll the biometric unlock of the active profile (web: WebAuthn PRF, desktop app: Touch ID). A
+ * linked profile registers its device credential (WebAuthn, or the desktop device key) with the
+ * server, which needs a fresh password login: enrollment follows the unlock. Throws when it fails.
  */
 export function useEnrollBiometric() {
   const store = useStore();
@@ -17,15 +26,16 @@ export function useEnrollBiometric() {
 
   async function enroll() {
     const active = requireActive(store);
-    if (!canEnrollBiometric(active.profile)) throw new Error("Biometric enrollment unavailable");
+    if (!canEnrollBiometric(active.profile)) throw new BiometricEnrollOfflineError();
+    const authenticator = biometricAuthenticator();
     const linked = active.profile?.mode === "linked";
     if (linked) await ensureOnline();
 
     const accountKey = secretsStore.exportAccountKey();
-    let enrolled: Awaited<ReturnType<typeof enrollBiometric>>;
+    let enrolled: EnrolledBiometric;
     try {
-      enrolled = await enrollBiometric(accountKey, {
-        rpName: "passmgr",
+      enrolled = await authenticator.enroll(accountKey, {
+        profileId: active.entry.profileId,
         userName: profileLabel(active.entry),
       });
     } finally {
@@ -34,7 +44,8 @@ export function useEnrollBiometric() {
 
     let material: BiometricKeyMaterial = enrolled.material;
     if (linked) {
-      if (!enrolled.devicePublicKey) throw new Error("The browser didn't hand out the public key");
+      if (!enrolled.devicePublicKey)
+        throw new Error("The authenticator didn't hand out the public key");
       await trpc.user.registerDeviceCredential.mutate({
         credentialId: material.credentialId,
         ...enrolled.devicePublicKey,
@@ -48,7 +59,7 @@ export function useEnrollBiometric() {
   async function ensureOnline() {
     if (secretsStore.hasServerSession) return;
     const opaquePassword = secretsStore.copyOpaquePassword();
-    if (!opaquePassword) throw new Error("No way to reach the server");
+    if (!opaquePassword) throw new BiometricEnrollOfflineError();
     // Kept until the enrollment is done: a cancelled prompt may be retried.
     const result = await connect(opaquePassword);
     if (result !== "online") throw new Error(`Connecting failed: ${result}`);

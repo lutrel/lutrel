@@ -14,7 +14,7 @@ const KEY_BYTES = 32;
 const NONCE_BYTES = 24;
 
 function privateKeyAad(keyVersion: number): Uint8Array {
-  return fromString(`passmgr/user-private-key/v1/${keyVersion}`);
+  return fromString(`lutrel/user-private-key/v1/${keyVersion}`);
 }
 
 /** A fresh keypair (first key version), the private key wrapped under the account key. */
@@ -65,7 +65,7 @@ export function unwrapUserPrivateKey(accountKey: Uint8Array, keyPair: UserKeyPai
  */
 export function publicKeyFingerprint(publicKeyB64: string): string {
   const digest = sha256(
-    concatBytes(fromString("passmgr/public-key-fingerprint/v1"), fromBase64(publicKeyB64)),
+    concatBytes(fromString("lutrel/public-key-fingerprint/v1"), fromBase64(publicKeyB64)),
   );
   const groups: string[] = [];
   for (let i = 0; i < 30; i += 5) {
@@ -226,10 +226,10 @@ export async function openAnonymousSeal(
   }
 }
 
-export const ACCOUNT_EVENT_DEVICE_AAD = fromString("passmgr/account-event-device/v1");
+export const ACCOUNT_EVENT_DEVICE_AAD = fromString("lutrel/account-event-device/v1");
 
 function vaultKeySealAad(vaultId: string, keyVersion: number): Uint8Array {
-  return fromString(`passmgr/vault-key-seal/v1/${vaultId}/${keyVersion}`);
+  return fromString(`lutrel/vault-key-seal/v1/${vaultId}/${keyVersion}`);
 }
 
 /**

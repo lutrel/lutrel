@@ -74,12 +74,12 @@ export function vaultKeyId(vaultId: string, keyVersion: number): string {
 
 function recordAad(context: RecordCipherContext): Uint8Array {
   const { recordId, vaultId, cryptoVersion, stage, version, keyVersion, state } = context;
-  const bound = `passmgr/record/${cryptoVersion}/${stage}/${vaultId}/${recordId}`;
+  const bound = `lutrel/record/${cryptoVersion}/${stage}/${vaultId}/${recordId}`;
   return fromString(stage === "draft" ? bound : `${bound}/${version}/${keyVersion}/${state}`);
 }
 
 function vaultMetaAad(vaultId: string): Uint8Array {
-  return fromString(`passmgr/vault-meta/v1/${vaultId}`);
+  return fromString(`lutrel/vault-meta/v1/${vaultId}`);
 }
 
 export function encryptRecordData(

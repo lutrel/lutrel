@@ -150,6 +150,7 @@ describe("CategorySidebar", () => {
       "SSH keys 0",
       "API keys 0",
       "Wi-Fi networks 0",
+      "Passkeys 0",
     ]);
     expect(category("All items 3")).toHaveAttribute("aria-pressed", "true");
   });

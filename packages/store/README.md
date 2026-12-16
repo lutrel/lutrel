@@ -1,6 +1,6 @@
 # @repo/store
 
-Frontend data store + sync logic for [passmgr](../../README.md). Holds vault entries in memory after login and reconciles them with the server.
+Frontend data store + sync logic for [Lutrel](../../README.md). Holds vault entries in memory after login and reconciles them with the server.
 
 ## Consumers
 

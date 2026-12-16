@@ -613,7 +613,7 @@ describe("readImportFile", () => {
   it("passes this app's exports on as backups", () => {
     const file = bytes(
       JSON.stringify({
-        format: "passmgr-export",
+        format: "lutrel-export",
         version: 1,
         exportedAt: "2026-01-01T00:00:00.000Z",
         recordSchemaVersion: 1,

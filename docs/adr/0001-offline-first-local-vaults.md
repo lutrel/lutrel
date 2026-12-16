@@ -106,10 +106,10 @@ server, apart from account operations that genuinely need it (registration, logi
 > **Amended 2026-10-07** (multiple profiles per device): a device holds any number of profiles side
 > by side — local vaults and linked accounts — each with its own data, keys, outbox and sync state.
 >
-> - **Storage: one SQLite database per profile** (`pass-mgr-<profileId>`, `.sqlite3` in OPFS on web,
+> - **Storage: one SQLite database per profile** (`lutrel-<profileId>`, `.sqlite3` in OPFS on web,
 >   `.db` on mobile), each with today's schema (`Vault`, its `profile` row stays the source of truth,
 >   written atomically with the key material). A small device-level **registry** database
->   (`pass-mgr-profiles`, own drizzle schema `registry-tables.ts` + migrations in `drizzle-registry/`)
+>   (`lutrel-profiles`, own drizzle schema `registry-tables.ts` + migrations in `drizzle-registry/`)
 >   lists them: `profileId`, `mode`, `email`, `userId` (unique), optional display `name`,
 >   `databaseName`, `createdAt`, `lastUsedAt`. It holds no key material. `ProfileStore`
 >   (`packages/store/src/profiles.ts`) owns both: `create` fills a new database first and lists it
@@ -118,7 +118,7 @@ server, apart from account operations that genuinely need it (registration, logi
 >   listed profile without data. Not a `profileId` column per table: isolation by construction,
 >   removal = deleting a file.
 > - **Per-profile state:** the mobile login bundle (Keychain/Keystore item
->   `passmgr.login-bundle.<profileId>`, plus the prompt-free marker `passmgr.login-bundle-set.<profileId>`), biometric enrollment (web: in the profile's database
+>   `lutrel.login-bundle.<profileId>`, plus the prompt-free marker `lutrel.login-bundle-set.<profileId>`), biometric enrollment (web: in the profile's database
 >   already; mobile: the login bundle), the Argon2 rekey state (in the wrap), and the
 >   "biometric dismissed" preference (`biometric-dismissed:<profileId>`). Other preferences
 >   (auto-lock, theme, generator) stay device-wide.
@@ -204,7 +204,11 @@ can't be shared or rotated like any other vault.
 ### D4 — Record payload: typed, versioned, inside the ciphertext
 
 - The decrypted payload is a discriminated union on **`type`**: `login | card | identity |
-  note | ssh_key | api_key | wifi` (extensible; `passkey` comes with the extension work).
+  note | ssh_key | api_key | wifi | passkey` (extensible). A `passkey` (ES256, discoverable) is made by the
+  extension's WebAuthn provider, never by a form, a duplicate or an import from another manager or the own CSV
+  (those skip it). Encrypted and JSON backups keep it, so restoring one brings it back. Its private key (PKCS8,
+  base64) is never shown or copied, and its form edits only title, note and tags. Its creation time is
+  `credentialCreatedAt`, not `createdAt`, which an export record already uses for the record's own.
 - Shared base fields: `title`, `note`, `favorite`, `tags`, `customFields`, an `attachments`
   placeholder. Type-specific fields sit next to them.
 - `type` and every other field live **inside the ciphertext**. The server never learns record
@@ -610,7 +614,7 @@ There is never a silent wipe.
 > (refused: nothing changes, so a cached wrap gone stale can't make the device diverge); offline or
 > unreachable, it is stored pending. The pending recovery is the old recovery key's proof
 > (`recoveryAuthKey`, never the key) and the new key set, sealed under the account key
-> (`sealPendingRecovery`, AAD `passmgr/pending-recovery/v1`); a second reset before it reached the
+> (`sealPendingRecovery`, AAD `lutrel/pending-recovery/v1`); a second reset before it reached the
 > server keeps the first one's proof. The next connect with the new password
 > (`useConnectServer`) finishes it first (`finishPendingRecovery`: `startRecovery` +
 > `finishRecovery` with that key set, then the login); throttled or unreachable keeps it for the
@@ -714,7 +718,7 @@ to another vault is re-encrypted anyway (D6).
 >   in `local` mode and offline. A record that doesn't open is left out and counted (`skipped`).
 > - **Encrypted backup**: `ExportData` sealed in an `ExportEnvelope` (`@repo/crypto`
 >   `export-envelope.ts`): Argon2id (master-password cost, new salt) over a password chosen for the
->   file, XChaCha20-Poly1305, AAD `passmgr/export/v1`. It opens without the account, and it counts
+>   file, XChaCha20-Poly1305, AAD `lutrel/export/v1`. It opens without the account, and it counts
 >   as a backup: `ProfileStore.markExported` puts the reminder off.
 > - **Every export asks for the master password** (checked against the stored wrap): otherwise
 >   whoever sits at an unlocked session takes the whole vault in one click, an encrypted backup

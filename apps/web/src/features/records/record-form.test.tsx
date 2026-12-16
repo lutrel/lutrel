@@ -33,6 +33,36 @@ describe("RecordForm", () => {
     expect(screen.queryByRole("combobox", { name: "Vault" })).not.toBeInTheDocument();
   });
 
+  it("edits only a passkey's title, note and tags", async () => {
+    const onSubmit = vi.fn();
+    const ref = createRef<RecordFormHandle>();
+    renderWithProviders(
+      <RecordForm
+        type="passkey"
+        defaultValues={{ tags: ["work"] }}
+        onSubmit={onSubmit}
+        ref={ref}
+      />,
+    );
+
+    expect(screen.queryByRole("button", { name: "Add field" })).not.toBeInTheDocument();
+    const inputs = [...document.querySelectorAll("input, textarea, select")].map(
+      (input) => input.getAttribute("name") ?? input.getAttribute("aria-label"),
+    );
+    expect(inputs).not.toContain("privateKey");
+    await fill(screen.getByLabelText("Title"), "GitHub work");
+    await fill(screen.getByRole("textbox", { name: "Note" }), "Main account");
+
+    ref.current?.triggerSubmit();
+    await waitFor(() =>
+      expect(onSubmit).toHaveBeenCalledWith({
+        title: "GitHub work",
+        note: "Main account",
+        tags: ["work"],
+      }),
+    );
+  });
+
   it("submits a login with its websites, extra fields and tags", async () => {
     const onSubmit = vi.fn();
     const ref = createRef<RecordFormHandle>();

@@ -9,7 +9,7 @@ body:
         Thanks for taking the time to file a report.
 
         > [!IMPORTANT]
-        > passmgr is in early prototype state. Do not store real passwords with it yet.
+        > Lutrel is in early prototype state. Do not store real passwords with it yet.
         > For security vulnerabilities, **do not file a public issue** — see [SECURITY.md](../../SECURITY.md).
 
   - type: checkboxes
@@ -17,7 +17,7 @@ body:
     attributes:
       label: Acknowledgment
       options:
-        - label: I understand passmgr is alpha software and not production-ready.
+        - label: I understand Lutrel is alpha software and not production-ready.
           required: true
         - label: I have searched existing issues and this is not a duplicate.
           required: true

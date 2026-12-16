@@ -18,7 +18,7 @@ import {
  * search panel, and a login's detail (email, password health).
  */
 
-test("accent: picked in Settings → Appearance, kept over a reload, used by the auth screen and the logo", async ({
+test("accent: picked in Settings → Appearance, kept over a reload, used by the auth screen", async ({
   page,
 }) => {
   const password = randomPassword();
@@ -38,19 +38,7 @@ test("accent: picked in Settings → Appearance, kept over a reload, used by the
   await page.getByRole("button", { name: "Close settings" }).click();
   await lockFromSidebar(page);
   await expect(page.locator("html")).toHaveAttribute("data-accent", "pine");
-  const logo = page.locator('[data-slot="brand-mark"]').first();
-  await expect(logo).toBeVisible();
   await expectAccessible(page);
-  // Resolved through a probe: computed colours compare in one format, the token doesn't.
-  const logoUsesAccent = await logo.evaluate((mark) => {
-    const probe = document.createElement("div");
-    probe.style.backgroundColor = "var(--color-primary)";
-    document.body.append(probe);
-    const primary = getComputedStyle(probe).backgroundColor;
-    probe.remove();
-    return getComputedStyle(mark).backgroundColor === primary;
-  });
-  expect(logoUsesAccent).toBe(true);
 
   await reloadAndUnlock(page, password);
   await expect(page.locator("html")).toHaveAttribute("data-accent", "pine");

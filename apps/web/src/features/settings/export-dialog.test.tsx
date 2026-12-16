@@ -33,7 +33,7 @@ vi.mock("@repo/client/src/providers/StoreProvider", async (importActual) => ({
 }));
 
 const RESULT: ExportResult = {
-  fileName: "passmgr-backup-2026-10-08.json",
+  fileName: "lutrel-backup-2026-10-08.json",
   mimeType: "application/json",
   content: "{}",
   format: "encrypted",
@@ -65,7 +65,7 @@ describe("ExportDialog", () => {
     renderDialog();
 
     await user.click(screen.getByRole("button", { name: "Export" }));
-    await fill(screen.getByLabelText("passmgr password"), "master", user);
+    await fill(screen.getByLabelText("Lutrel password"), "master", user);
     await fill(screen.getByLabelText("Backup password"), "backup password", user);
     await fill(screen.getByLabelText("Confirm backup password"), "backup password", user);
     await user.click(screen.getByRole("button", { name: "Export backup" }));
@@ -89,7 +89,7 @@ describe("ExportDialog", () => {
     await fill(screen.getByLabelText("Confirm backup password"), "backup password", user);
     await user.click(screen.getByRole("button", { name: "Export backup" }));
 
-    expect(await screen.findByText("Enter your passmgr password")).toBeTruthy();
+    expect(await screen.findByText("Enter your Lutrel password")).toBeTruthy();
     expect(exportHook.createExport).not.toHaveBeenCalled();
   });
 
@@ -98,7 +98,7 @@ describe("ExportDialog", () => {
     renderDialog();
 
     await user.click(screen.getByRole("button", { name: "Export" }));
-    await fill(screen.getByLabelText("passmgr password"), "master", user);
+    await fill(screen.getByLabelText("Lutrel password"), "master", user);
     await fill(screen.getByLabelText("Backup password"), "backup password", user);
     await fill(screen.getByLabelText("Confirm backup password"), "something else", user);
     await user.click(screen.getByRole("button", { name: "Export backup" }));
@@ -119,8 +119,8 @@ describe("ExportDialog", () => {
     await user.click(await screen.findByRole("option", { name: "Unencrypted CSV" }));
 
     expect(screen.getByText(/This file is not encrypted/)).toBeTruthy();
-    expect(screen.getByText("That's not your passmgr password.")).toBeTruthy();
-    await fill(screen.getByLabelText("passmgr password"), "master", user);
+    expect(screen.getByText("That's not your Lutrel password.")).toBeTruthy();
+    await fill(screen.getByLabelText("Lutrel password"), "master", user);
     await user.click(screen.getByRole("button", { name: "Export unencrypted" }));
 
     await waitFor(() =>

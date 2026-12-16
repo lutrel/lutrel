@@ -67,7 +67,10 @@ export function RecordDetail({ record }: RecordDetailProps) {
         </Button>
       );
     }
-    if (isRecordType(record, "api_key") && spec.key === "host" && spec.value) {
+    const isSite =
+      (isRecordType(record, "api_key") && spec.key === "host") ||
+      (isRecordType(record, "passkey") && spec.key === "rpId");
+    if (isSite && spec.value) {
       const { text, href } = websiteLink(spec.value);
       return href && <OpenLink href={href} label={`Open ${text}`} />;
     }

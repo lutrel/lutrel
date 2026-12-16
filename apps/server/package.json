@@ -5,11 +5,11 @@
   "main": "index.ts",
   "type": "module",
   "scripts": {
-    "dev": "dotenvx run -- bun run --watch index.ts",
+    "dev": "bun run --watch index.ts",
     "typecheck": "tsc7 --noEmit && tsc7 --noEmit -p test/tsconfig.json",
     "lint": "oxlint --type-aware",
-    "admin": "dotenvx run -- bun scripts/admin.ts",
-    "invite": "dotenvx run -- bun scripts/admin.ts invite create",
+    "admin": "bun scripts/admin.ts",
+    "invite": "bun scripts/admin.ts invite create",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "test:integration": "vitest run --config vitest.integration.config.ts",
@@ -36,7 +36,6 @@
     "zod": "catalog:"
   },
   "devDependencies": {
-    "@dotenvx/dotenvx": "catalog:",
     "@repo/typescript-config": "workspace:*",
     "@testcontainers/postgresql": "catalog:",
     "@types/node": "catalog:",

@@ -5,6 +5,7 @@ export * from "./src/export-envelope";
 export * from "./src/hash";
 export * from "./src/kdbx";
 export * from "./src/keyring";
+export * from "./src/native-pairing";
 export * from "./src/password-generator";
 export * from "./src/password-strength";
 export * from "./src/pwned-password";
@@ -14,6 +15,7 @@ export * from "./src/user-key-pair";
 export * from "./src/user-keys";
 export {
   DEVICE_NAME_HEADER,
+  DEVICE_NAME_MAX_LENGTH,
   hkdfInfo,
   OPAQUE_SERVER_IDENTITY,
   SESSION_ID_HEADER,

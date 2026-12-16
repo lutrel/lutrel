@@ -1,0 +1,23 @@
+{
+  "applinks": {
+    "details": [
+      {
+        "appIDs": [
+          "PFU6ZCQ336.com.lutrel.pass",
+          "PFU6ZCQ336.com.lutrel.pass.dev"
+        ],
+        "components": [
+          {
+            "/": "/*"
+          }
+        ]
+      }
+    ]
+  },
+  "webcredentials": {
+    "apps": [
+      "PFU6ZCQ336.com.lutrel.pass",
+      "PFU6ZCQ336.com.lutrel.pass.dev"
+    ]
+  }
+}

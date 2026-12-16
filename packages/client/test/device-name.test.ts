@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { deviceNameFromPlatform, deviceNameFromUserAgent } from "../src/util/device-name";
+import {
+  deviceNameFromComputerName,
+  deviceNameFromPlatform,
+  deviceNameFromUserAgent,
+} from "../src/util/device-name";
 
 describe("deviceNameFromUserAgent", () => {
   it.each([
@@ -38,5 +42,23 @@ describe("deviceNameFromPlatform", () => {
 
   it("falls back to the API level when the release is missing", () => {
     expect(deviceNameFromPlatform({ os: "android", version: 34 })).toBe("Android (Android 34)");
+  });
+});
+
+describe("deviceNameFromComputerName", () => {
+  it("names the desktop app by the Mac's computer name", () => {
+    expect(deviceNameFromComputerName("  MacBook Pro von Basti ")).toBe(
+      "MacBook Pro von Basti (Lutrel Desktop)",
+    );
+  });
+
+  it.each([null, undefined, "", "   "])("falls back to Mac without a name (%s)", (name) => {
+    expect(deviceNameFromComputerName(name)).toBe("Mac (Lutrel Desktop)");
+  });
+
+  it("shortens a long computer name so the app suffix fits the server's 64 characters", () => {
+    const name = deviceNameFromComputerName("A".repeat(80));
+    expect(name).toHaveLength(64);
+    expect(name.endsWith("… (Lutrel Desktop)")).toBe(true);
   });
 });

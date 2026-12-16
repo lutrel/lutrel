@@ -65,7 +65,7 @@ beforeEach(async () => {
   sqlite = new DatabaseSync(":memory:");
   opened.length = 0;
   deleted.length = 0;
-  driver = createNativeDriver("pass-mgr-test");
+  driver = createNativeDriver("lutrel-test");
   await driver.query("CREATE TABLE t (v TEXT)", [], "run");
 });
 
@@ -120,10 +120,10 @@ describe("native driver", () => {
   });
 
   it("opens <name>.db and deletes it after closing the connection", async () => {
-    expect(opened).toEqual(["pass-mgr-test.db"]);
+    expect(opened).toEqual(["lutrel-test.db"]);
     await driver.deleteDatabase();
 
-    expect(deleted).toEqual(["pass-mgr-test.db"]);
+    expect(deleted).toEqual(["lutrel-test.db"]);
     expect(sqlite.isOpen).toBe(false);
   });
 

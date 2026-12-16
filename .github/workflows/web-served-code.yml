@@ -66,9 +66,9 @@ jobs:
             candidates=("$TAG")
           else
             release_tags=$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=20" --jq \
-              '[.[] | select((.draft | not) and any(.assets[]; .name == "passmgr-web.SHA256SUMS")) | .tag_name] | .[0:2] | .[]')
+              '[.[] | select((.draft | not) and any(.assets[]; .name == "lutrel-web.SHA256SUMS")) | .tag_name] | .[0:2] | .[]')
             if [ -z "$release_tags" ]; then
-              echo "::error::No release has passmgr-web.SHA256SUMS"
+              echo "::error::No release has lutrel-web.SHA256SUMS"
               exit 1
             fi
             mapfile -t releases <<< "$release_tags"
@@ -90,7 +90,7 @@ jobs:
 
           # The tag's Caddyfile holds the security headers the site must send (CSP, COOP, COEP).
           for tag in "${candidates[@]}"; do
-            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern passmgr-web.SHA256SUMS --dir "sums/$tag"
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern lutrel-web.SHA256SUMS --dir "sums/$tag"
             gh api -H "Accept: application/vnd.github.raw" "repos/${GITHUB_REPOSITORY}/contents/Caddyfile?ref=${tag}" > "sums/$tag/Caddyfile"
           done
 
@@ -103,7 +103,7 @@ jobs:
             for tag in "${candidates[@]}"; do
               echo "Checking ${SITE_URL} against ${tag}"
               status=0
-              bun apps/web/scripts/verify-deployment.ts "$SITE_URL" "sums/$tag/passmgr-web.SHA256SUMS" "sums/$tag/Caddyfile" || status=$?
+              bun apps/web/scripts/verify-deployment.ts "$SITE_URL" "sums/$tag/lutrel-web.SHA256SUMS" "sums/$tag/Caddyfile" || status=$?
               if [ "$status" -eq 0 ]; then
                 if [ "$tag" != "${candidates[0]}" ]; then
                   echo "::warning::${SITE_URL} serves ${tag}; ${candidates[0]} is not deployed yet (release run: ${release_run:-none})"

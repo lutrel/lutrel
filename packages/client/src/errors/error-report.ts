@@ -16,17 +16,26 @@ const MAX_FRAMES = 30;
 const FRAME = /^\s*at\s.*(:\d+:\d+\)?|\(native\)|<anonymous>\))\s*$|^\S*@\S*:\d+:\d+\s*$/;
 
 const reports = new WeakMap<object, ErrorReport>();
+const ids = new WeakMap<object, string>();
 
 function newErrorId(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(4));
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-function errorName(err: unknown): string {
+/** One ID per error object, so what the user copies matches what was sent. */
+export function errorIdFor(err: unknown): string {
+  if (typeof err !== "object" || err === null) return newErrorId();
+  const id = ids.get(err) ?? newErrorId();
+  ids.set(err, id);
+  return id;
+}
+
+export function errorName(err: unknown): string {
   return err instanceof Error && err.name ? err.name : "NonError";
 }
 
-function errorCode(err: unknown): string | undefined {
+export function errorCode(err: unknown): string | undefined {
   if (err instanceof TRPCClientError) {
     const code: unknown = err.data?.code;
     return typeof code === "string" ? code : undefined;
@@ -56,7 +65,7 @@ export function createErrorReport(err: unknown, env: ErrorEnvironment): ErrorRep
   const known = typeof err === "object" && err !== null ? reports.get(err) : undefined;
   if (known) return known;
 
-  const id = newErrorId();
+  const id = errorIdFor(err);
   const code = errorCode(err);
   const frames = stackFrames(err);
   const details = [

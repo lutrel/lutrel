@@ -8,6 +8,7 @@ import {
   formatCardExpiry,
   formatCardNumber,
   RECORD_FORM_FIELDS,
+  RECORD_FORM_LAYOUT,
 } from "@repo/client";
 import { generateSshKeyPair, sshKeyFingerprint } from "@repo/crypto";
 import {
@@ -479,9 +480,12 @@ export default function TypedRecordForm<T extends OtherRecordType>({
           </>
         )}
 
-        <FieldSeparator />
-
-        <ExtraFormFields control={control} register={register} errors={formState.errors} />
+        {!RECORD_FORM_LAYOUT[type].fixedFields && (
+          <>
+            <FieldSeparator />
+            <ExtraFormFields control={control} register={register} errors={formState.errors} />
+          </>
+        )}
 
         <FieldSeparator />
 

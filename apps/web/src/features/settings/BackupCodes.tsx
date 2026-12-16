@@ -7,10 +7,10 @@ import { useState } from "react";
 import { useCopySecret } from "@/lib/clipboard";
 import { downloadFile } from "@/lib/download";
 
-const FILE_NAME = "passmgr-backup-codes.txt";
+const FILE_NAME = "lutrel-backup-codes.txt";
 
 function codesText(codes: string[]) {
-  return `passmgr two-factor backup codes\nEach code works once.\n\n${codes.join("\n")}\n`;
+  return `Lutrel two-factor backup codes\nEach code works once.\n\n${codes.join("\n")}\n`;
 }
 
 /**

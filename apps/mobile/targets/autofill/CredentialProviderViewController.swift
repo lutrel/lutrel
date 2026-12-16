@@ -18,7 +18,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
       guard #available(iOS 18.0, *) else { return }
       self?.view.endEditing(true)
       self?.extensionContext.completeRequest(withTextToInsert: text) { expired in
-        if expired { NSLog("Passmgr: text insertion expired") }
+        if expired { NSLog("Lutrel: text insertion expired") }
       }
     }
     model.onCancel = { [weak self] in
@@ -122,7 +122,7 @@ final class CredentialListModel: ObservableObject {
     guard !unlockStarted else { return }
     unlockStarted = true
     guard AutofillVault.hasEntries() else {
-      phase = .failed("Open Passmgr and unlock it once to use AutoFill.")
+      phase = .failed("Open Lutrel and unlock it once to use AutoFill.")
       return
     }
     let context = LAContext()
@@ -145,7 +145,7 @@ final class CredentialListModel: ObservableObject {
       profiles = try AutofillVault.readAll(context: context)
       self.context = context
     } catch {
-      phase = .failed("AutoFill needs setting up again: open Passmgr and unlock it.")
+      phase = .failed("AutoFill needs setting up again: open Lutrel and unlock it.")
       return
     }
     let listed = profiles.flatMap { item in
@@ -204,7 +204,7 @@ struct CredentialListView: View {
   var body: some View {
     NavigationStack {
       content
-        .navigationTitle("Passmgr")
+        .navigationTitle("Lutrel")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
           ToolbarItem(placement: .cancellationAction) {
@@ -333,8 +333,8 @@ struct CreateLoginView: View {
       } footer: {
         Text(
           model.insertsText
-            ? "Inserts the password. Passmgr saves the login to your vault the next time you open it."
-            : "Passmgr saves the login to your vault the next time you open it.")
+            ? "Inserts the password. Lutrel saves the login to your vault the next time you open it."
+            : "Lutrel saves the login to your vault the next time you open it.")
       }
       if model.showsProfiles {
         Section {
@@ -352,7 +352,7 @@ struct CreateLoginView: View {
             try model.createLogin(
               profileId: profileId, title: title, website: website, username: username, password: password)
           } catch {
-            NSLog("Passmgr: pending login not saved: %@", String(describing: error))
+            NSLog("Lutrel: pending login not saved: %@", String(describing: error))
             failed = true
           }
         }
@@ -362,7 +362,7 @@ struct CreateLoginView: View {
     .alert("The login couldn't be saved", isPresented: $failed) {
       Button("OK", role: .cancel) {}
     } message: {
-      Text("Open Passmgr and unlock it to set up AutoFill again.")
+      Text("Open Lutrel and unlock it to set up AutoFill again.")
     }
   }
 }

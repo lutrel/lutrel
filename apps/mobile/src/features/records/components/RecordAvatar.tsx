@@ -4,6 +4,7 @@ import { IconTile, WebsiteAvatar } from "@repo/ui-native";
 import {
   Braces,
   CreditCard,
+  Fingerprint,
   IdCard,
   KeyRound,
   type LucideIcon,
@@ -20,6 +21,7 @@ export const RECORD_TYPE_ICONS: Record<RecordType, LucideIcon> = {
   ssh_key: SquareTerminal,
   api_key: Braces,
   wifi: Wifi,
+  passkey: Fingerprint,
 };
 
 const ICON_SIZES = { default: 18, md: 20, lg: 28 } as const;

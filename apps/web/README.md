@@ -1,6 +1,6 @@
 # @repo/web
 
-Web client for [passmgr](../../README.md). React 19 + Vite + Tailwind v4. Public demo: [passmgr.bastipnt.de](https://passmgr.bastipnt.de).
+Web client for [Lutrel](../../README.md). React 19 + Vite + Tailwind v4. Public demo: [pass.lutrel.com/demo](https://pass.lutrel.com/demo).
 
 ## Stack
 
@@ -35,13 +35,10 @@ pnpm --filter web dev
 
 Dev server runs on Vite's default port (5173).
 
-### Demo build
+### Demo
 
-`VITE_DEMO_MODE=true` builds the public demo (example data, everything stays in the browser). Locally:
-
-```bash
-VITE_DEMO_MODE=true pnpm --filter web dev --port 5179
-```
+Every build has the demo at `/demo` (example data, everything stays in the browser), e.g.
+http://localhost:5173/demo.
 
 ### Tests
 

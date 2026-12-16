@@ -93,8 +93,17 @@ const TRASHED: DemoSeedRecord[] = [
   },
 ];
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** A version's write time (ISO) and content; its password, if it has one, dates from then. */
+export function datedSeedVersion({ data, daysAgo }: DemoSeedVersion, now: number) {
+  const at = new Date(now - daysAgo * DAY_MS).toISOString();
+  const hasPassword = "password" in data && !!data.password;
+  return { at, data: hasPassword ? ({ ...data, passwordChangedAt: at } as RecordData) : data };
+}
+
 /**
- * The demo vault's content: the dev seed's example records (no QA edge cases),
+ * The content of the demo vault and the dev seed: the example records (no QA edge cases),
  * spread over the seed vaults and the past two years, with favorites, password
  * history and a few records in the trash. Its weak, reused, old and `http://`
  * logins give Pass Monitor something to find.
@@ -102,8 +111,10 @@ const TRASHED: DemoSeedRecord[] = [
 export function demoSeed(): DemoSeedRecord[] {
   const live = [...exampleLoginRecords, ...exampleTypedRecords].map((record, i): DemoSeedRecord => {
     const createdDaysAgo = 20 + ((i * 37) % 710);
-    const data: RecordData = FAVORITES.has(record.title) ? { ...record, favorite: true } : record;
-    const previous = PREVIOUS_PASSWORDS[record.title] ?? [];
+    // A passkey shares its title with the site's login, which these lists mean.
+    const named = record.type === "passkey" ? "" : record.title;
+    const data: RecordData = FAVORITES.has(named) ? { ...record, favorite: true } : record;
+    const previous = PREVIOUS_PASSWORDS[named] ?? [];
     const first = previous[0];
     const versions: DemoSeedRecord["versions"] = first
       ? [

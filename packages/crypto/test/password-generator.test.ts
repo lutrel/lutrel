@@ -1,10 +1,24 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   generatePassphrase,
   generatePassword,
+  PASSPHRASE_DEFAULTS,
+  PASSWORD_DEFAULTS,
   PasswordGeneratorError,
   type PasswordOptions,
+  SEPARATORS,
 } from "../src/password-generator";
+
+// Queued draws replace randomBytes one call at a time; an empty queue falls back to real randomness.
+const draws = vi.hoisted(() => [] as Uint8Array[]);
+vi.mock("@noble/hashes/utils.js", async (importOriginal) => {
+  const orig = await importOriginal<typeof import("@noble/hashes/utils.js")>();
+  return { ...orig, randomBytes: (n?: number) => draws.shift() ?? orig.randomBytes(n) };
+});
+
+function u32(n: number): Uint8Array {
+  return new Uint8Array([(n >>> 24) & 0xff, (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff]);
+}
 
 const baseOpts: PasswordOptions = {
   length: 16,
@@ -16,6 +30,10 @@ const baseOpts: PasswordOptions = {
   minDigits: 0,
   minSymbols: 0,
 };
+
+afterEach(() => {
+  draws.length = 0;
+});
 
 describe("generatePassword", () => {
   it("returns exactly the requested length", () => {
@@ -79,21 +97,84 @@ describe("generatePassword", () => {
   });
 
   it("throws when no charset is enabled", () => {
-    expect(() =>
-      generatePassword({
-        ...baseOpts,
-        uppercase: false,
-        lowercase: false,
-        digits: false,
-        symbols: false,
-      }),
-    ).toThrow(PasswordGeneratorError);
+    const opts = { ...baseOpts, uppercase: false, lowercase: false, digits: false, symbols: false };
+    expect(() => generatePassword(opts)).toThrow(PasswordGeneratorError);
+    expect(() => generatePassword(opts)).toThrow("At least one character set must be enabled");
   });
 
   it("throws when minDigits + minSymbols exceed length", () => {
-    expect(() => generatePassword({ ...baseOpts, length: 4, minDigits: 3, minSymbols: 3 })).toThrow(
-      PasswordGeneratorError,
-    );
+    const opts = { ...baseOpts, length: 4, minDigits: 3, minSymbols: 3 };
+    expect(() => generatePassword(opts)).toThrow(PasswordGeneratorError);
+    expect(() => generatePassword(opts)).toThrow("Minimum requirements exceed password length");
+  });
+
+  it("accepts minimums that exactly fill the length", () => {
+    const pwd = generatePassword({ ...baseOpts, length: 6, minDigits: 3, minSymbols: 3 });
+    expect(pwd.match(/[0-9]/g)?.length).toBe(3);
+    expect(pwd.length).toBe(6);
+  });
+
+  it("shuffles the required characters instead of leaving them in front", () => {
+    // Without the shuffle the 16 required digits would always come first.
+    const pwd = generatePassword({
+      ...baseOpts,
+      length: 64,
+      uppercase: false,
+      symbols: false,
+      minDigits: 16,
+    });
+    expect(/^[0-9]{16}/.test(pwd)).toBe(false);
+  });
+
+  describe("rejection sampling", () => {
+    const lowerOnly = { ...baseOpts, length: 1, uppercase: false, digits: false, symbols: false };
+    // Largest multiple of 26 below 2^32: draws at or above it would bias the first letters.
+    const limit = Math.floor(0x100000000 / 26) * 26;
+
+    it("rejects draws at or above the largest multiple of the charset size", () => {
+      draws.push(u32(0xffffffff), u32(limit), u32(27));
+      expect(generatePassword(lowerOnly)).toBe("b");
+      expect(draws.length).toBe(0);
+    });
+
+    it("accepts the last draw below the limit", () => {
+      draws.push(u32(limit - 1));
+      expect(generatePassword(lowerOnly)).toBe("z");
+    });
+  });
+});
+
+describe("generator defaults", () => {
+  it("defaults to a 16-char password from every set with one digit and one symbol", () => {
+    expect(PASSWORD_DEFAULTS).toEqual({
+      length: 16,
+      uppercase: true,
+      lowercase: true,
+      digits: true,
+      symbols: true,
+      avoidAmbiguous: false,
+      minDigits: 1,
+      minSymbols: 1,
+    });
+  });
+
+  it("defaults to four lowercase dash-separated words without a number", () => {
+    expect(PASSPHRASE_DEFAULTS).toEqual({
+      wordCount: 4,
+      separator: "-",
+      capitalize: false,
+      includeNumber: false,
+    });
+  });
+
+  it("offers the separators the passphrase settings show", () => {
+    expect(SEPARATORS).toEqual([
+      { label: "-", value: "-" },
+      { label: "_", value: "_" },
+      { label: ".", value: "." },
+      { label: ",", value: "," },
+      { label: "space", value: " " },
+    ]);
   });
 });
 
@@ -142,7 +223,9 @@ describe("generatePassphrase", () => {
     }
   });
 
-  it("capitalizes every word when capitalize is true", async () => {
+  it("capitalizes only the first letter of each wordlist word when capitalize is true", async () => {
+    const { wordlist } = await import("../src/wordlist-eff-large");
+    const set = new Set(wordlist);
     const phrase = await generatePassphrase({
       wordCount: 5,
       separator: "_",
@@ -150,7 +233,9 @@ describe("generatePassphrase", () => {
       includeNumber: false,
     });
     for (const w of phrase.split("_")) {
-      expect(w.charAt(0)).toBe(w.charAt(0).toUpperCase());
+      const original = w.charAt(0).toLowerCase() + w.slice(1);
+      expect(set.has(original)).toBe(true);
+      expect(w).toBe(original.charAt(0).toUpperCase() + original.slice(1));
     }
   });
 

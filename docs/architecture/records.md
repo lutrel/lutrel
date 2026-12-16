@@ -60,8 +60,18 @@ Favicons (`@repo/ui-shared` `useWebsiteAvatar`, web `WebsiteAvatar` and the form
 `WebsiteAvatar`) come from `icons.duckduckgo.com/ip3/<host>.ico`, only with Settings → Security "Show website icons" on
 (`useWebsiteIconsPreference`, `PREF_KEYS.websiteIcons`, per device, off by default). `PreferencesProvider` feeds it to
 `WebsiteIconsContext`; off, no request is made and the avatar is the hue-tinted initial. The website form keeps a row's
-icon at its value from when it was focused, so only blurred values are looked up, never keystrokes. The host is in the
-`Caddyfile` CSP `img-src`.
+icon at its value from when it was focused, so only blurred values are looked up, never keystrokes.
+
+Each caller passes the URL builder (`iconUrl`). Native and the desktop shell use `duckDuckGoIconUrl` (straight to
+DuckDuckGo). The web page is cross-origin isolated with COEP `require-corp` (sqlocal's OPFS needs it; WebKit has no
+`credentialless`), which blocks DuckDuckGo's images (no CORP header), so web `websiteIconUrl` (`lib/website-icons.ts`)
+asks our own origin: `/icons/<host>.ico`, which the `Caddyfile` (and Vite's dev proxy) fetch from
+`icons.duckduckgo.com/ip3/<host>.ico` with `Cross-Origin-Resource-Policy: same-origin` and a day's cache. The route
+takes DNS labels only (`lib/icon-proxy.ts`, the Caddyfile's `path_regexp` pinned by `website-icons.test.ts`), drops
+the query and strips cookies, referrer and `X-Forwarded-*`: not an open proxy. A host it would refuse shows the
+initial without a request. The `Caddyfile` CSP `img-src` allows no third-party host; the desktop CSP adds DuckDuckGo
+(`apps/desktop/CLAUDE.md`). The setting's hint on the web says our server sees the hosts (`websiteIconsHint`).
+Privacy: `docs/security/threat-model-inputs.md` (Website icons).
 
 ## Login email
 
@@ -92,10 +102,28 @@ It awaits the write and resolves `false` on failure (the caller shows an error, 
 Clear clipboard preference (Settings → Security) clears after the delay, one pending clear at a time. The clear
 leaves newer content alone: it reads the clipboard back where that doesn't prompt (web with `clipboard-read`
 granted, Android in the foreground: a background app reads it empty, which counts as unreadable), and on web a `copy` / `cut` in the page drops it; iOS and web without the permission clear
-unread. A lock runs the pending clear at once (`flushClipboardClear`; web before its reload, which would cancel the
+unread. The desktop app clears through the shell, which needs no focus and leaves another app's newer copy alone
+(`ClipboardAccess.clear`, apps/desktop/CLAUDE.md, Clipboard auto-clear). A lock runs the pending clear at once (`flushClipboardClear`; web before its reload, which would cancel the
 timer). Lint enforces the single path: `no-restricted-properties` on `writeText` (`.oxlintrc.base.json`), and on
 mobile `no-restricted-imports` of `expo-clipboard` outside `lib/clipboard.ts`.
 Non-secret copies (error details) use the platform clipboard's plain `write`, without the auto-clear.
+The browser extension's popup closes before a timer could fire: it copies with `copyToClipboard` and leaves the clear to
+a background alarm, armed before a password or TOTP code is handed to the popup, or a generated password is copied
+(`apps/extension/CLAUDE.md`, "Popup: search, copy, fill, TOTP and generator").
+
+## Passkeys
+
+A `passkey` record (`recordTypeSchema("passkey", …)`, ADR 0001 D4) holds one WebAuthn credential: `rpId`,
+`credentialId`, `userHandle`, `userName`, `displayName`, `privateKey` (PKCS8, base64), `signCount`,
+`credentialCreatedAt`, `lastUsedAt`. Only the extension's WebAuthn provider makes one and signs in with it, raising
+`signCount` and setting `lastUsedAt` on each sign-in (`apps/extension/CLAUDE.md`,
+Passkeys: ES256, discoverable, in the personal vault; `RECORD_FORM_LAYOUT`
+`fixedFields`): the type picker, the empty list's "New" button and Duplicate leave it out (`CREATABLE_RECORD_TYPES`;
+`useDuplicateSource` refuses a passkey source, so a hand-made `?duplicate=` link closes too), and so do the importers
+from other managers and the own CSV import (a CSV row of it is skipped). Encrypted and JSON backups keep passkeys: their
+import (`importExportData`) restores them. Web and mobile list it with its site as the subtitle (search
+matches the site and the username) and show site, username, created and last used; the private key is never shown
+or copied. Its form edits title, note and tags only; `recordFromForm` keeps the credential and extra fields.
 
 ## Duplicate
 
@@ -103,7 +131,7 @@ Duplicate (web `MoreDropdown`, mobile record "More" menu): opens the create form
 The URL carries only the source id (web `?new&duplicate=<id>`, mobile `recordPaths.duplicate`); `duplicateValues`
 (`records/record-edit.ts`) titles it "(copy)" and drops `favorite` / `passwordChangedAt`; the source's vault is the default
 target when writable (`useTargetVault`'s `preferredVaultId`). `read` members may duplicate into a vault of their own
-(`useRecordVault().canDuplicate`). A source gone meanwhile closes the form (`useDuplicateSource`).
+(`useRecordVault().canDuplicate`, never a passkey). A source gone meanwhile closes the form (`useDuplicateSource`).
 
 ## Tags and search
 

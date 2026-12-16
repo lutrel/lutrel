@@ -76,9 +76,9 @@ function useRestoreLogin() {
 }
 
 /**
- * Mobile fast-unlock on app launch: restores the last used profile once.
+ * Fast unlock on app launch (mobile, desktop app): restores the last used profile once.
  *
- * On web `isPersistentLoginAvailable()` is false, so this resolves straight to
+ * In a browser `isPersistentLoginAvailable()` is false, so this resolves straight to
  * `"needs-login"` without touching storage.
  */
 export function useSessionRestore() {

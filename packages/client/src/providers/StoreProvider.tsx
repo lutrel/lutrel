@@ -31,10 +31,15 @@ import {
 } from "react";
 import { verifyServerKeyring } from "../account/verify-server-keyring";
 import { useLock } from "../hooks/use-lock";
-import { backupReminderSnoozedKey, biometricDismissedKey } from "../preferences/preference-keys";
+import {
+  backupReminderSnoozedKey,
+  biometricDismissedKey,
+  staleDeviceCredentialKey,
+} from "../preferences/preference-keys";
 import { RecordRepository } from "../records/record-repository";
 import { resolveRecordConflict } from "../records/resolve-record-conflict";
 import { SyncManager } from "../sync-manager";
+import { biometricAuthenticator } from "../util/biometric-authenticator";
 import { initDecryptWorker } from "../util/decrypt-record";
 import { persistSession } from "../util/persist-session";
 import { useTRPCClient } from "../util/trpc";
@@ -196,19 +201,25 @@ export function requireActive(store: Pick<StoreContextValue, "current">): Active
   return active;
 }
 
-/** A linked profile's enrollment whose credential the server doesn't hold (made while local) can't
- * log in after a biometric unlock: offered again. */
+/** A linked profile's enrollment whose credential the server doesn't hold (made while local, or a
+ * desktop Touch ID one from before its device login) can't log in after a biometric unlock: offered again. */
 function biometricComplete({ profile, biometricKeyMaterial }: ActiveProfile) {
   if (!biometricKeyMaterial) return false;
   return profile?.mode !== "linked" || biometricKeyMaterial.biometricDeviceLogin !== undefined;
 }
 
-/** A linked profile's enrollment registers its credential with the server: it needs server auth,
- * attached or reachable with the OPAQUE password in memory. */
+/** A linked profile's enrollment registers its credential with the server: it needs server
+ * auth, attached or reachable with the OPAQUE password in memory. */
 export function canEnrollBiometric(profile: LocalProfile | null): boolean {
   return (
     profile?.mode === "local" || secretsStore.hasServerSession || secretsStore.hasOpaquePassword
   );
+}
+
+function forgetBiometric(profileId: string) {
+  return biometricAuthenticator()
+    .forget(profileId)
+    .catch((e: unknown) => logError("Removing the biometric unlock failed", e));
 }
 
 function assertLocked() {
@@ -709,6 +720,7 @@ export function StoreProvider({
       }
       await profiles.remove(profileId);
       forgetProfilePreferences(profileId);
+      await forgetBiometric(profileId);
       const [next] = await refreshEntries();
       if (wasActive && next) await activate(next.profileId);
     });
@@ -717,6 +729,7 @@ export function StoreProvider({
   function forgetProfilePreferences(profileId: string) {
     preferences.remove(biometricDismissedKey(profileId));
     preferences.remove(backupReminderSnoozedKey(profileId));
+    preferences.remove(staleDeviceCredentialKey(profileId));
   }
 
   async function removeAllProfiles() {
@@ -724,7 +737,10 @@ export function StoreProvider({
       assertLocked();
       await deactivate();
       const removed = await profiles.removeAll();
-      for (const { profileId } of removed) forgetProfilePreferences(profileId);
+      for (const { profileId } of removed) {
+        forgetProfilePreferences(profileId);
+        await forgetBiometric(profileId);
+      }
       await refreshEntries();
     });
   }
@@ -756,6 +772,7 @@ export function StoreProvider({
     } else {
       await profiles.withVault(profileId, (vault) => vault.clearBiometricKeyMaterial());
     }
+    await forgetBiometric(profileId);
     if (!keepSession) await clearLoginBundle(profileId);
     await clearAutofillEntries(profileId).catch(logAutofillClearError);
   }

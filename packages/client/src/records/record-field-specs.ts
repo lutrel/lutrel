@@ -135,6 +135,14 @@ export const RECORD_TYPE_LABELS: Record<
     fields: "Network",
     hint: "Network name and password",
   },
+  passkey: {
+    noun: "passkey",
+    nouns: "passkeys",
+    type: "Passkey",
+    plural: "Passkeys",
+    fields: "Passkey",
+    hint: "Saved by the browser extension",
+  },
 };
 
 /** One hue per type for its icon tile, so types tell apart at a glance in a mixed list. */
@@ -146,6 +154,7 @@ export const RECORD_TYPE_HUES: Record<RecordType, number> = {
   ssh_key: 300,
   api_key: 200,
   wifi: 25,
+  passkey: 110,
 };
 
 /** A scalar type-specific field, rendered in the `fields` group. */
@@ -162,6 +171,13 @@ type TypeField<R> = {
     copy?: (value: NonNullable<R[K]>) => string;
   };
 }[keyof R & string];
+
+/** An ISO time as its day ("1 Dec 2026"); `undefined` when it isn't a date. */
+function dayOf(iso: string): string | undefined {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return undefined;
+  return date.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+}
 
 const WIFI_SECURITY_LABEL: Record<NonNullable<WifiRecord["security"]>, string> = {
   none: "None",
@@ -231,6 +247,13 @@ const TYPE_FIELDS: { [T in RecordType]: TypeField<RecordOfType<T>>[] } = {
       // Only worth a row when it is: a visible network is the default.
       format: (hidden) => (hidden ? "Yes" : undefined),
     },
+  ],
+  // Never the private key: only the extension's provider uses it.
+  passkey: [
+    { key: "rpId", kind: "text", label: "Website" },
+    { key: "userName", kind: "text", label: "Username" },
+    { key: "credentialCreatedAt", kind: "text", label: "Created", format: dayOf },
+    { key: "lastUsedAt", kind: "text", label: "Last used", format: dayOf },
   ],
 };
 

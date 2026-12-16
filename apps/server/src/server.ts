@@ -1,4 +1,3 @@
-import cors from "@fastify/cors";
 import { fastifyTRPCPlugin } from "@trpc/server/adapters/fastify";
 import fastify from "fastify";
 import { serverEnv } from "./env";
@@ -9,15 +8,17 @@ import { db } from "@repo/db";
 import { MAX_REQUEST_BYTES } from "@repo/schema";
 import { sql } from "drizzle-orm";
 import { registerActiveUsersGauge } from "./active-users";
-import { registerHealthRoutes } from "./health";
+import { registerHealthRoutes, registerPublicHealthRoute } from "./health";
 import { logRedact, logSerializers } from "./log-options";
 import { metricsRegistry, recordRateLimited } from "./metrics";
+import { rateLimitOptions } from "./rate-limit";
 import { redis } from "./redis";
 import { createTrpcOptions } from "./trpc-options";
 import { purgeExpiredAccountEvents } from "./user/account-events";
 import { purgeUnverifiedAccounts } from "./user/email-verification";
 import { purgeClosedKeySets } from "./user/purge-key-sets";
 import { allowedOrigins } from "./util/allowed-origins";
+import { registerCors } from "./util/cors";
 
 const isDev = !serverEnv.production;
 
@@ -47,36 +48,15 @@ if (serverEnv.production && !trustProxy) {
 
 await server.register(fastifyRedis, { client: redis });
 
-const AUTH_PATH_RE = /\/(login|register|recovery)\.[A-Za-z]+/;
-
 if (process.env.RATE_LIMIT_DISABLED !== "true") {
   await server.register(rateLimit, {
     redis,
-    global: true,
-    timeWindow: "1 minute",
-    max: (req) => (AUTH_PATH_RE.test(req.url) ? 10 : 100),
-    keyGenerator: (req) => req.ip,
+    ...rateLimitOptions,
     onExceeded: () => recordRateLimited("ip"),
   });
 }
 
-await server.register(cors, {
-  origin: (origin, cb) => {
-    if (!origin) {
-      // Allow requests with no Origin header (e.g. same-origin, reverse proxy, non-browser)
-      cb(null, true);
-      return;
-    }
-
-    if (allowedOrigins.has(origin)) {
-      cb(null, true);
-      return;
-    }
-    // Omit CORS headers so the browser blocks the response (no 500)
-    server.log.warn({ origin }, "cors.rejected");
-    cb(null, false);
-  },
-});
+await registerCors(server, allowedOrigins);
 
 /** Ops routes only, on `OPS_PORT`: the public listener has no /health or /metrics. */
 export const opsServer = fastify({ loggerInstance: server.log.child({ listener: "ops" }) });
@@ -92,6 +72,12 @@ registerHealthRoutes(opsServer, {
       redis.status === "ready" ? redis.ping() : Promise.reject(new Error(`redis ${redis.status}`)),
   },
   registry: metricsRegistry,
+});
+
+// Under PREFIX, which the web Caddy already forwards (`/trpc/*`); a bare path would need its own Caddy handle.
+registerPublicHealthRoute(server, {
+  path: `${serverEnv.PREFIX ?? ""}/health`,
+  check: () => db.execute(sql`select 1`),
 });
 
 registerActiveUsersGauge(metricsRegistry, (err) =>

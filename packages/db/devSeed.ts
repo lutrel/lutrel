@@ -1,7 +1,6 @@
-import { config } from "@dotenvx/dotenvx";
+import { config } from "dotenv";
 
-// Load the server env (DATABASE_URL, OPAQUE_* vars). dotenvx decrypts the encrypted
-// secrets with apps/server/.env.keys.
+// The server env: DATABASE_URL and the OPAQUE_* / SERVER_DATA_KEY secrets.
 config({ path: "../../apps/server/.env", quiet: true });
 
 import {
@@ -25,12 +24,12 @@ import {
   wipe,
 } from "@repo/crypto";
 import {
+  type DemoSeedRecord,
+  datedSeedVersion,
+  demoSeed,
   edgeCaseLoginRecords,
-  exampleLoginRecords,
-  exampleTypedRecords,
   pushChangeBytes,
   RECORD_CRYPTO_VERSION,
-  type RecordData,
   type RecordPayload,
   SEED_VAULTS,
   seedVaultIndex,
@@ -50,16 +49,13 @@ import {
   vaultsTable,
 } from ".";
 
-const EMAIL = "passmgr@example.com";
-const PASSWORD = "passmgr123";
+const EMAIL = "lutrel@example.com";
+const PASSWORD = "lutrel123";
 // `bun devSeed.ts --edge-cases` also seeds the QA edge-case records.
 const WITH_EDGE_CASES = process.argv.includes("--edge-cases");
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 async function seed() {
-  const { OPAQUE_OPRF_SEED, OPAQUE_AKE_PRIVATE_KEY } = process.env;
-  // Old name read as fallback for one release.
-  const SERVER_DATA_KEY = process.env.SERVER_DATA_KEY ?? process.env.OPAQUE_SERVER_SETUP;
+  const { OPAQUE_OPRF_SEED, OPAQUE_AKE_PRIVATE_KEY, SERVER_DATA_KEY } = process.env;
   if (!OPAQUE_OPRF_SEED || !OPAQUE_AKE_PRIVATE_KEY || !SERVER_DATA_KEY) {
     console.error(
       "OPAQUE_OPRF_SEED, OPAQUE_AKE_PRIVATE_KEY and SERVER_DATA_KEY env vars are required. Copy them from apps/server/.env (generate via bun apps/server/scripts/opaque-cf-bootstrap.ts).",
@@ -138,24 +134,38 @@ async function seed() {
     await db.insert(vaultMembersTable).values({ vaultId, userId, role: "owner", ...vaultKeyWrap });
   }
 
-  const seedRecords: RecordData[] = [
-    ...exampleLoginRecords,
-    ...exampleTypedRecords,
-    ...(WITH_EDGE_CASES ? edgeCaseLoginRecords : []),
+  const seed: DemoSeedRecord[] = [
+    ...demoSeed(),
+    ...(WITH_EDGE_CASES ? edgeCaseLoginRecords : []).map(
+      (data): DemoSeedRecord => ({
+        vault: seedVaultIndex(data),
+        versions: [{ data, daysAgo: 1 }],
+      }),
+    ),
   ];
-  console.log(`Inserting ${seedRecords.length} seed records...`);
+  console.log(`Inserting ${seed.length} seed records...`);
 
-  // Spread creation over the past ~2 years so sorting and "old password"
-  // views have something to show.
   const now = Date.now();
+  // A trashed record gets one more version: its tombstone, with the last content.
+  const versions = seed.flatMap(({ vault, versions: history, deletedDaysAgo }) => {
+    const recordId = crypto.randomUUID();
+    const dated = history.map((version) => ({ ...datedSeedVersion(version, now), deleted: false }));
+    if (deletedDaysAgo !== undefined) {
+      const last = { data: history.at(-1)!.data, daysAgo: deletedDaysAgo };
+      dated.push({ ...datedSeedVersion(last, now), data: dated.at(-1)!.data, deleted: true });
+    }
+    return dated.map((entry, i) => ({ ...entry, recordId, vault, version: i + 1 }));
+  });
+  // `seq` is the vault's write order.
+  versions.sort((a, b) => a.at.localeCompare(b.at));
+
   const seqs = new Map<string, number>();
-  const recordRows = seedRecords.map((seedRecord, i) => {
-    const { vault, vaultKey } = vaults[seedVaultIndex(seedRecord)]!;
+  const recordRows = versions.map(({ recordId, vault: index, version, data, at, deleted }) => {
+    const { vault, vaultKey } = vaults[index]!;
     const { vaultId } = vault;
     const seq = (seqs.get(vaultId) ?? 0) + 1;
     seqs.set(vaultId, seq);
-    const payload: RecordPayload = { schemaVersion: 1, ...seedRecord };
-    const recordId = crypto.randomUUID();
+    const payload: RecordPayload = { schemaVersion: 1, ...data };
     const [encryptedData, encryptionNonce] = encryptRecordData(
       vaultKey,
       {
@@ -163,13 +173,13 @@ async function seed() {
         vaultId,
         cryptoVersion: RECORD_CRYPTO_VERSION,
         stage: "sealed",
-        version: 1,
+        version,
         keyVersion: 1,
-        state: "live",
+        state: deleted ? "deleted" : "live",
       },
       JSON.stringify(payload),
     );
-    const createdAt = new Date(now - ((i * 37) % 730) * DAY_MS - i * 60_000);
+    const writtenAt = new Date(at);
 
     return {
       recordId,
@@ -178,12 +188,13 @@ async function seed() {
       encryptedData,
       encryptionNonce,
       cryptoVersion: RECORD_CRYPTO_VERSION,
-      version: 1,
+      version,
       seq,
       clientChangeId: crypto.randomUUID(),
-      clientUpdatedAt: createdAt,
-      created_at: createdAt,
-      updated_at: createdAt,
+      clientUpdatedAt: writtenAt,
+      created_at: writtenAt,
+      updated_at: writtenAt,
+      deleted_at: deleted ? writtenAt : null,
     };
   });
 
@@ -197,11 +208,11 @@ async function seed() {
         usedBytes: rows.reduce((sum, row) => sum + pushChangeBytes(row), 0),
       })
       .where(eq(vaultsTable.vaultId, vault.vaultId));
-    console.log(`  ${meta.name}: ${rows.length} records`);
+    console.log(`  ${meta.name}: ${new Set(rows.map((row) => row.recordId)).size} records`);
   }
 
   console.log(
-    `Done! Seeded user ${EMAIL} / ${PASSWORD} with ${recordRows.length} records in ${vaults.length} vaults.`,
+    `Done! Seeded user ${EMAIL} / ${PASSWORD} with ${seed.length} records in ${vaults.length} vaults.`,
   );
   console.log(`Recovery key (dev only): ${toBase64(recoveryKey)}`);
   process.exit(0);

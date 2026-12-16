@@ -8,28 +8,33 @@ import { ACCENT_STORAGE_KEY, THEME_STORAGE_KEY } from "@repo/ui-shared";
 export const PREF_KEYS = {
   theme: THEME_STORAGE_KEY,
   accent: ACCENT_STORAGE_KEY,
-  sort: "pass-mgr-sort",
+  sort: "lutrel-sort",
   /** Web "All vaults" list: grouped by vault ("By vault" in the sort menu). */
-  groupByVault: "pass-mgr-group-by-vault",
+  groupByVault: "lutrel-group-by-vault",
   /** "all" or a vault id; a vault this profile doesn't have reads as "all". */
-  vaultFilter: "pass-mgr-vault-filter",
+  vaultFilter: "lutrel-vault-filter",
   /** Per profile: see `biometricDismissedKey`. */
   biometricDismissed: "biometric-dismissed",
   /** Per profile: see `backupReminderSnoozedKey`. */
   backupReminderSnoozed: "backup-reminder-snoozed",
+  /** Per profile: see `staleDeviceCredentialKey`. */
+  staleDeviceCredential: "stale-device-credential",
   recentRecords: "search.recent-records",
   /** Web categories sidebar, from `lg` up (narrower it is always collapsed). */
-  sidebarCollapsed: "pass-mgr-sidebar-collapsed",
-  /** Opt-in favicon lookups (`WebsiteIconsContext`); off sends no host to DuckDuckGo. */
-  websiteIcons: "pass-mgr-website-icons",
+  sidebarCollapsed: "lutrel-sidebar-collapsed",
+  /** Opt-in favicon lookups (`WebsiteIconsContext`); off sends no host to DuckDuckGo or our server. */
+  websiteIcons: "lutrel-website-icons",
+  /** Opt-in error reports to our own server (ADR 0003). */
+  errorReports: "lutrel-error-reports",
+  unsentErrorReports: "lutrel-unsent-error-reports",
 
-  generatorMode: "pass-mgr-generator-mode",
-  generatorPasswordOptions: "pass-mgr-generator-password-options",
-  generatorPassphraseOptions: "pass-mgr-generator-passphrase-options",
+  generatorMode: "lutrel-generator-mode",
+  generatorPasswordOptions: "lutrel-generator-password-options",
+  generatorPassphraseOptions: "lutrel-generator-passphrase-options",
 
-  clipboardClearSeconds: "pass-mgr-clipboard-clear",
-  autoLockMinutes: "pass-mgr-auto-lock",
-  revealTimeoutSeconds: "pass-mgr-reveal-timeout",
+  clipboardClearSeconds: "lutrel-clipboard-clear",
+  autoLockMinutes: "lutrel-auto-lock",
+  revealTimeoutSeconds: "lutrel-reveal-timeout",
 } as const;
 
 export type PreferenceKey = (typeof PREF_KEYS)[keyof typeof PREF_KEYS];
@@ -37,6 +42,11 @@ export type PreferenceKey = (typeof PREF_KEYS)[keyof typeof PREF_KEYS];
 /** The user declined biometric unlock for this profile (ADR 0001 D2: per profile). */
 export function biometricDismissedKey(profileId: string): string {
   return `${PREF_KEYS.biometricDismissed}:${profileId}`;
+}
+
+/** The server-side device credential of a biometric unlock the OS dropped, until a password unlock removes it. */
+export function staleDeviceCredentialKey(profileId: string): string {
+  return `${PREF_KEYS.staleDeviceCredential}:${profileId}`;
 }
 
 /** When the user last put off the backup reminder for this profile (ADR 0001 D12). */

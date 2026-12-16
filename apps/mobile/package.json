@@ -9,6 +9,10 @@
     "prebuild": "expo prebuild",
     "android": "expo run:android",
     "ios": "expo run:ios",
+    "start:dev": "APP_VARIANT=development expo start --dev-client",
+    "prebuild:dev": "APP_VARIANT=development expo prebuild --clean",
+    "ios:dev": "APP_VARIANT=development expo run:ios",
+    "android:dev": "APP_VARIANT=development expo run:android",
     "web": "expo start --web"
   },
   "dependencies": {

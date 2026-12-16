@@ -12,7 +12,7 @@ import { useStore } from "../providers/StoreProvider";
 export type ExportError = "wrong_password" | "failed";
 
 export const EXPORT_ERROR_MESSAGES: Record<ExportError, string> = {
-  wrong_password: "That's not your passmgr password.",
+  wrong_password: "That's not your Lutrel password.",
   failed: "The export couldn't be created. Please try again.",
 };
 

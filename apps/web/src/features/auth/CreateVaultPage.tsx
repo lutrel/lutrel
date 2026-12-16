@@ -127,7 +127,7 @@ export default function CreateVaultPage() {
     <>
       <PageMeta
         title="Create a vault"
-        description="Create a passmgr vault. Encrypted on your device; sync it across devices whenever you want."
+        description="Create a Lutrel vault. Encrypted on your device; sync it across devices whenever you want."
         canonicalPath={authPaths.create}
       />
       <RecoveryKeyDialog
@@ -144,8 +144,8 @@ export default function CreateVaultPage() {
         }}
       />
 
-      <div className="flex w-full flex-col sm:col-span-full sm:mx-auto sm:max-w-md">
-        <Card variant="glass" flatOnPhone>
+      <div className="flex w-full flex-col sm:col-span-full sm:mx-auto sm:max-w-sm">
+        <Card variant="plain">
           <StepBar
             onBack={back}
             step={canSync ? (step === "vault" ? 1 : 2) : undefined}

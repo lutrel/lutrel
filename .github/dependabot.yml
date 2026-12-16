@@ -17,51 +17,75 @@ updates:
     labels:
       - dependencies
       - javascript
+    # One PR a week for every minor and patch update (each update PR runs ~30 runner-minutes);
+    # a major comes on its own, or with its family below.
     groups:
+      minor-and-patch:
+        applies-to: version-updates
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
       types:
+        update-types:
+          - major
         patterns:
           - "@types/*"
       eslint:
+        update-types:
+          - major
         patterns:
           - "eslint"
           - "eslint-*"
           - "@eslint/*"
           - "oxlint"
       vitest:
+        update-types:
+          - major
         patterns:
           - "vitest"
           - "@vitest/*"
       stryker:
+        update-types:
+          - major
         patterns:
           - "@stryker-mutator/*"
       storybook:
+        update-types:
+          - major
         patterns:
           - "storybook"
           - "@storybook/*"
       react:
+        update-types:
+          - major
         patterns:
           - "react"
           - "react-dom"
           - "@types/react"
           - "@types/react-dom"
       trpc:
+        update-types:
+          - major
         patterns:
           - "@trpc/*"
       drizzle:
+        update-types:
+          - major
         patterns:
           - "drizzle-orm"
           - "drizzle-kit"
       noble:
+        update-types:
+          - major
         patterns:
           - "@noble/*"
-      minor-and-patch:
-        applies-to: version-updates
-        update-types:
-          - minor
-          - patch
 
   - package-ecosystem: github-actions
-    directory: /
+    directories:
+      - /
+      - /.github/actions/*
     schedule:
       interval: weekly
       day: monday

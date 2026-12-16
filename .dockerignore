@@ -7,6 +7,8 @@ apps/mobile
 
 # Dev infrastructure (managed by docker-compose)
 infra/
+# Served by the web image on the former app hosts
+!infra/legacy-host
 
 # Build artifacts
 **/dist

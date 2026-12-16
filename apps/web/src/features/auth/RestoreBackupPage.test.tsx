@@ -86,7 +86,7 @@ function renderPage() {
   return location;
 }
 
-function file(content: string, name = "passmgr-backup.json") {
+function file(content: string, name = "lutrel-backup.json") {
   return new File([content], name, { type: "application/json" });
 }
 

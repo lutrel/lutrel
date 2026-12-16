@@ -3,7 +3,7 @@
  * checks the shared classes): a soft tinted well with a hairline border, white on focus.
  */
 export const fieldSurface =
-  "rounded-lg border bg-field text-foreground text-[16px] dark:bg-white/5 focus:bg-white dark:focus:bg-white/8";
+  "rounded-lg border bg-field text-foreground text-[16px] dark:bg-white/5 focus:bg-white dark:focus:bg-white/5";
 
 export const fieldBorder = (invalid: boolean) =>
   invalid

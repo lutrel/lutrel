@@ -32,15 +32,71 @@ A linked profile also registers the credential's public key (`user.registerDevic
 `device_credentials`; `biometricDeviceLogin` in the material), and the same prompt then signs a device login:
 `login.startDeviceLogin` (nonce + server ephemeral X25519, `devicelogin:<attemptId>`, 5 min) → the WebAuthn challenge is
 `deviceLoginChallenge(nonce, serverPub, clientPub)` → `login.finishDeviceLogin` (assertion checked in
-`apps/server/src/auth/webauthn.ts`: origin in `allowedOrigins`, rpId hash, UP + UV, signature, growing counter;
+`apps/server/src/auth/webauthn.ts`: origin in `webAuthnOrigins` and the rpId hash it is configured with (never read from the
+client data), UP + UV, signature, growing counter;
 session key = HKDF of the X25519 secret, `deviceSessionKey`), then two-factor as for a password login. Such a session is
 `passwordless`: never fresh auth and no reset of the password throttle. A credential stops logging in
 `SESSION_MAX_AGE_MS` after its last password login (`passwordVerifiedAt`); `useLinkDeviceCredential` (unlocked tree) links it
 to every session of the device (`user.linkDeviceCredential`, a password session also renews it, up to that session's login time, never backwards). Revoking a session deletes
 its device's credential (`Session.deviceCredentialId`), revoke-others every other one, a password change / recovery all of
 them; a credential the server refuses is forgotten on the device (`useDeviceLogin`), so enrollment is offered again.
-`useBiometricUnlock` prepares the login before the click (Safari's gesture window); there is no automatic reconnect after
-a biometric unlock (it needs the prompt): `useReconnect` reconnects through it when no OPAQUE password is kept.
+`useBiometricUnlock` prepares the login before the click (Safari's gesture window); `useDeviceLogin.prepare` reuses a fresh
+prepared login for the same credential (app-wide, a dropped one is kept `DROP_GRACE_MS` for a remount), so remounts and
+retries don't start new ones. Per-IP limits (`apps/server/src/rate-limit.ts`, a minute, one bucket each):
+`login.startDeviceLogin` / `login.finishDeviceLogin` 30 (they need a valid credential and a signature, no password
+guesses), the other `login.*`, `register.*` and `recovery.*` calls 10, everything else 100. There is no automatic
+reconnect after a biometric unlock (it needs the prompt): `useReconnect` reconnects through it when no OPAQUE password
+is kept. Enrolling a linked profile with neither a session nor a kept password (after a biometric unlock that stayed
+offline) fails with `BiometricEnrollOfflineError`: the UI asks for a password unlock first.
+Browser extension: the same unlock and device login (apps/extension/CLAUDE.md, Biometric unlock). Its rpId is the web
+app's host, so its assertions carry that host's rpId hash and a fixed extension origin: `chrome-extension://<extension
+id>`, `moz-extension://<sha256 of the gecko id, each nibble a–p>`. The server takes them from `EXTENSION_ORIGINS`
+(dev and store builds have other ids) with the rpId `EXTENSION_RP_ID` (default: the first `CORS_ORIGIN`'s host;
+`parseWebAuthnOrigins`, `apps/server/src/util/allowed-origins.ts`); a web origin keeps its own host. They are not CORS
+origins. The host starts the login when the popup asks for the prompt (`biometricPrompt` carries the challenge),
+the popup signs it with the unlock's prompt, and the host finishes it after the unlock (`host/device-login.ts`):
+its X25519 key and the session key never leave the host. Same rules as web (`passwordless`, two-factor, the
+credential's `SESSION_MAX_AGE_MS` since the last password login, renewed by `useLinkDeviceCredential` in the host);
+a code goes with the unlock as for a password unlock, none or a wrong one locks again.
+Desktop app (`apps/desktop`, origin `tauri://localhost`): no WebAuthn (no rpId domain there), Touch ID instead (below).
+
+### Desktop Touch ID unlock
+
+The same enrollment and unlock UI (`BiometricEnrollPage` after an unlock, Settings → Security "Unlock with Touch ID",
+the unlock card's "Unlock with Touch ID") on another `BiometricAuthenticator` (`@repo/client`
+`setBiometricAuthenticator`, installed by `installDesktopShell`: `desktopTouchId` in `apps/web/src/lib/desktop-shell.ts`).
+Enrolling makes a random 32-byte secret, hands it to the app's keychain (`biometric_enroll`: an item only Touch ID
+opens, `kSecAccessControlBiometryCurrentSet`, apps/desktop/CLAUDE.md, Touch ID) and stores the account key wrapped with
+it as the PRF output would be (`wrapAccountKeyWithPrf`; a random 32-byte credential id, no PRF salt) in the
+profile database. Unlocking reads the secret behind the Touch ID prompt (`biometric_unlock`) and unwraps.
+
+Device login (ADR 0004): the secret also derives the **device key**, an Ed25519 key (`desktopDeviceKey`, HKDF
+`lutrel/desktop-device-key/v1`), never stored. A linked profile's enrollment registers its public half like a WebAuthn
+credential (`user.registerDeviceCredential`, fresh password login, algorithm `DESKTOP_KEY_ALG`, -65537 in COSE's
+private-use range), so it needs the server as on the web (`canEnrollBiometric`); an enrollment from before it (no
+`biometricDeviceLogin`) is offered again. The unlock's one prompt then also signs the device login: `desktopTouchId`
+signs `desktopDeviceLoginMessage(challenge)` (`lutrel/desktop-device-login/v1` + the `deviceLoginChallenge` of the
+web flow, so the signature covers both X25519 keys) and sends the signature alone, no `authenticatorData` /
+`clientDataJSON`. The server (`verifyDeviceProof`, `apps/server/src/auth/webauthn.ts`) takes only that form for a
+`DESKTOP_KEY_ALG` credential and only a full assertion for a WebAuthn one; there is no counter (`signCount` stays 0).
+Everything after is the web device login: session key from the X25519 agreement, `passwordless` (never fresh auth),
+two-factor, `SESSION_MAX_AGE_MS` since the last password login, `useLinkDeviceCredential`, so a linked profile is
+`online` after a Touch ID unlock and syncs and streams without the password; `useReconnect` reconnects through the
+prompt (`reconnectWithDevice`, through the installed `BiometricAuthenticator`). Revoking the Mac's session (Settings →
+Devices & activity, on any device), revoke-others, a password change or recovery delete its credential: the next
+device login is refused, `useDeviceLogin` forgets the enrollment, the vault opens `offline` and the password is next.
+
+An item the OS dropped (the enrolled fingerprints changed) comes back `null`: the device key is gone with it, so the
+server's credential can never sign again. `BiometricGoneError`, `useUnlock` forgets the enrollment
+(`forgetQuickUnlock`, offered again after the next password unlock) and the card falls back to the password; a
+cancelled or failed prompt keeps it. `forgetQuickUnlock` (Settings off, password change, recovery) and profile
+removal also delete the keychain item (`BiometricAuthenticator.forget`); Settings off and profile removal, online,
+also remove the server's credential (`user.removeDeviceCredential`).
+
+The credential the server still holds after `BiometricGoneError` is noted per profile in the device preferences
+(`staleDeviceCredentialKey`). The next online password unlock (`useUnlock`: `unlock`, or `unlockLocal` once its
+background connect is `online`) removes it with `removeStaleDeviceCredential` and drops the note; an offline unlock
+or a failed call leaves the note for the next one.
 
 ## Registration and login
 
@@ -61,12 +117,12 @@ Login:
    `login.verifySecondFactor` takes a TOTP code (±1 step, step > `lastUsedStep`) or a backup code, each code claims a
    throttle attempt right before it is checked (`claimLoginAttempt`, a right one resets it; a device login's codes count
    on their own `loginthrottle:device:` / `loginlock:device:` keys, never the password throttle), `SECOND_FACTOR_MAX_ATTEMPTS` burn the challenge (`SECOND_FACTOR_INVALID` / `_EXPIRED`), then continues as below
-   (session marked `secondFactor`). Otherwise it creates the session in Redis (24h sliding TTL, hard cap `SESSION_MAX_AGE_MS` = 30 days from `authenticatedAt`; indexed per user in `usersessions:<userId>`, a sorted set by last activity; `deviceName` from the client's `x-device-name` header, `ClientProvider`'s `deviceName`), returns `sessionId` + the wrapped account key + its recovery wrap (`recoveryKeys`, cached for an offline reset) + `vaultKeys` (one wrap per live vault membership) + the current `userKeyPair`
+   (session marked `secondFactor`). Otherwise it creates the session in Redis (24h sliding TTL, hard cap `SESSION_MAX_AGE_MS` = 30 days from `authenticatedAt`; indexed per user in `usersessions:<userId>`, a sorted set by last activity; `deviceName` from the client's `x-device-name` header, `ClientProvider`'s `deviceName`, sent with `finishLogin` and `finishDeviceLogin`; the desktop app sends the Mac's computer name, apps/desktop/CLAUDE.md, Device name), returns `sessionId` + the wrapped account key + its recovery wrap (`recoveryKeys`, cached for an offline reset) + `vaultKeys` (one wrap per live vault membership) + the current `userKeyPair`
    Client: `loginUser`'s `onSecondFactor` prompt (`SecondFactorPrompt`, only called when challenged; `null` → `SecondFactorCancelledError`).
    Login forms pass their own (`useSecondFactorRequest`: web `LoginPage` inline step, mobile sheets); every other login (reconnect,
    `freshLogin`) uses `SecondFactorPromptProvider` (web `SecondFactorPromptRoot` dialog; mobile has none, so a background reconnect
    gives `second_factor` and the user signs in again from Settings). `registerLocalVault` never asks (`noSecondFactor`)
-5. Client: `secretsStore.unlockSession()` derives `sessionSecret` and `authKey` from `sessionKey` via HKDF; `unlockVault()` then unwraps the account key with the Argon2id password KEK (KEK derived in a worker) and the vault keys and the keypair with the account key (`secretsStore.loadVaultKeys` / `loadUserKeyPair`, which checks the private key against the public key; a personal vault key or keypair that doesn't open fails the unlock, any other vault whose key doesn't open is skipped and its records stay hidden). All of it is cached in the account's profile database for offline unlock (`StoreProvider.openAccountProfile`: the profile of that `userId`, or a new one next to the others; never a wipe), but only once it is checked (`verifyServerKeyring`): the account key the password opened must open the server's personal vault key and keypair and, for a known profile, the personal vault key stored there, so a broken or foreign server copy never replaces the only one an offline unlock has. A reconnect (`useConnectServer`) checks the server's keys against the unlocked account key the same way (`reconnectKeyMaterial`, `rejected` otherwise); a password wrap other than the stored one is taken only when it opens with the typed password to that account key, or is the one this device made for a password change the server didn't confirm (kept with the OPAQUE password, `keepOpaquePassword`); otherwise the stored one stays. It attaches the new session only once it is known to be this vault's account and the vault is still unlocked: attaching makes the mode `online`, which starts a sync, and a sync with another account's session would replace this vault's data. A key mismatch gives `rejected`, a lock meanwhile `cancelled`, any other failure `unreachable`. Signing in with the email of a profile on the device unlocks it locally like picking it (`useUnlock().unlockByEmail`). Memory only on web; mobile persists the session bundle per profile in Keychain/Keystore (restored behind the OS biometric prompt on launch, `useSessionRestore`, and after a lock by the welcome screen's `BiometricUnlockButton`, `useBiometricRestore`; `hasLoginBundle` reads a prompt-free marker)
+5. Client: `secretsStore.unlockSession()` derives `sessionSecret` and `authKey` from `sessionKey` via HKDF; `unlockVault()` then unwraps the account key with the Argon2id password KEK (KEK derived in a worker) and the vault keys and the keypair with the account key (`secretsStore.loadVaultKeys` / `loadUserKeyPair`, which checks the private key against the public key; a personal vault key or keypair that doesn't open fails the unlock, any other vault whose key doesn't open is skipped and its records stay hidden). All of it is cached in the account's profile database for offline unlock (`StoreProvider.openAccountProfile`: the profile of that `userId`, or a new one next to the others; never a wipe), but only once it is checked (`verifyServerKeyring`): the account key the password opened must open the server's personal vault key and keypair and, for a known profile, the personal vault key stored there, so a broken or foreign server copy never replaces the only one an offline unlock has. A reconnect (`useConnectServer`) checks the server's keys against the unlocked account key the same way (`reconnectKeyMaterial`, `rejected` otherwise); a password wrap other than the stored one is taken only when it opens with the typed password to that account key, or is the one this device made for a password change the server didn't confirm (kept with the OPAQUE password, `keepOpaquePassword`); otherwise the stored one stays. It attaches the new session only once it is known to be this vault's account and the vault is still unlocked: attaching makes the mode `online`, which starts a sync, and a sync with another account's session would replace this vault's data. A key mismatch gives `rejected`, a lock meanwhile `cancelled`, any other failure `unreachable`. Signing in with the email of a profile on the device unlocks it locally like picking it (`useUnlock().unlockByEmail`). Memory only on web, except in the desktop app (below); mobile persists the session bundle per profile in Keychain/Keystore (restored behind the OS biometric prompt on launch, `useSessionRestore`, and after a lock by the welcome screen's `BiometricUnlockButton`, `useBiometricRestore`; `hasLoginBundle` reads a prompt-free marker)
 
 ## Session modes
 
@@ -82,18 +138,38 @@ switch while unlocked, `app/VaultLock.tsx`, so every page locks) ends the server
 (the persisted bundle restores it). Losing the network does **not** change `mode`: it sets the separate `networkOffline` flag (`navigator.onLine`
 / `online`·`offline` events), which pauses sync and SSE; `summarizeSync` combines both. Writes go to the local
 database + outbox in every mode; the `online` event (or attaching server auth) syncs.
+Desktop app (`apps/desktop`): the same restore model without the biometric prompt. `installDesktopShell`
+(`apps/web/src/lib/desktop-shell.ts`) hands `@repo/store` the OS keychain (`setLoginBundleStorage`, Tauri commands
+`session_store` / `session_load` / `session_clear`, one keychain item holding the unlocked profile's bundle), so
+`persistSession` saves it on unlock and `SessionRestore` (`useSessionRestore`) reopens the vault on start without the
+password. Every lock drops the item before the reload, else the reload would restore it: `useLockVault` wipes the
+keys first (so a `persistSession` during the logout, after a 401, saves nothing) and clears the item as its last step,
+after any save already under way (`@repo/store` runs saves and clears in call order). The shell also clears it
+before it dispatches `lutrel:desktop-lock` on screen lock, fast user switching, display sleep and window close, for a page
+that never runs the lock; before the Mac sleeps it reloads the webview instead, so the keys leave memory before the sleep.
+Only a quit while unlocked (or a restart of the Mac) leaves it for the next start. The quick access panel (a window and
+page of its own, apps/desktop/CLAUDE.md, Quick access) restores the vault from the same item each time it opens, with
+sync off, and its keys go with its window when it closes; every lock closes it (the shell's locks first, the page's
+own lock when it drops the item). Unlocked in the panel (no item), it stores the item, and the main window, locked or
+`offline`, reloads to restore it (`lutrel:desktop-session-stored`); opening the panel on an `offline` session stores
+nothing, so it never reloads the main window.
 Mobile: a restored session has no password in memory, so once it expires the vault stays unlocked `offline` until the
 user signs in again in `ReconnectSheet` (only attaches server auth). Its welcome screen lists the device's profiles
 (`ProfileList`: each a shortcut to its unlock, Remove all) from two profiles on; a single one is the Unlock button's.
 
+Browser extension (`apps/extension`, a client of its own): the same providers run without a UI in Chrome's offscreen
+document or Firefox's event page; the unlocked state (account key + server session) is kept in `chrome.storage.session`
+only, so it survives the browser stopping the background, and locks after the web app's default auto-lock without popup
+use and on browser close (`apps/extension/CLAUDE.md`, Vault host, unlock and lock). The desktop app can hand a paired
+extension that same bundle while its vault is open (native messaging, `docs/architecture/native-messaging.md`,
+Pairing and Unlock; the extension's side: `apps/extension/CLAUDE.md`, Desktop app unlock).
+
 ## Demo vault unlock
 
-On a demo build (`docs/architecture/local-vaults.md`), the unlock of a demo profile (`DemoUnlockCard`) has no password
-field, biometrics or recovery: **Continue demo** unlocks with `DEMO_PASSWORD` (`useDemoVault().continueDemo`, a normal
-`unlockLocal`), **Start a new demo** replaces it with a fresh one. A demo profile is never offered biometric
-enrollment. In demo mode the Switch vault sheet adds no vault or account. Seven taps within 3 s on the welcome or
-unlock page (`useDemoEscapeHatch`) toggle `passmgr:demo-override` in `localStorage`: the normal screens for that
-browser (`isDemoMode`); a demo profile stays a demo profile.
+The unlock of a demo profile (`DemoUnlockCard`, on the unlock page and on `/demo`; `docs/architecture/local-vaults.md`)
+has no password field, biometrics or recovery: **Continue demo** unlocks with `DEMO_PASSWORD`
+(`useDemoVault().continueDemo`, a normal `unlockLocal`), **Start a new demo** replaces it with a fresh one. A demo
+profile is never offered biometric enrollment.
 
 ## Recovery
 

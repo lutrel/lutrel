@@ -1,0 +1,46 @@
+{
+  "name": "extension",
+  "private": true,
+  "version": "0.0.1",
+  "description": "Lutrel browser extension (Manifest V3, Chrome and Firefox)",
+  "type": "module",
+  "scripts": {
+    "build": "node --env-file-if-exists=.env scripts/build.ts",
+    "dev:browser": "node --env-file-if-exists=.env scripts/dev.ts",
+    "lint": "oxlint --type-aware",
+    "typecheck": "tsc7 --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.61.1",
+    "@repo/typescript-config": "workspace:*",
+    "@tailwindcss/vite": "catalog:",
+    "@types/chrome": "^0.3.7",
+    "@types/jsdom": "^30.0.0",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "jsdom": "^29.1.1",
+    "oxlint": "catalog:",
+    "oxlint-tsgolint": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "vitest": "catalog:",
+    "web-ext": "^10.8.0"
+  },
+  "dependencies": {
+    "@repo/client": "workspace:*",
+    "@repo/crypto": "workspace:*",
+    "@repo/schema": "workspace:*",
+    "@repo/store": "workspace:*",
+    "@repo/ui": "workspace:*",
+    "@repo/util": "workspace:*",
+    "lucide-react": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "sqlocal": "^0.18.0",
+    "tailwindcss": "catalog:"
+  }
+}

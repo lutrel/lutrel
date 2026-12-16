@@ -1,11 +1,10 @@
 import { SessionContext } from "@repo/client";
 import type { LocalProfile } from "@repo/store";
 import type { ContextType } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createFakeStore, profileEntry } from "@/test/fake-store";
 import { renderWithProviders, screen } from "@/test/render";
 import AccountSettingsPage from "./AccountSettingsPage";
-import BackupSettingsPage from "./BackupSettingsPage";
 
 const store = createFakeStore();
 vi.mock("@repo/client/src/providers/StoreProvider", async (importActual) => ({
@@ -27,7 +26,6 @@ beforeEach(() => {
   store.profiles = [{ ...profileEntry(DEMO, "Demo vault"), demo: true }];
   store.profile = DEMO;
 });
-afterEach(() => vi.unstubAllEnvs());
 
 describe("Account & sync of a demo vault", () => {
   it("says it can't sync and offers no account or password change", () => {
@@ -41,13 +39,5 @@ describe("Account & sync of a demo vault", () => {
     expect(screen.queryByRole("button", { name: /Create online account/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /Change password/ })).toBeNull();
     expect(screen.getByRole("button", { name: "Remove" })).toBeTruthy();
-  });
-
-  it("keeps export in demo mode, import not", () => {
-    vi.stubEnv("VITE_DEMO_MODE", "true");
-    renderWithProviders(<BackupSettingsPage />);
-    expect(screen.getByRole("button", { name: "Export backup" })).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: "Import" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Choose file" })).toBeNull();
   });
 });

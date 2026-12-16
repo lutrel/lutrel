@@ -76,13 +76,12 @@ export const Small = meta.story({
   ),
 });
 
-/** The auth-screen card: frosted glass over the color light field. */
-export const Glass = meta.story({
+/** The auth-screen form: no chrome, straight on the page. */
+export const Plain = meta.story({
   parameters: { layout: "fullscreen" },
   render: () => (
-    <div className="relative isolate grid min-h-screen place-items-center p-6">
-      <div className="light-field" />
-      <Card variant="glass" className="w-full max-w-md">
+    <div className="grid min-h-screen place-items-center p-6">
+      <Card variant="plain" className="w-full max-w-sm">
         <CardHeader>
           <CardTitle>Welcome back</CardTitle>
           <CardDescription>

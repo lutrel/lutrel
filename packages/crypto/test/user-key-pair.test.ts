@@ -15,7 +15,7 @@ import {
 } from "../src/user-key-pair";
 import { genKey } from "../src/util/secrets-utils";
 
-const AAD = fromString("passmgr/vault-key/v1/vault-a/1");
+const AAD = fromString("lutrel/vault-key/v1/vault-a/1");
 
 describe("createUserKeyPair / unwrapUserPrivateKey", () => {
   it("wraps a private key under the account key that belongs to the public key", () => {
@@ -63,7 +63,7 @@ describe("createUserKeyPair / unwrapUserPrivateKey", () => {
     const [encryptedPrivateKey, privateKeyEncryptionNonce] = encryptXChaChaWithAAD(
       accountKey,
       genKey(),
-      fromString("passmgr/user-private-key/v1/1"),
+      fromString("lutrel/user-private-key/v1/1"),
     );
     expect(() =>
       unwrapUserPrivateKey(accountKey, {
@@ -146,7 +146,7 @@ describe("sealToPublicKey / unsealFromPublicKey", () => {
         privateKey,
         sender.keyPair.publicKey,
         sealed,
-        fromString("passmgr/vault-key/v1/vault-b/1"),
+        fromString("lutrel/vault-key/v1/vault-b/1"),
       ),
     ).rejects.toThrow();
   });
@@ -230,7 +230,7 @@ describe("publicKeyFingerprint", () => {
 
   it("matches a known vector (format pinned)", () => {
     expect(publicKeyFingerprint(toBase64(new Uint8Array(32).fill(9)))).toMatchInlineSnapshot(
-      `"31097 39042 64238 79004 16333 83159"`,
+      `"50316 54322 65717 59941 17314 14885"`,
     );
   });
 });

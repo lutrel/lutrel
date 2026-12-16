@@ -17,7 +17,7 @@ import { decryptXChaChaWithAAD, encryptXChaChaWithAAD } from "./util/aead";
  * another key, which fails the tag just like a wrong password.
  */
 
-const EXPORT_AAD = fromString(`passmgr/export/v${EXPORT_FORMAT_VERSION}`);
+const EXPORT_AAD = fromString(`lutrel/export/v${EXPORT_FORMAT_VERSION}`);
 
 /** The KDF block for a new export: Argon2id with the given salt and cost. */
 export function exportKdf(

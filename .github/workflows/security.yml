@@ -16,6 +16,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    uses: ./.github/workflows/changes.yml
+
+  # Runs on every change: a secret can land in any file, docs included.
   gitleaks:
     name: gitleaks
     runs-on: ubuntu-latest
@@ -39,6 +43,8 @@ jobs:
 
   semgrep-image:
     name: semgrep image
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     outputs:
       image: ${{ steps.ref.outputs.image }}
@@ -53,7 +59,8 @@ jobs:
 
   semgrep:
     name: semgrep
-    needs: semgrep-image
+    needs: [changes, semgrep-image]
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     container:
       image: ${{ needs.semgrep-image.outputs.image }}

@@ -4,7 +4,7 @@ import { createMMKV } from "react-native-mmkv";
 
 export function usePreferencesStore() {
   return useMemo<PreferencesStore>(() => {
-    const storage = createMMKV({ id: "pass-mgr-prefs" });
+    const storage = createMMKV({ id: "lutrel-prefs" });
 
     return {
       get(key: string): string | null {

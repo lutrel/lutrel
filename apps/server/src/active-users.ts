@@ -5,7 +5,7 @@ const WINDOWS = { "1d": 1, "7d": 7, "30d": 30 } as const;
 
 export function registerActiveUsersGauge(registry: Registry, onError?: (err: unknown) => void) {
   new Gauge({
-    name: "passmgr_active_users",
+    name: "lutrel_active_users",
     help: "Approximate distinct users with an authenticated request in the last 1 / 7 / 30 UTC days",
     labelNames: ["window"] as const,
     registers: [registry],

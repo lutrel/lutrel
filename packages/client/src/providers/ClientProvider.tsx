@@ -1,4 +1,3 @@
-import { DEVICE_NAME_HEADER } from "@repo/crypto";
 import type { AppRouter } from "@repo/types";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -10,7 +9,8 @@ import {
 } from "@trpc/client";
 import type { EventSourceLike } from "@trpc/server/unstable-core-do-not-import";
 import { createContext, type ReactNode, useContext, useState } from "react";
-import { generateAuthHeaders, generateSubscriptionParams } from "../util/headers";
+import { generateSubscriptionParams } from "../util/headers";
+import { requestHeaders } from "../util/request-headers";
 import { serverHost } from "../util/server-url";
 import { TRPCProvider } from "../util/trpc";
 
@@ -60,9 +60,10 @@ type ClientProviderProps = {
   eventSource?: EventSourceLike.AnyConstructor;
   /**
    * How this device is named in the account's session list ("Firefox on
-   * macOS"). Sent with each login.
+   * macOS"). Sent with each login, password or device; a promise for a name
+   * the platform looks up (the desktop app's computer name).
    */
-  deviceName?: string;
+  deviceName?: string | Promise<string>;
 };
 
 export default function ClientProvider({
@@ -85,14 +86,7 @@ export default function ClientProvider({
           }),
           false: httpLink({
             url: serverUrl,
-            async headers({ op }) {
-              const headers = await generateAuthHeaders(op);
-              // Header values are Latin-1 only; device names may not be.
-              if (deviceName && op.path === "login.finishLogin") {
-                headers[DEVICE_NAME_HEADER] = encodeURIComponent(deviceName);
-              }
-              return headers;
-            },
+            headers: ({ op }) => requestHeaders(op, deviceName),
           }),
         }),
       ],

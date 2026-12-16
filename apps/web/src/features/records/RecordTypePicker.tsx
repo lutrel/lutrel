@@ -1,5 +1,5 @@
-import { RECORD_TYPE_LABELS } from "@repo/client";
-import { RECORD_TYPES, type RecordType } from "@repo/schema";
+import { CREATABLE_RECORD_TYPES, RECORD_TYPE_LABELS } from "@repo/client";
+import type { RecordType } from "@repo/schema";
 import { ChevronRightIcon } from "lucide-react";
 import { Link } from "wouter";
 import { RecordTypeTile } from "./RecordAvatar";
@@ -14,7 +14,7 @@ export function RecordTypePicker({ hrefFor }: RecordTypePickerProps) {
   return (
     <nav aria-label="Item type" className="px-3 py-4 sm:px-5 sm:py-5">
       <ul className="grid gap-1 sm:grid-cols-2">
-        {RECORD_TYPES.map((type) => (
+        {CREATABLE_RECORD_TYPES.map((type) => (
           <li key={type}>
             <Link
               href={hrefFor(type)}

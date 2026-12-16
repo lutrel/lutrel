@@ -10,10 +10,10 @@ bun ./devResetDB.ts   # Reset dev database (truncate data, keep schema)
 only). Needed after migrations were squashed into a new baseline; follow with `pnpm db:seed`.
 
 Deployed migrations: `migrate.ts` (drizzle-orm's migrator, same `drizzle.__drizzle_migrations` rows as
-`drizzle-kit migrate`) runs as the owner role, then creates / updates `APP_DB_USER` (`passmgr_app`): login, DML on every
+`drizzle-kit migrate`) runs as the owner role, then creates / updates `APP_DB_USER` (`lutrel_app`): login, DML on every
 table in `public`, no DDL, never superuser. The server connects only as that role (compose `migrate` service, its image
 has no drizzle-kit). It runs before every deploy, so the grants cover tables new migrations add:
-`DATABASE_URL=<owner url> APP_DB_USER=passmgr_app APP_DB_PASSWORD=… bun packages/db/migrate.ts`. A migration that needs
+`DATABASE_URL=<owner url> APP_DB_USER=lutrel_app APP_DB_PASSWORD=… bun packages/db/migrate.ts`. A migration that needs
 a new privilege for the app (a sequence elsewhere, a function) must add it to `grantAppRole`. The deploy migrates while
 the previous release still serves, so a migration must work with the old server too (expand first; drop or rename a
 column only a release after the code stops using it). Dev keeps `pnpm db:migrate` (drizzle-kit) and the superuser.

@@ -7,6 +7,10 @@ describe("emptyCategoryCreateType", () => {
     expect(emptyCategoryCreateType("ssh_key")).toBe("ssh_key");
   });
 
+  it("offers nothing for passkeys: only the extension makes them", () => {
+    expect(emptyCategoryCreateType("passkey")).toBeUndefined();
+  });
+
   it("offers nothing for all items, favorites or picked tags", () => {
     expect(emptyCategoryCreateType("all")).toBeUndefined();
     expect(emptyCategoryCreateType("favorites")).toBeUndefined();

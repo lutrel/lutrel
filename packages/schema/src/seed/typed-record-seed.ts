@@ -4,7 +4,8 @@ import type { RecordData } from "../record-types";
  * Dev seed data for every record type but logins (`login-record-seed.ts`),
  * so the type icons, forms, filters and detail views have something to show.
  * Card numbers are the networks' published test numbers; the SSH key was
- * generated for this file and is used nowhere else. Everything is made up.
+ * generated for this file and is used nowhere else; the passkeys' keys are filler, not keys.
+ * Everything is made up.
  */
 export const exampleTypedRecords: RecordData[] = [
   {
@@ -93,6 +94,61 @@ export const exampleTypedRecords: RecordData[] = [
     secret: "sk_test_51ExampleExampleExampleSecret",
     host: "api.stripe.com",
     note: "Test mode only. Live keys are with finance.",
+  },
+  {
+    type: "passkey",
+    title: "Figma",
+    tags: ["work"],
+    rpId: "figma.com",
+    credentialId: "q0VTn8kq3vL0Yb2dE5xwRg",
+    userHandle: "dXNlci0xMjM0NTY3OA",
+    userName: "lin.park@example.com",
+    displayName: "Lin Park",
+    privateKey: "fake-passkey-private-key",
+    signCount: 12,
+    credentialCreatedAt: "2026-09-14T08:12:00.000Z",
+    lastUsedAt: "2026-12-01T19:40:00.000Z",
+  },
+  {
+    type: "passkey",
+    title: "GitHub",
+    tags: ["dev", "work"],
+    rpId: "github.com",
+    credentialId: "Zk3pQe7mT1aXc9RbN4sLdw",
+    userHandle: "Z2l0aHViLWxpbnBhcms",
+    userName: "linpark",
+    displayName: "Lin Park",
+    privateKey: "fake-passkey-private-key",
+    signCount: 48,
+    credentialCreatedAt: "2026-05-03T10:25:00.000Z",
+    lastUsedAt: "2026-12-09T08:05:00.000Z",
+  },
+  {
+    type: "passkey",
+    title: "Google",
+    tags: ["personal", "email"],
+    rpId: "google.com",
+    credentialId: "Hs8vYw2nK6cJq0TfB5mReg",
+    userHandle: "Z29vZ2xlLWxpbi1wYXJr",
+    userName: "lin.park@example.com",
+    displayName: "Lin Park",
+    privateKey: "fake-passkey-private-key",
+    signCount: 0,
+    credentialCreatedAt: "2026-02-18T17:02:00.000Z",
+    lastUsedAt: "2026-11-27T21:14:00.000Z",
+    note: "Synced passkey: no sign counter.",
+  },
+  {
+    type: "passkey",
+    title: "Amazon",
+    tags: ["shopping", "family"],
+    rpId: "amazon.de",
+    credentialId: "Lm4dXr9bV2hGu7PaC1kSyQ",
+    userHandle: "YW1hem9uLWxpbi1wYXJr",
+    userName: "lin.park@example.com",
+    displayName: "Lin Park",
+    privateKey: "fake-passkey-private-key",
+    credentialCreatedAt: "2026-10-30T12:47:00.000Z",
   },
   {
     type: "wifi",

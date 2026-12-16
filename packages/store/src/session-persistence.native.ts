@@ -8,9 +8,9 @@ export type { LoginBundle };
 declare const process: { env: Record<string, string | undefined> };
 
 /** One Keychain/Keystore item per profile (ADR 0001 D2). */
-const loginBundleKey = (profileId: string) => `passmgr.login-bundle.${profileId}`;
+const loginBundleKey = (profileId: string) => `lutrel.login-bundle.${profileId}`;
 // Reading the bundle prompts for biometrics; this unguarded marker says one exists without asking.
-const loginBundleMarkerKey = (profileId: string) => `passmgr.login-bundle-set.${profileId}`;
+const loginBundleMarkerKey = (profileId: string) => `lutrel.login-bundle-set.${profileId}`;
 
 // Dev-only escape hatch: skip the biometric prompt so fast-refresh reloads
 // restore instantly. Never enabled in a production build.

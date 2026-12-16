@@ -59,11 +59,15 @@ export function truncateIp(ip: string | undefined): string | undefined {
 export const logSerializers = {
   // Drop the query string: SSE subscriptions carry session id + signature
   // in `?connectionParams=…`, which must not end up in logs.
-  req: (req: FastifyRequest) => ({
-    method: req.method,
-    url: stripQuery(req.url),
-    host: req.host,
-    remoteAddress: truncateIp(req.ip),
-  }),
+  req: (req: FastifyRequest) => {
+    const url = stripQuery(req.url);
+    return {
+      method: req.method,
+      url,
+      host: req.host,
+      // An error report is stored without any trace of its sender's address (ADR 0003).
+      remoteAddress: url.endsWith("/clientError.send") ? undefined : truncateIp(req.ip),
+    };
+  },
   err: loggableError,
 };

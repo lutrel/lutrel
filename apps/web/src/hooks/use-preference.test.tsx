@@ -128,7 +128,7 @@ describe("blocked or corrupt storage", () => {
     ],
     ["an option missing", { length: 24 }, { ...PASSWORD_DEFAULTS, length: 24 }],
   ])("generator options with %s", (_, stored, expected) => {
-    localStorage.setItem("pass-mgr-generator-password-options", JSON.stringify(stored));
+    localStorage.setItem("lutrel-generator-password-options", JSON.stringify(stored));
 
     renderWithProviders(
       <Wrapper>

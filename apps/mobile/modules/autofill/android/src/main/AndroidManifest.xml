@@ -1,24 +1,24 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <application>
     <service
-      android:name="com.passmgr.autofill.PassmgrAutofillService"
+      android:name="com.lutrel.pass.autofill.LutrelAutofillService"
       android:exported="true"
-      android:label="@string/passmgr_autofill_label"
+      android:label="@string/lutrel_autofill_label"
       android:permission="android.permission.BIND_AUTOFILL_SERVICE">
       <intent-filter>
         <action android:name="android.service.autofill.AutofillService" />
       </intent-filter>
       <meta-data
         android:name="android.autofill"
-        android:resource="@xml/passmgr_autofill_service" />
+        android:resource="@xml/lutrel_autofill_service" />
     </service>
     <activity
-      android:name="com.passmgr.autofill.AutofillAuthActivity"
+      android:name="com.lutrel.pass.autofill.AutofillAuthActivity"
       android:exported="false"
       android:excludeFromRecents="true"
       android:theme="@android:style/Theme.Translucent.NoTitleBar" />
     <activity
-      android:name="com.passmgr.autofill.AutofillCreateActivity"
+      android:name="com.lutrel.pass.autofill.AutofillCreateActivity"
       android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
       android:exported="false"
       android:excludeFromRecents="true"

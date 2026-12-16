@@ -31,7 +31,6 @@ export * from "./src/components/forms/OptionToggle";
 export * from "./src/components/forms/TagInput";
 export * from "./src/components/IconTile";
 export * from "./src/components/KeyboardAvoidingView";
-export * from "./src/components/LightField";
 export * from "./src/components/Link";
 export * from "./src/components/MenuSelect";
 export * from "./src/components/Screen";

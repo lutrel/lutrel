@@ -1,5 +1,5 @@
 {
-  "name": "passmgr",
+  "name": "lutrel",
   "version": "0.0.0",
   "private": true,
   "description": "Cross-platform password manager built on OPAQUE zero-knowledge auth. Early prototype, not production-ready.",
@@ -7,27 +7,31 @@
   "author": "Basti <bastipnt@posteo.org>",
   "repository": {
     "type": "git",
-    "url": "https://github.com/bastipnt/passmgr.git"
+    "url": "https://github.com/lutrel/lutrel.git"
   },
   "bugs": {
-    "url": "https://github.com/bastipnt/passmgr/issues"
+    "url": "https://github.com/lutrel/lutrel/issues"
   },
-  "homepage": "https://github.com/bastipnt/passmgr#readme",
+  "homepage": "https://github.com/lutrel/lutrel#readme",
   "scripts": {
-    "build": "turbo run build",
+    "build": "turbo run build --filter=!desktop",
     "dev": "scripts/with-dev-db.sh turbo run dev",
+    "landing": "bunx serve apps/landing",
     "dev:host": "scripts/with-dev-db.sh turbo run dev:host",
     "db:up": "turbo run db:up",
+    "setup:env": "bun apps/server/scripts/setup-env.ts",
     "db:generate": "pnpm run --filter @repo/db db:generate",
     "db:migrate": "pnpm run --filter @repo/db db:migrate",
     "db:seed": "pnpm run --filter @repo/db db:seed",
     "db:reset:hard": "pnpm run --filter @repo/db db:reset:hard",
     "lint": "turbo run lint && pnpm lint:md",
     "lint:md": "node scripts/check-md-line-length.mjs",
+    "lint:old-name": "node scripts/check-old-name.mjs",
     "format": "biome check --write --unsafe",
     "format:check": "biome check",
     "typecheck": "turbo run typecheck",
-    "test": "turbo run test --concurrency=3 && pnpm test:scripts",
+    "test": "pnpm test:packages && pnpm test:scripts",
+    "test:packages": "turbo run test --concurrency=3",
     "test:scripts": "node --test scripts/*.test.mjs",
     "test:coverage": "turbo run test:coverage",
     "test:browser": "turbo run test:browser",

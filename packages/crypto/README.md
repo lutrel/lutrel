@@ -1,6 +1,6 @@
 # @repo/crypto
 
-All cryptographic primitives for [passmgr](../../README.md). If it touches keys, ciphers, hashes, or randomness, it lives here.
+All cryptographic primitives for [Lutrel](../../README.md). If it touches keys, ciphers, hashes, or randomness, it lives here.
 
 ## Consumers
 

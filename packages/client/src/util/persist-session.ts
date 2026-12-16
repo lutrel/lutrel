@@ -3,8 +3,8 @@ import { logError } from "@repo/util";
 
 /**
  * Persist the unlocked profile's account key (and the server session, if one is attached) to OS
- * secure storage (mobile only — no-op on web), so the next app launch can
- * restore the unlocked vault behind a single biometric prompt, skipping Argon2
+ * secure storage (mobile, and the desktop app's keychain; no-op in a browser), so the next app launch can
+ * restore the unlocked vault (on mobile behind a single biometric prompt), skipping Argon2
  * (and OPAQUE). Re-run whenever the server session is attached or dropped.
  * Best-effort: failures never block the caller. `withoutServer` leaves the attached session out.
  */

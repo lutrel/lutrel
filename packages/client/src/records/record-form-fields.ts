@@ -1,5 +1,10 @@
 import { sshKeyFingerprint, sshPrivateKeyFormat } from "@repo/crypto";
-import type { RecordFormValues, RecordType, WifiRecord } from "@repo/schema";
+import {
+  RECORD_TYPES,
+  type RecordFormValues,
+  type RecordType,
+  type WifiRecord,
+} from "@repo/schema";
 import { counted, textStats } from "@repo/util";
 
 /**
@@ -201,6 +206,7 @@ export const RECORD_FORM_FIELDS: {
       description: "The network doesn't broadcast its name",
     },
   ],
+  passkey: [],
 };
 
 /** Where a type's form puts the common parts around its inputs. */
@@ -211,6 +217,11 @@ export type RecordFormLayout = {
   websites?: boolean;
   /** Controls in the first section's header that fill its inputs in. */
   actions?: "sshKey";
+  /**
+   * The type's own fields come from elsewhere (a passkey, from the extension's WebAuthn provider):
+   * no inputs, no extra fields, not offered to create or import.
+   */
+  fixedFields?: boolean;
 };
 
 export const RECORD_FORM_LAYOUT: { [T in RecordType]: RecordFormLayout } = {
@@ -221,7 +232,13 @@ export const RECORD_FORM_LAYOUT: { [T in RecordType]: RecordFormLayout } = {
   ssh_key: { actions: "sshKey" },
   api_key: {},
   wifi: {},
+  passkey: { fixedFields: true },
 };
+
+/** The types a person creates, imports or duplicates: the type picker's list. */
+export const CREATABLE_RECORD_TYPES: readonly RecordType[] = RECORD_TYPES.filter(
+  (type) => !RECORD_FORM_LAYOUT[type].fixedFields,
+);
 
 /** The note's status line: "N words · M characters", or "0 words" when empty. */
 export function noteSummary(text: string): string {

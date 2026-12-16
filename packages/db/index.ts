@@ -2,7 +2,7 @@ import { fileURLToPath } from "node:url";
 import { config } from "dotenv";
 
 // DATABASE_URL comes from the server's env file (resolved from this file, not the cwd: the server imports this
-// package from apps/server). Never overrides vars already set, e.g. by `dotenvx run` or the test setup; the file is
+// package from apps/server). Never overrides vars already set, e.g. by Bun's own `.env` loading or the test setup; the file is
 // absent in the Docker image, where compose sets the env; production never reads it.
 if (process.env.NODE_ENV !== "production") {
   config({ path: fileURLToPath(new URL("../../apps/server/.env", import.meta.url)), quiet: true });

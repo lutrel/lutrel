@@ -4,7 +4,6 @@ import { StatusPill } from "@repo/ui/components/StatusPill";
 import { useIsMobile } from "@repo/ui/hooks/use-is-mobile";
 import { type StatusTone, toneTextClassName } from "@repo/ui/lib/tone";
 import { FileLockIcon, FileTextIcon } from "lucide-react";
-import { useDemoMode } from "@/features/demo";
 import { ImportDropZone } from "@/features/import";
 import ExportDialog from "./ExportDialog";
 import { SettingsGroup } from "./SettingsGroup";
@@ -85,7 +84,6 @@ function ExportRows() {
 /** Encrypted backups and plain files out, this app's and other managers' exports in (ADR 0001 D12). */
 export default function BackupSettingsPage() {
   const local = useStore().active?.entry.mode === "local";
-  const demoMode = useDemoMode();
 
   return (
     <SettingsPage
@@ -102,11 +100,9 @@ export default function BackupSettingsPage() {
       >
         <ExportRows />
       </SettingsGroup>
-      {!demoMode && (
-        <SettingsGroup label="Import" cardless>
-          <ImportDropZone />
-        </SettingsGroup>
-      )}
+      <SettingsGroup label="Import" cardless>
+        <ImportDropZone />
+      </SettingsGroup>
     </SettingsPage>
   );
 }

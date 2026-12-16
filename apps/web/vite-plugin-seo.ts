@@ -2,7 +2,7 @@ import type { HtmlTagDescriptor, Plugin } from "vite";
 import { authPaths } from "./src/app/route-paths";
 
 /** Only the public entry pages are indexable; everything else is behind login. */
-const PUBLIC_PATHS = [authPaths.unlock, authPaths.create];
+const PUBLIC_PATHS = [authPaths.unlock, authPaths.create, authPaths.demo];
 
 const OG_IMAGE = "/og-image.png";
 

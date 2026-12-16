@@ -28,10 +28,11 @@ export type EnrolledBiometric = {
   devicePublicKey?: DeviceCredentialPublicKey;
 };
 
-/** The parts of a WebAuthn assertion the server verifies, base64. */
+/** What the server verifies of a device login, base64: a WebAuthn assertion, or only the signature
+ * of the desktop app's device key (`signDesktopDeviceLogin`). */
 export type DeviceAssertion = {
-  authenticatorData: string;
-  clientDataJSON: string;
+  authenticatorData?: string;
+  clientDataJSON?: string;
   signature: string;
 };
 
@@ -75,14 +76,14 @@ export type BiometricEnrollOptions = {
   userName: string;
 };
 
-/** Stores only the account key, wrapped with the PRF output; server login uses the credential
- * (`devicePublicKey`), never a stored password equivalent (docs/architecture/auth.md). */
-export async function enrollBiometric(
-  accountKey: Uint8Array,
-  { rpName, userName }: BiometricEnrollOptions,
-): Promise<EnrolledBiometric> {
+/** The WebAuthn side of an enrollment: a new platform credential and its PRF output (secret: it
+ * opens the account key once wrapped). `rpId`: this page's host unless given (the extension's). */
+export async function createPrfCredential({
+  rpName,
+  userName,
+  rpId = relyingPartyId(),
+}: BiometricEnrollOptions & { rpId?: string }): Promise<PrfCredential> {
   const prfSalt = crypto.getRandomValues(new Uint8Array(32));
-  const rpId = relyingPartyId();
 
   const credential = (await navigator.credentials.create({
     publicKey: {
@@ -112,35 +113,45 @@ export async function enrollBiometric(
   const prfResult = createExtensions.prf as PRFExtensionCreateResult | undefined;
 
   let prfOutput: ArrayBuffer;
-
   if (prfResult?.results?.first) {
     // PRF result returned directly from create (some browsers)
     prfOutput = prfResult.results.first;
   } else if (prfResult?.enabled !== false) {
     // Need a separate get() call to obtain PRF output
-    const assertion = (await navigator.credentials.get({
-      publicKey: {
-        challenge: crypto.getRandomValues(new Uint8Array(32)),
-        rpId,
-        allowCredentials: [{ id: credential.rawId, type: "public-key" }],
-        userVerification: "required",
-        extensions: {
-          prf: { eval: { first: prfSalt.buffer as ArrayBuffer } } as PRFExtensionInput,
-        } as AuthenticationExtensionsClientInputs,
-      },
-    })) as PublicKeyCredential | null;
-
-    if (!assertion) throw new Error("WebAuthn PRF assertion cancelled");
-
-    const getExtensions = assertion.getClientExtensionResults() as Record<string, unknown>;
-    const getPrf = getExtensions.prf as PRFExtensionGetResult | undefined;
-    if (!getPrf?.results?.first)
-      throw new Error("PRF extension not supported by this authenticator");
-    prfOutput = getPrf.results.first;
+    ({ prfOutput } = await getPrfOutput(
+      { credentialId, prfSalt: toBase64(prfSalt) },
+      { rpId, missing: "PRF extension not supported by this authenticator" },
+    ));
   } else {
     throw new Error("PRF extension not supported by this authenticator");
   }
+  return {
+    credentialId,
+    prfSalt: toBase64(prfSalt),
+    prfOutput,
+    devicePublicKey: credentialPublicKey(credential),
+  };
+}
 
+/** A new platform credential's id, PRF salt and PRF output; `devicePublicKey` is undefined when
+ * the browser can't hand out the public key. */
+export type PrfCredential = {
+  credentialId: string;
+  prfSalt: string;
+  prfOutput: ArrayBuffer;
+  devicePublicKey?: DeviceCredentialPublicKey;
+};
+
+/** The material to store for an enrollment: the account key wrapped with the KEK of the PRF
+ * output, which is wiped. */
+export async function wrapAccountKeyWithPrf(
+  accountKey: Uint8Array,
+  {
+    credentialId,
+    prfSalt,
+    prfOutput,
+  }: Omit<PrfCredential, "devicePublicKey" | "prfOutput"> & { prfOutput: PrfOutput },
+): Promise<BiometricKeyMaterial> {
   const biometricKek = await biometricKekFrom(prfOutput);
   let wrapped: [string, string];
   try {
@@ -149,18 +160,25 @@ export async function enrollBiometric(
     wipe(biometricKek);
   }
   const [biometricEncryptedAccountKey, biometricNonce] = wrapped;
-  const material: BiometricKeyMaterial = {
-    biometricEncryptedAccountKey,
-    biometricNonce,
-    credentialId,
-    prfSalt: toBase64(prfSalt),
-  };
-  return { material, devicePublicKey: credentialPublicKey(credential) };
+  return { biometricEncryptedAccountKey, biometricNonce, credentialId, prfSalt };
 }
+
+/** Stores only the account key, wrapped with the PRF output; server login uses the credential
+ * (`devicePublicKey`), never a stored password equivalent (docs/architecture/auth.md). */
+export async function enrollBiometric(
+  accountKey: Uint8Array,
+  options: BiometricEnrollOptions,
+): Promise<EnrolledBiometric> {
+  const { devicePublicKey, ...credential } = await createPrfCredential(options);
+  return { material: await wrapAccountKeyWithPrf(accountKey, credential), devicePublicKey };
+}
+
+/** The browser's PRF output, or a view of one (bytes decoded from extension messaging). */
+export type PrfOutput = ArrayBuffer | ArrayBufferView;
 
 /** Wipes the PRF output, which opens the account key as much as the KEK does: the browser's buffer,
  * not a copy (packages/crypto/CLAUDE.md, Key buffers). */
-export async function biometricKekFrom(prfOutput: BufferSource): Promise<Uint8Array> {
+export async function biometricKekFrom(prfOutput: PrfOutput): Promise<Uint8Array> {
   const bytes = ArrayBuffer.isView(prfOutput)
     ? new Uint8Array(prfOutput.buffer, prfOutput.byteOffset, prfOutput.byteLength)
     : new Uint8Array(prfOutput);
@@ -181,24 +199,33 @@ function credentialPublicKey(
   return { publicKey: toBase64(new Uint8Array(publicKey)), algorithm };
 }
 
-/** One prompt opens the account key and, for a device login's `challenge` (`deviceLoginChallenge`),
- * returns the signed assertion for the server (docs/architecture/auth.md). */
-export async function authenticateBiometric(
-  material: BiometricKeyMaterial,
-  challenge?: Uint8Array,
-): Promise<{ accountKey: Uint8Array; assertion?: DeviceAssertion }> {
-  const credentialId = fromBase64(material.credentialId);
-  const prfSalt = fromBase64(material.prfSalt);
+/** What the WebAuthn prompt needs of an enrollment: neither opens anything without the authenticator. */
+export type BiometricPromptMaterial = Pick<BiometricKeyMaterial, "credentialId" | "prfSalt">;
 
+/**
+ * The WebAuthn side of an unlock: the PRF output (secret, the caller hands it to
+ * `unwrapAccountKeyWithPrf`) and, for a `challenge`, the signed assertion. `rpId`: this page's
+ * host unless given (the extension's).
+ */
+export async function getPrfOutput(
+  { credentialId, prfSalt }: BiometricPromptMaterial,
+  {
+    rpId = relyingPartyId(),
+    challenge,
+    missing = "PRF extension not supported",
+  }: { rpId?: string; challenge?: Uint8Array; missing?: string } = {},
+): Promise<{ prfOutput: ArrayBuffer; assertion?: DeviceAssertion }> {
   const assertion = (await navigator.credentials.get({
     publicKey: {
       challenge: (challenge ?? crypto.getRandomValues(new Uint8Array(32))).slice()
         .buffer as ArrayBuffer,
-      rpId: relyingPartyId(),
-      allowCredentials: [{ id: credentialId.buffer as ArrayBuffer, type: "public-key" }],
+      rpId,
+      allowCredentials: [
+        { id: fromBase64(credentialId).buffer as ArrayBuffer, type: "public-key" },
+      ],
       userVerification: "required",
       extensions: {
-        prf: { eval: { first: prfSalt.buffer as ArrayBuffer } } as PRFExtensionInput,
+        prf: { eval: { first: fromBase64(prfSalt).buffer as ArrayBuffer } } as PRFExtensionInput,
       } as AuthenticationExtensionsClientInputs,
     },
   })) as PublicKeyCredential | null;
@@ -207,15 +234,29 @@ export async function authenticateBiometric(
 
   const extensions = assertion.getClientExtensionResults() as Record<string, unknown>;
   const prfResult = extensions.prf as PRFExtensionGetResult | undefined;
+  if (!prfResult?.results?.first) throw new Error(missing);
+  const prfOutput = prfResult.results.first;
 
-  if (!prfResult?.results?.first) {
-    throw new Error("PRF extension not supported");
-  }
+  if (!challenge) return { prfOutput };
+  const response = assertion.response as AuthenticatorAssertionResponse;
+  return {
+    prfOutput,
+    assertion: {
+      authenticatorData: toBase64(new Uint8Array(response.authenticatorData)),
+      clientDataJSON: toBase64(new Uint8Array(response.clientDataJSON)),
+      signature: toBase64(new Uint8Array(response.signature)),
+    },
+  };
+}
 
-  const biometricKek = await biometricKekFrom(prfResult.results.first);
-  let accountKey: Uint8Array;
+/** Opens the account key with the PRF output, which is wiped. */
+export async function unwrapAccountKeyWithPrf(
+  material: BiometricKeyMaterial,
+  prfOutput: PrfOutput,
+): Promise<Uint8Array> {
+  const biometricKek = await biometricKekFrom(prfOutput);
   try {
-    accountKey = unwrapAccountKey(
+    return unwrapAccountKey(
       biometricKek,
       material.biometricEncryptedAccountKey,
       material.biometricNonce,
@@ -223,15 +264,15 @@ export async function authenticateBiometric(
   } finally {
     wipe(biometricKek);
   }
+}
 
-  if (!challenge) return { accountKey };
-  const response = assertion.response as AuthenticatorAssertionResponse;
-  return {
-    accountKey,
-    assertion: {
-      authenticatorData: toBase64(new Uint8Array(response.authenticatorData)),
-      clientDataJSON: toBase64(new Uint8Array(response.clientDataJSON)),
-      signature: toBase64(new Uint8Array(response.signature)),
-    },
-  };
+/** One prompt opens the account key and, for a device login's `challenge` (`deviceLoginChallenge`),
+ * returns the signed assertion for the server (docs/architecture/auth.md). */
+export async function authenticateBiometric(
+  material: BiometricKeyMaterial,
+  challenge?: Uint8Array,
+): Promise<{ accountKey: Uint8Array; assertion?: DeviceAssertion }> {
+  const { prfOutput, assertion } = await getPrfOutput(material, { challenge });
+  const accountKey = await unwrapAccountKeyWithPrf(material, prfOutput);
+  return assertion ? { accountKey, assertion } : { accountKey };
 }

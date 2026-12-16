@@ -1,6 +1,6 @@
 # @repo/client
 
-Shared client-side logic for [passmgr](../../README.md): auth hooks, the tRPC client, and the in-memory secrets store.
+Shared client-side logic for [Lutrel](../../README.md): auth hooks, the tRPC client, and the in-memory secrets store.
 
 ## Consumers
 

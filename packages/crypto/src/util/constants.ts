@@ -7,24 +7,25 @@ export const hkdfInfo = {
   emailEncryptionKey: fromString("email-encryption-key"),
   recoveryRootKey: fromString("recovery-root-key"),
   recoveryAuth: fromString("recovery-auth"),
-  sealKey: fromString("passmgr/seal/auth/v1"),
+  sealKey: fromString("lutrel/seal/auth/v1"),
   biometricKek: fromString("biometric-kek"),
   opaqueFakeRecordKey: fromString("opaque-fake-record-key"),
   opaqueFakeKeySeed: fromString("opaque-fake-key-seed"),
   opaqueFakeMaskingKey: fromString("opaque-fake-masking-key"),
   totpSecret: fromString("totp-secret"),
   backupCode: fromString("backup-code"),
-  opaquePassword: fromString("passmgr/opaque-password/v1"),
-  deviceSessionKey: fromString("passmgr/device-session/v1"),
-  anonymousSealKey: fromString("passmgr/seal/anonymous/v1"),
-  deviceNameHashKey: fromString("passmgr/device-name-hash/v1"),
-  emailCode: fromString("passmgr/email-code/v1"),
-  mailDomain: fromString("passmgr/mail-domain/v1"),
+  opaquePassword: fromString("lutrel/opaque-password/v1"),
+  deviceSessionKey: fromString("lutrel/device-session/v1"),
+  desktopDeviceKey: fromString("lutrel/desktop-device-key/v1"),
+  anonymousSealKey: fromString("lutrel/seal/anonymous/v1"),
+  deviceNameHashKey: fromString("lutrel/device-name-hash/v1"),
+  emailCode: fromString("lutrel/email-code/v1"),
+  mailDomain: fromString("lutrel/mail-domain/v1"),
 };
 
 // OPAQUE binds it into every registration envelope: a different value breaks
 // every existing account's login, so it is a protocol constant, not config.
-export const OPAQUE_SERVER_IDENTITY = "passmgr";
+export const OPAQUE_SERVER_IDENTITY = "lutrel";
 
 export const SESSION_ID_HEADER = "x-session-id";
 export const SESSION_TIMESTAMP_HEADER = "x-timestamp";
@@ -33,6 +34,8 @@ export const SESSION_NONCE_HEADER = "x-nonce";
 // Unsigned label of the client ("Firefox on macOS"), stored with a new session
 // so the session list can tell devices apart. Display only.
 export const DEVICE_NAME_HEADER = "x-device-name";
+// The server cuts a longer name; clients shorten their own so the end that tells devices apart stays.
+export const DEVICE_NAME_MAX_LENGTH = 64;
 // UNAUTHORIZED message for a session signed out from elsewhere (another device
 // revoked it, or the password changed): the client locks instead of going offline.
 export const SESSION_SIGNED_OUT = "session_signed_out";

@@ -8,22 +8,39 @@ x-hardened: &hardened
 x-db-capabilities: &db-capabilities
   cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
 
+# Pinned: monitoring filters logs by this name, whatever the deploy directory is called.
+name: lutrel
+
 services:
   web:
     <<: *hardened
     read_only: true
     tmpfs: [/data, /config]
     # CI deploys by digest (infra/deploy/remote-deploy.sh); the tag only names it.
-    image: ghcr.io/${GHCR_OWNER}/passmgr-web:${IMAGE_TAG:-latest}${WEB_DIGEST:+@${WEB_DIGEST}}
+    image: ghcr.io/${GHCR_OWNER}/lutrel-web:${IMAGE_TAG:-latest}${WEB_DIGEST:+@${WEB_DIGEST}}
     # The host Caddy (caddy-docker-proxy) terminates TLS and proxies here over
-    # caddy_network; no host port is published.
+    # caddy_network; no host port is published. The app on 8080, the landing page on 8081,
+    # the former hosts' /sw.js on 8082.
     labels:
-      caddy: ${PUBLIC_HOSTNAME:?PUBLIC_HOSTNAME is required}
-      caddy.reverse_proxy: "{{upstreams 8080}}"
-      caddy.header.Strict-Transport-Security: "max-age=31536000"
+      caddy_0: ${PUBLIC_HOSTNAME:?PUBLIC_HOSTNAME is required}
+      caddy_0.reverse_proxy: "{{upstreams 8080}}"
+      caddy_0.header.Strict-Transport-Security: "max-age=31536000"
+      caddy_1: ${LANDING_HOSTNAMES:?LANDING_HOSTNAMES is required}
+      caddy_1.reverse_proxy: "{{upstreams 8081}}"
+      # One address for search engines: a www. landing hostname redirects to the bare one.
+      caddy_1.@www.header_regexp: "www Host ^www\\.(.+)"
+      caddy_1.redir: "@www https://{re.www.1}{uri} permanent"
+      caddy_1.header.Strict-Transport-Security: "max-age=31536000"
+      # Former hosts of the app: their origin's local vaults and passkeys stay behind (no migration).
+      # /sw.js answers 200: browsers drop a worker update that redirects, so the old app would stay.
+      caddy_2: ${LEGACY_HOSTNAMES:?LEGACY_HOSTNAMES is required}
+      caddy_2.handle_0: /sw.js
+      caddy_2.handle_0.reverse_proxy: "{{upstreams 8082}}"
+      caddy_2.handle_1.redir: "https://${PUBLIC_HOSTNAME}{uri} permanent"
+      caddy_2.header.Strict-Transport-Security: "max-age=31536000"
     networks:
       - caddy_network
-      - passmgr_network
+      - lutrel_network
     depends_on:
       server:
         condition: service_healthy
@@ -34,19 +51,23 @@ services:
     read_only: true
     tmpfs: [/tmp]
     # Set here, not only in the image: a rollback to an image from before the migrate step would
-    # otherwise migrate on start as passmgr_app and fail.
+    # otherwise migrate on start as lutrel_app and fail.
     command: ["bun", "run", "apps/server/index.ts"]
-    image: ghcr.io/${GHCR_OWNER}/passmgr-server:${IMAGE_TAG:-latest}${SERVER_DIGEST:+@${SERVER_DIGEST}}
+    image: ghcr.io/${GHCR_OWNER}/lutrel-server:${IMAGE_TAG:-latest}${SERVER_DIGEST:+@${SERVER_DIGEST}}
     environment:
-      # passmgr_app reads and writes data only; the schema belongs to passmgr (`migrate` below).
-      - DATABASE_URL=postgres://passmgr_app:${POSTGRES_APP_PASSWORD:?POSTGRES_APP_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-passmgr}
+      # lutrel_app reads and writes data only; the schema belongs to lutrel (`migrate` below).
+      - DATABASE_URL=postgres://lutrel_app:${POSTGRES_APP_PASSWORD:?POSTGRES_APP_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-lutrel}
       - REDIS_HOST=redis
       - REDIS_PORT=6379
       - REDIS_PASSWORD=${REDIS_PASSWORD:?REDIS_PASSWORD is required}
       - OPAQUE_OPRF_SEED=${OPAQUE_OPRF_SEED:?OPAQUE_OPRF_SEED is required}
       - OPAQUE_AKE_PRIVATE_KEY=${OPAQUE_AKE_PRIVATE_KEY:?OPAQUE_AKE_PRIVATE_KEY is required}
-      - SERVER_DATA_KEY=${SERVER_DATA_KEY:-${OPAQUE_SERVER_SETUP:?SERVER_DATA_KEY is required}}
-      - CORS_ORIGIN=${CORS_ORIGIN:-https://${PUBLIC_HOSTNAME}}
+      - SERVER_DATA_KEY=${SERVER_DATA_KEY:?SERVER_DATA_KEY is required}
+      # The web app first (invite links default to it), then the desktop app (apps/desktop).
+      - CORS_ORIGIN=${CORS_ORIGIN:-https://${PUBLIC_HOSTNAME},tauri://localhost}
+      # The browser extension's origins (Chrome, Firefox) for its Touch ID device login.
+      - EXTENSION_ORIGINS=${EXTENSION_ORIGINS:-}
+      - EXTENSION_RP_ID=${EXTENSION_RP_ID:-}
       - REGISTRATION_DISABLED=${REGISTRATION_DISABLED:-true}
       - LOG_LEVEL=${LOG_LEVEL:-info}
       # Any SMTP server works; with the bundled Stalwart (profile "mail") see docs/ops/email.md.
@@ -71,33 +92,33 @@ services:
       redis:
         condition: service_healthy
     networks:
-      passmgr_network:
+      lutrel_network:
       mail_network:
       # The monitoring stack scrapes /metrics and checks /health on port 3001
       # (OPS_PORT, docs/ops/monitoring.md); the public proxy only reaches 3000.
-      passmgr_metrics_network:
-        aliases: [passmgr-server]
+      lutrel_metrics_network:
+        aliases: [lutrel-server]
     restart: unless-stopped
 
   # One-shot, as the database owner: infra/deploy/remote-deploy.sh runs it with `compose run` before
-  # each rollout. Also (re)grants passmgr_app, so tables a migration adds are covered.
+  # each rollout. Also (re)grants lutrel_app, so tables a migration adds are covered.
   migrate:
     <<: *hardened
     read_only: true
     tmpfs: [/tmp]
-    image: ghcr.io/${GHCR_OWNER}/passmgr-server:${IMAGE_TAG:-latest}${SERVER_DIGEST:+@${SERVER_DIGEST}}
+    image: ghcr.io/${GHCR_OWNER}/lutrel-server:${IMAGE_TAG:-latest}${SERVER_DIGEST:+@${SERVER_DIGEST}}
     profiles: [migrate]
     command: ["bun", "packages/db/migrate.ts"]
     environment:
       - NODE_ENV=production
-      - DATABASE_URL=postgres://passmgr:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-passmgr}
-      - APP_DB_USER=passmgr_app
+      - DATABASE_URL=postgres://lutrel:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-lutrel}
+      - APP_DB_USER=lutrel_app
       - APP_DB_PASSWORD=${POSTGRES_APP_PASSWORD:?POSTGRES_APP_PASSWORD is required}
     depends_on:
       postgres:
         condition: service_healthy
     networks:
-      - passmgr_network
+      - lutrel_network
 
   postgres:
     <<: [*hardened, *db-capabilities]
@@ -107,16 +128,16 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     environment:
-      - POSTGRES_USER=passmgr
+      - POSTGRES_USER=lutrel
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
-      - POSTGRES_DB=${POSTGRES_DB:-passmgr}
+      - POSTGRES_DB=${POSTGRES_DB:-lutrel}
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U passmgr"]
+      test: ["CMD-SHELL", "pg_isready -U lutrel"]
       interval: 5s
       timeout: 5s
       retries: 5
     networks:
-      - passmgr_network
+      - lutrel_network
     restart: unless-stopped
 
   redis:
@@ -144,7 +165,7 @@ services:
       timeout: 3s
       retries: 5
     networks:
-      - passmgr_network
+      - lutrel_network
     restart: unless-stopped
 
   # Outgoing mail (verification codes), opt-in: COMPOSE_PROFILES=mail. Setup + DNS: docs/ops/email.md.
@@ -161,16 +182,16 @@ services:
   #   volumes:
   #     - stalwart_data:/opt/stalwart
   #   networks:
-  #     - passmgr_network
+  #     - lutrel_network
   #   restart: unless-stopped
 
 networks:
   caddy_network:
     external: true
-  passmgr_network:
+  lutrel_network:
   mail_network:
     external: true
-  passmgr_metrics_network:
+  lutrel_metrics_network:
     external: true
 
 volumes:

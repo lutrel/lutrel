@@ -457,7 +457,7 @@ describe("recent searches", () => {
     const first = renderHook(() => useSortedRecords(), { wrapper: SortedRecordsWrapper });
     act(() => first.result.current.noteSearched({ text: "bank", tags: ["finance"] }));
     first.unmount();
-    expect(JSON.stringify({ ...localStorage })).not.toContain("bank");
+    expect(JSON.stringify(Object.entries(localStorage))).not.toContain("bank");
 
     const second = renderHook(() => useSortedRecords(), { wrapper: SortedRecordsWrapper });
     expect(second.result.current.recentSearches).toEqual([]);

@@ -95,6 +95,14 @@ describe("CreateRecordSheet", () => {
     ]) {
       expect(screen.getByRole("link", { name: new RegExp(`^${type}\\b`) })).toBeInTheDocument();
     }
+    expect(screen.queryByRole("link", { name: /^Passkey\b/ })).not.toBeInTheDocument();
+  });
+
+  it("offers no passkey form: only the extension makes passkeys", () => {
+    renderAt("/?new=&type=passkey");
+
+    expect(screen.getByRole("heading", { name: "New item" })).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Title" })).not.toBeInTheDocument();
   });
 
   it("opens the picked type's form, keeping a prefilled title", async () => {
@@ -332,6 +340,18 @@ describe("CreateRecordSheet", () => {
       await userEvent.type(await screen.findByRole("textbox", { name: "Title" }), "Wiki");
       act(() => location.navigate("/record/r-1"));
       expect(screen.getByRole("dialog", { name: "Discard changes?" })).toBeInTheDocument();
+    });
+
+    it("refuses a passkey: only the extension makes one", async () => {
+      mocks.records = [
+        { recordId: "r-1", vaultId: "v-work", type: "passkey", title: "GitHub" } as DecryptedRecord,
+      ];
+      const location = renderAt("/record/r-1?new=&duplicate=r-1");
+
+      expect(toast.error).toHaveBeenCalledWith("This item can't be duplicated");
+      await vi.waitFor(() => expect(location.history.at(-1)).toBe("/record/r-1"));
+      expect(screen.queryByRole("textbox", { name: "Title" })).not.toBeInTheDocument();
+      expect(mocks.createRecord).not.toHaveBeenCalled();
     });
 
     it("closes when the record is gone", async () => {

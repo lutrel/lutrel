@@ -117,6 +117,21 @@ const apiKeyFields = {
   host: text,
 };
 
+// Made by the extension's WebAuthn provider (ES256, discoverable credentials), never by a form.
+const passkeyFields = {
+  rpId: text,
+  credentialId: text,
+  userHandle: text,
+  userName: text,
+  displayName: text,
+  // PKCS8, base64. Never shown or copied: only the provider signs with it.
+  privateKey: longText,
+  signCount: z.number().int().nonnegative().optional(),
+  // ISO. Not `createdAt`: an export puts the record's own `createdAt` next to these fields.
+  credentialCreatedAt: z.string().optional(),
+  lastUsedAt: z.string().optional(),
+};
+
 const wifiFields = {
   ssid: text,
   password: text,
@@ -136,6 +151,7 @@ export const noteRecordSchema = recordTypeSchema("note", noteFields);
 export const sshKeyRecordSchema = recordTypeSchema("ssh_key", sshKeyFields);
 export const apiKeyRecordSchema = recordTypeSchema("api_key", apiKeyFields);
 export const wifiRecordSchema = recordTypeSchema("wifi", wifiFields);
+export const passkeyRecordSchema = recordTypeSchema("passkey", passkeyFields);
 
 export const recordDataSchema = z.discriminatedUnion("type", [
   loginRecordSchema,
@@ -145,6 +161,7 @@ export const recordDataSchema = z.discriminatedUnion("type", [
   sshKeyRecordSchema,
   apiKeyRecordSchema,
   wifiRecordSchema,
+  passkeyRecordSchema,
 ]);
 
 /** A record's content, without the payload envelope (`schemaVersion`). */
@@ -159,6 +176,7 @@ export type NoteRecord = RecordOfType<"note">;
 export type SshKeyRecord = RecordOfType<"ssh_key">;
 export type ApiKeyRecord = RecordOfType<"api_key">;
 export type WifiRecord = RecordOfType<"wifi">;
+export type PasskeyRecord = RecordOfType<"passkey">;
 
 export const RECORD_TYPES: readonly RecordType[] = recordDataSchema.options.map(
   (option) => option.shape.type.value,
@@ -172,6 +190,8 @@ function structureOf(schema: z.ZodType): z.ZodType {
     case "string":
     case "enum":
       return z.string();
+    case "number":
+      return z.number();
     case "array":
       return z.array(structureOf((schema as z.ZodArray).element as z.ZodType));
     case "union":
@@ -254,6 +274,8 @@ export const recordFormSchemas = {
   ssh_key: sshKeyRecordSchema.omit(FORM_OMIT).extend(formTags),
   api_key: apiKeyRecordSchema.omit(FORM_OMIT).extend(formTags),
   wifi: wifiRecordSchema.omit(PASSWORD_FORM_OMIT).extend(formTags),
+  // The credential is the provider's: a form only names, notes and tags it.
+  passkey: passkeyRecordSchema.pick({ title: true, note: true }).extend(formTags),
 } satisfies { [T in RecordType]: z.ZodType };
 
 export type RecordFormValues<T extends RecordType = RecordType> = z.infer<

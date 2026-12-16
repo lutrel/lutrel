@@ -1,10 +1,10 @@
 import { SessionContext, type SessionMode } from "@repo/client";
 import type { SessionInfo } from "@repo/schema";
 import type { LocalProfile } from "@repo/store";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import type { ContextType } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createFakeStore, profileEntry } from "@/test/fake-store";
 import { renderWithProviders, screen, waitFor, within } from "@/test/render";
 import SessionsSettings from "./SessionsSettings";
@@ -49,7 +49,10 @@ const SESSIONS: SessionInfo[] = [
 
 function renderSessions(mode: SessionMode = "online") {
   const session = { mode } as ContextType<typeof SessionContext>;
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  // ClientProvider's default: without the hook's own, nothing would refetch for a minute.
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: 60_000 } },
+  });
   return renderWithProviders(
     <QueryClientProvider client={queryClient}>
       <SessionContext.Provider value={session}>
@@ -59,7 +62,13 @@ function renderSessions(mode: SessionMode = "online") {
   );
 }
 
+afterEach(() => {
+  vi.useRealTimers();
+  focusManager.setFocused(undefined);
+});
+
 beforeEach(() => {
+  trpc.session.list.query.mockClear();
   store.profile = LINKED;
   store.profiles = [profileEntry(LINKED)];
   trpc.session.list.query.mockResolvedValue(SESSIONS);
@@ -113,5 +122,33 @@ describe("SessionsSettings", () => {
     renderSessions();
 
     expect(screen.queryByText("Signed-in devices")).not.toBeInTheDocument();
+  });
+
+  it("refreshes the list by itself", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    renderSessions();
+    await screen.findByRole("list", { name: "Signed-in devices" });
+    expect(trpc.session.list.query).toHaveBeenCalledOnce();
+
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(trpc.session.list.query).toHaveBeenCalledTimes(2);
+  });
+
+  it("refreshes the list when the app gets the focus back", async () => {
+    renderSessions();
+    await screen.findByRole("list", { name: "Signed-in devices" });
+
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+    await waitFor(() => expect(trpc.session.list.query).toHaveBeenCalledTimes(2));
+  });
+
+  it("refreshes the list when the page is opened again", async () => {
+    const { unmount } = renderSessions();
+    await screen.findByRole("list", { name: "Signed-in devices" });
+    unmount();
+
+    renderSessions();
+    await waitFor(() => expect(trpc.session.list.query).toHaveBeenCalledTimes(2));
   });
 });

@@ -27,7 +27,7 @@ per user) — never `UPDATE` key material in place.
 `appRouter` (in `apps/server/src/router.ts`):
 
 - `appConfig` → `appConfigRouter` (getConfig — public)
-- `clientError` → `clientErrorRouter` (report — public; a crash counter, input is strict enums, see `docs/ops/monitoring.md`)
+- `clientError` → `clientErrorRouter` (report — public crash counter, input is strict enums; send — public opt-in error report, ADR 0003; see `docs/ops/monitoring.md`)
 - `login` → `loginRouter` (startLogin, finishLogin, startDeviceLogin, finishDeviceLogin, verifySecondFactor, logout)
 - `register` → `registrationRouter` (startRegistration, finishRegistration)
 - `recovery` → `recoveryRouter` (startRecovery, finishRecovery — public)
@@ -40,8 +40,12 @@ per user) — never `UPDATE` key material in place.
 - `activity` → `activityRouter` (list — the account's security log, `account_events`, see Account activity in
   `docs/architecture/auth.md`) — `protectedProcedure`. Record a new event type with `recordAccountEvent` / `recordAction`
 - `user` → `userRouter` (heartbeat, emailVerificationStatus, sendVerificationCode, verifyEmail, rekeyPasswordKeys, startPasswordChange, finishPasswordChange, deleteAccount, publicKey — another user's public key by email, a verified-only mutation, 60 an hour shared with `vault.invite`;
-  registerDeviceCredential, linkDeviceCredential, removeDeviceCredential (web biometric device login);
+  registerDeviceCredential, linkDeviceCredential, removeDeviceCredential (biometric device login: web and extension WebAuthn, desktop Touch ID device key, ADR 0004);
   two-factor: twoFactorStatus, startTotpEnrollment, confirmTotp, disableTotp, regenerateBackupCodes)
+
+Per-IP rate limit (`src/rate-limit.ts`, `RATE_LIMITS`, a minute, a counter per bucket): `login.startDeviceLogin` /
+`login.finishDeviceLogin` 30, the other `login.*` / `register.*` / `recovery.*` calls 10 (password guesses), everything
+else 100. The bucket is part of the key: `@fastify/rate-limit` keeps one counter per key, whatever `max` says.
 
 tRPC batching is off (`allowBatching: false`, `src/trpc-options.ts`): the per-IP rate limit counts HTTP requests, and a
 batch would run many calls in one. Clients use `httpLink`, never `httpBatchLink`.
@@ -57,9 +61,11 @@ Ops routes (`apps/server/src/health.ts`, on their own Fastify instance `opsServe
 on the public `PORT`):
 `GET /health` (Postgres `select 1` + Redis `PING`, 200 / 503; the compose healthchecks) and `GET /metrics`
 (Prometheus, `@prometheus-io/client` registry in `src/metrics.ts`; `loggedProcedure`, which every procedure builds on, records each call;
-domain counters for logins, auth failures, recovery, rate limits and email verification, plus the `passmgr_active_users`
+domain counters for logins, auth failures, recovery, rate limits and email verification, plus the `lutrel_active_users`
 gauge from per-day Redis HyperLogLogs (`src/active-users.ts`); labels never a user / vault / email / IP).
-In prod the host's monitoring stack scrapes them over the external `passmgr_metrics_network` (alias `passmgr-server`); dashboards
+The public listener has one narrow probe for the status page, `GET <PREFIX>/health` (`registerPublicHealthRoute`: Postgres
+`select 1`, cached 5 s, plain `ok` / `not ok`, 200 / 503, no rate limit, no details).
+In prod the host's monitoring stack scrapes them over the external `lutrel_metrics_network` (alias `lutrel-server`); dashboards
 and alerts live in that stack's repo, see `docs/ops/monitoring.md`.
 
 Logging: pino options in `src/log-options.ts` (redact paths, request serializer without query string, client IP cut to
@@ -93,26 +99,23 @@ revoke log only.
 
 ## Environment Variables
 
-Server (`apps/server/.env`, committed): dev config, with the `OPAQUE_*` secrets encrypted by
-[dotenvx](https://dotenvx.com). `dev` / `invite` run under `dotenvx run`, which decrypts them with
-`apps/server/.env.keys` (gitignored; get it from a teammate, or regenerate: delete `.env.keys`, put fresh values from
-`scripts/opaque-cf-bootstrap.ts` in `.env`, `pnpm exec dotenvx encrypt -k "OPAQUE_*"`, then `pnpm db:reset:hard`, since
-new OPAQUE keys invalidate every registration). Instead of the file, `DOTENV_PRIVATE_KEY` in the env works too. Change a secret with
-`pnpm exec dotenvx set KEY value`; add a plain value by editing `.env`. Tests don't need the key (`global-setup.ts`
-sets the secrets). Production uses `.env.production` on the deploy host, not this file:
-never reuse the dev `OPAQUE_*` values (or `.env.keys`) there, since anyone who has had the dev key can decrypt them;
-generate fresh ones.
+Server (`apps/server/.env`, git-ignored): dev config, loaded by Bun (`dev`, `admin`, `invite`) and by `@repo/db`.
+`pnpm setup:env` (`scripts/setup-env.ts`) creates it from `.env.example` with fresh `OPAQUE_*` / `SERVER_DATA_KEY`
+values; it refuses to overwrite an existing `.env`. New OPAQUE secrets invalidate every dev registration:
+`pnpm db:reset:hard && pnpm db:seed`. A new variable goes into `.env.example` too (`src/env-example.test.ts` fails
+when they differ). Tests don't need the file (`global-setup.ts` sets the secrets). Production uses `.env.production`
+on the deploy host, not this file: never reuse the dev secrets there; generate fresh ones.
 
 Startup fails on a bad config: `src/env.ts` (`serverEnv`, one Zod schema, imported first by `server.ts` / `opaque.ts`)
-validates the OPAQUE secrets, `PREFIX`, `TRUST_PROXY`, `CORS_ORIGIN` (parsed by `util/allowed-origins.ts`) and
+validates the OPAQUE secrets, `PREFIX`, `TRUST_PROXY`, `CORS_ORIGIN` and `EXTENSION_ORIGINS` (parsed by `util/allowed-origins.ts`) and
 `STORAGE_QUOTA_MB` / `KEY_SET_RETENTION_DAYS`; `@repo/db` throws without `DATABASE_URL`. Read a new server env var through `serverEnv`.
 
 - `DATABASE_URL` — PostgreSQL connection string (required; `@repo/db` reads `apps/server/.env` only outside production).
-  Deployed (prod, E2E compose) it is `passmgr_app`, data access only; migrations run before as the owner
+  Deployed (prod, E2E compose) it is `lutrel_app`, data access only; migrations run before as the owner
   (`packages/db/migrate.ts`, see `packages/db/CLAUDE.md`)
 - `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD` (`requirepass`; required by `docker-compose.prod.yml`, empty = no auth)
 - `OPAQUE_OPRF_SEED`, `OPAQUE_AKE_PRIVATE_KEY` — OPAQUE server secrets, base64 of 32 bytes each (generate with `bun apps/server/scripts/opaque-cf-bootstrap.ts`; must be stable)
-- `SERVER_DATA_KEY` (old name `OPAQUE_SERVER_SETUP`, read as fallback for one release) — key for email hashing, email-at-rest, TOTP secret and backup-code keys (must be stable;
+- `SERVER_DATA_KEY` — key for email hashing, email-at-rest, TOTP secret and backup-code keys (must be stable;
   ≥ 32 bytes, `openssl rand -base64 32`; the key is the string's UTF-8 bytes as given, never trimmed or decoded)
 - `REGISTRATION_DISABLED` — `true` requires an invite (`admin.ts invite create`, see Admin CLI below)
 - `SMTP_URL` (e.g. `smtps://user:pass@smtp.example.com`), `MAIL_FROM` — mail for email verification codes; unset = no
@@ -120,7 +123,14 @@ validates the OPAQUE secrets, `PREFIX`, `TRUST_PROXY`, `CORS_ORIGIN` (parsed by 
   (UI on :8025); prod: Stalwart or any SMTP relay, see `docs/ops/email.md`
 - `STORAGE_QUOTA_MB` — storage per vault owner (default 100), see `docs/architecture/vaults-and-sync.md`
 - `KEY_SET_RETENTION_DAYS` — days a closed key set is kept before the hourly purge deletes it (default 14, `0` = next run), see Password change in `docs/architecture/auth.md`
-- `CORS_ORIGIN` — exact web origins, comma-separated (`util/allowed-origins.ts`: CORS + the WebAuthn origin check); required in production, unset in dev = localhost 5173 / 4173 / 8080
+- `CORS_ORIGIN` — exact web origins, comma-separated (`util/allowed-origins.ts`: CORS + the WebAuthn origin check); required in production, unset in dev = localhost 5173 / 4173 / 8080,
+  `http://127.0.0.1:1430` and `tauri://localhost`. `tauri://localhost` (`DESKTOP_ORIGIN`) is the desktop app
+  (`apps/desktop`): the only non-HTTP origin allowed, CORS only, never a WebAuthn origin or the extension's rpId
+  host. List the web origin first: `invite create` and `EXTENSION_RP_ID` default to the first one
+- `EXTENSION_ORIGINS`, `EXTENSION_RP_ID` — the browser extension's origins (`chrome-extension://<id>`,
+  `moz-extension://<sha256 of the gecko id, a–p>`, comma-separated) and the web app's host its WebAuthn prompt
+  uses as rpId (default the first `CORS_ORIGIN`'s host, must be one of them): `webAuthnOrigins` in
+  `util/allowed-origins.ts`, device login only, never CORS. Unset = no extension device login
 - `PREFIX` — tRPC mount path (e.g. `/trpc`); required in production (the web Caddy forwards only `/trpc/*`)
 - `HOST` / `PORT` (default `0.0.0.0` / 3000) — the tRPC listener; `OPS_HOST` (default `HOST`) / `OPS_PORT` (default 3001)
   — `/health` and `/metrics`

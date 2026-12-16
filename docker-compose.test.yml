@@ -17,8 +17,7 @@ services:
       dockerfile: Dockerfile.web
       args:
         VITE_SERVER_URL: /trpc
-        VITE_DEMO_MODE: "false"
-    image: passmgr-web:test
+    image: lutrel-web:test
     ports:
       - "127.0.0.1:${WEB_PORT:-8080}:8080"
     depends_on:
@@ -31,11 +30,11 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.server
-    image: passmgr-server:test
+    image: lutrel-server:test
     ports:
       - "127.0.0.1:${SERVER_PORT:-3000}:3000"
     environment:
-      DATABASE_URL: postgres://passmgr_app:${POSTGRES_APP_PASSWORD}@postgres:5432/${POSTGRES_DB:-passmgr}
+      DATABASE_URL: postgres://lutrel_app:${POSTGRES_APP_PASSWORD}@postgres:5432/${POSTGRES_DB:-lutrel}
       REDIS_HOST: redis
       REDIS_PORT: 6379
       REDIS_PASSWORD: ${REDIS_PASSWORD}
@@ -46,7 +45,7 @@ services:
       REGISTRATION_DISABLED: ${REGISTRATION_DISABLED:-false}
       RATE_LIMIT_DISABLED: "true"
       SMTP_URL: smtp://mailpit:1025
-      MAIL_FROM: passmgr <noreply@passmgr.test>
+      MAIL_FROM: Lutrel <noreply@lutrel.test>
       PREFIX: /trpc
     healthcheck:
       test: ["CMD-SHELL", "bun -e \"fetch('http://127.0.0.1:3001/health').then(r=>{if(!r.ok)process.exit(1)})\""]
@@ -65,12 +64,12 @@ services:
     <<: *hardened
     read_only: true
     tmpfs: [/tmp]
-    image: passmgr-server:test
+    image: lutrel-server:test
     command: ["bun", "packages/db/migrate.ts"]
     environment:
       NODE_ENV: production
-      DATABASE_URL: postgres://passmgr:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-passmgr}
-      APP_DB_USER: passmgr_app
+      DATABASE_URL: postgres://lutrel:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-lutrel}
+      APP_DB_USER: lutrel_app
       APP_DB_PASSWORD: ${POSTGRES_APP_PASSWORD}
     depends_on:
       postgres:
@@ -87,13 +86,13 @@ services:
     tmpfs: [/tmp, /var/run/postgresql]
     image: postgres:17-alpine@sha256:a77aa70e641402a21411b92b721c58d10f23b50ae5fdd2333efd22d166e1e5f7
     environment:
-      POSTGRES_USER: passmgr
+      POSTGRES_USER: lutrel
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      POSTGRES_DB: ${POSTGRES_DB:-passmgr}
+      POSTGRES_DB: ${POSTGRES_DB:-lutrel}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U passmgr"]
+      test: ["CMD-SHELL", "pg_isready -U lutrel"]
       interval: 3s
       timeout: 3s
       retries: 20

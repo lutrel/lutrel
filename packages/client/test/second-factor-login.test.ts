@@ -18,51 +18,23 @@ import { describe, expect, it, vi } from "vitest";
 import { freshLogin, WrongPasswordError } from "../src/account/change-password";
 import {
   LoginFinishFailedError,
+  LoginStartFailedError,
   LoginThrottledError,
   type LoginTRPCClient,
   LoginUnreachableError,
   loginUser,
+  OpaqueLoginFailedError,
   SecondFactorCancelledError,
   SecondFactorExpiredError,
   type SecondFactorPrompt,
 } from "../src/login";
 import { b64ToBytes, bytesToB64, opaqueInputFor } from "../src/opaque";
+import { SUCCESS, trpcError } from "./fixtures/login-answers";
 
 const PASSWORD = "correct horse battery staple";
 const EMAIL = "alice@example.com";
 const CODE = "123456";
 const USER_ID = "user-1";
-
-function trpcError(code: string, httpStatus: number, message: string) {
-  return new TRPCClientError(message, {
-    result: { error: { message, code: -32001, data: { code, httpStatus } } },
-  } as never);
-}
-
-const zeros = (bytes: number) => btoa("\0".repeat(bytes));
-
-const SUCCESS = {
-  sessionId: "s-1",
-  userId: USER_ID,
-  userPasswordKeys: {
-    passwordKekParams: { t: 1, m: 8, p: 1 },
-    passwordKekSalt: zeros(32),
-    encryptedAccountKey: zeros(48),
-    accountKeyEncryptionNonce: zeros(24),
-  },
-  recoveryKeys: {
-    recoveryKekSalt: zeros(32),
-    encryptedAccountKeyRecovery: zeros(48),
-    accountKeyEncryptionNonceRecovery: zeros(24),
-  },
-  vaultKeys: [],
-  userKeyPair: {
-    keyVersion: 1,
-    publicKey: zeros(32),
-    encryptedPrivateKey: zeros(48),
-    privateKeyEncryptionNonce: zeros(24),
-  },
-};
 
 /**
  * A `login` router backed by a real in-process OPAQUE server, with one account.
@@ -92,6 +64,7 @@ async function fakeServer({ twoFactor = false, password = PASSWORD } = {}) {
   const attempts = new Map<string, string>();
   let starts = 0;
   const state: {
+    startAnswer?: unknown;
     startError?: Error;
     finishError?: Error;
     verifyError?: Error;
@@ -105,6 +78,7 @@ async function fakeServer({ twoFactor = false, password = PASSWORD } = {}) {
         mutate: async ({ startLoginRequest }: { startLoginRequest: string }) => {
           starts++;
           if (state.startError) throw state.startError;
+          if (state.startAnswer) return state.startAnswer;
           const ke1 = KE1.deserialize(cfg, b64ToBytes(startLoginRequest));
           const init = await server.authInit(
             ke1,
@@ -357,6 +331,40 @@ describe("loginUser — request failures", () => {
       LoginUnreachableError,
     );
     expect(session).not.toHaveBeenCalled();
+  });
+
+  it("a refused start is a start failure", async () => {
+    const { trpc, state } = await fakeServer();
+    state.startError = trpcError("BAD_REQUEST", 400, "refused");
+    await expect(loginUser(trpc, async () => {}, EMAIL, PASSWORD)).rejects.toBeInstanceOf(
+      LoginStartFailedError,
+    );
+  });
+
+  it("a login response that is no KE2 is a failed login", async () => {
+    const { trpc, state } = await fakeServer();
+    state.startAnswer = { loginResponse: btoa("nonsense"), attemptId: crypto.randomUUID() };
+    await expect(loginUser(trpc, async () => {}, EMAIL, PASSWORD)).rejects.toBeInstanceOf(
+      OpaqueLoginFailedError,
+    );
+  });
+
+  it("any other refusal of a code fails the login", async () => {
+    const { trpc, state } = await fakeServer({ twoFactor: true });
+    state.verifyError = trpcError("UNAUTHORIZED", 401, "something else");
+    await expect(
+      loginUser(trpc, async () => {}, EMAIL, PASSWORD, promptWith(CODE)),
+    ).rejects.toBeInstanceOf(LoginFinishFailedError);
+  });
+
+  it("reads the second-factor messages only from a 401", async () => {
+    const { trpc, state } = await fakeServer({ twoFactor: true });
+    state.verifyError = trpcError("INTERNAL_SERVER_ERROR", 500, SECOND_FACTOR_INVALID);
+    const prompt = promptWith(CODE);
+    await expect(loginUser(trpc, async () => {}, EMAIL, PASSWORD, prompt)).rejects.toBeInstanceOf(
+      LoginUnreachableError,
+    );
+    expect(prompt).toHaveBeenCalledOnce();
   });
 
   it("a network failure while verifying the code is unreachable", async () => {

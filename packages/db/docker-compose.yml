@@ -1,5 +1,5 @@
 services:
-  postgres_pass_mgr:
+  postgres_lutrel:
     # 18+: the volume holds /var/lib/postgresql (versioned subdirectory), not .../data.
     image: "postgres:18@sha256:2ea8630df176ad090ec92136dee850397c5af8781e4bcf2e4162593691c61bbc"
     shm_size: 128mb
@@ -8,16 +8,16 @@ services:
       - 127.0.0.1:5432:5432
     # Dev only. Defaults match DATABASE_URL in apps/server/.env; override from the shell if needed.
     environment:
-      - POSTGRES_USER=${POSTGRES_USER:-passmgr}
-      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-passmgr123}
-      - POSTGRES_DB=${POSTGRES_DB:-passmgr}
+      - POSTGRES_USER=${POSTGRES_USER:-lutrel}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-lutrel123}
+      - POSTGRES_DB=${POSTGRES_DB:-lutrel}
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 3s
       timeout: 3s
       retries: 20
     volumes:
-      - postgres_pass_mgr_data:/var/lib/postgresql
+      - postgres_lutrel_data:/var/lib/postgresql
 
   mailpit:
     image: "axllent/mailpit:v1.34.0@sha256:23a2ef85bc50853ab3093645d1d64679afd8887e89da5e48a88940c172591a4e"
@@ -32,4 +32,4 @@ services:
   #     - 8080:8080
 
 volumes:
-  postgres_pass_mgr_data: {}
+  postgres_lutrel_data: {}

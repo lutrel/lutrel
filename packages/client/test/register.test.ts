@@ -16,6 +16,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { generateKeyring } from "../src/account/new-keyring";
 import { b64ToBytes, bytesToB64 } from "../src/opaque";
 import {
+  RegistrationFinishFailedError,
   RegistrationStartFailedError,
   type RegistrationTRPCClient,
   registerNewUser,
@@ -103,6 +104,33 @@ describe("registerNewUser", () => {
     );
     expect(generateKeyring).not.toHaveBeenCalled();
     expect(finished).toHaveLength(0);
+  });
+
+  it("fails the start on a response that isn't OPAQUE's", async () => {
+    const { trpc, finished } = await fakeServer();
+    trpc.register.startRegistration.mutate = async () => ({
+      registrationResponse: btoa("nonsense"),
+    });
+
+    await expect(registerNewUser(trpc, EMAIL, PASSWORD)).rejects.toBeInstanceOf(
+      RegistrationStartFailedError,
+    );
+    expect(finished).toHaveLength(0);
+  });
+
+  it("wipes the recovery key when the server refuses the finish", async () => {
+    const { trpc } = await fakeServer();
+    vi.mocked(generateKeyring).mockClear();
+    trpc.register.finishRegistration.mutate = async () => {
+      throw new Error("FORBIDDEN");
+    };
+
+    await expect(registerNewUser(trpc, EMAIL, PASSWORD)).rejects.toBeInstanceOf(
+      RegistrationFinishFailedError,
+    );
+
+    const keyring = await vi.mocked(generateKeyring).mock.results[0]?.value;
+    expect(keyring?.recoveryKey).toEqual(new Uint8Array(keyring!.recoveryKey.length));
   });
 
   it("creates a new keypair per registration", async () => {

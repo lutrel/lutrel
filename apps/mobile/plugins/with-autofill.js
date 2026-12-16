@@ -40,8 +40,8 @@ const withAutofill = (config) => {
   });
 
   return withInfoPlist(config, (config) => {
-    config.modResults.PassmgrAppGroup = appGroup;
-    config.modResults.PassmgrKeychainGroup = keychainGroup;
+    config.modResults.LutrelAppGroup = appGroup;
+    config.modResults.LutrelKeychainGroup = keychainGroup;
     return config;
   });
 };

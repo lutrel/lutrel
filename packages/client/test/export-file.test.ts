@@ -92,7 +92,7 @@ describe("export JSON", () => {
     const parsed = exportDataSchema.parse(JSON.parse(exportToJson(data)));
     expect(parsed).toEqual(data);
     expect(parsed).toMatchObject({
-      format: "passmgr-export",
+      format: "lutrel-export",
       version: 1,
       recordSchemaVersion: 1,
       exportedAt: NOW.toISOString(),
@@ -241,8 +241,8 @@ describe("encrypted export", () => {
 describe("exportFileName", () => {
   it("names backups and plain exports apart, by local date", () => {
     const date = new Date(2026, 9, 8, 23, 30);
-    expect(exportFileName("encrypted", date)).toBe("passmgr-backup-2026-10-08.json");
-    expect(exportFileName("json", date)).toBe("passmgr-export-2026-10-08.json");
-    expect(exportFileName("csv", date)).toBe("passmgr-export-2026-10-08.csv");
+    expect(exportFileName("encrypted", date)).toBe("lutrel-backup-2026-10-08.json");
+    expect(exportFileName("json", date)).toBe("lutrel-export-2026-10-08.json");
+    expect(exportFileName("csv", date)).toBe("lutrel-export-2026-10-08.csv");
   });
 });

@@ -17,7 +17,7 @@ import {
   useSessionRestore,
 } from "@repo/client";
 import { Toaster } from "@repo/ui-native";
-import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from "expo-router";
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider, usePathname } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { Alert, Platform } from "react-native";
 import { KeyboardProvider } from "react-native-keyboard-controller";
@@ -37,6 +37,7 @@ import {
   getStoredTheme,
   useThemePreference,
 } from "@/hooks/use-theme-preference";
+import { setErrorRoute } from "@/lib/error-report";
 import { RNEventSourcePonyfill } from "@/lib/rn-event-source";
 
 const serverUrl = process.env.EXPO_PUBLIC_SERVER_URL ?? "http://localhost:3000";
@@ -60,6 +61,9 @@ function Routes() {
   const contentStyle = useResolveClassNames("bg-edge-tint");
   const headerStyle = contentStyle;
   const { preference } = useThemePreference();
+  const pathname = usePathname();
+
+  useEffect(() => setErrorRoute(pathname), [pathname]);
 
   useEffect(() => {
     void tryRestore();

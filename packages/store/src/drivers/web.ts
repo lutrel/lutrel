@@ -28,11 +28,29 @@ export function isWebStoragePersistent(): Promise<boolean> {
  */
 const memoryDatabases = new Map<string, SQLocalDrizzle>();
 
+/**
+ * The OPFS clients the app has open, by name (dev builds only): SQLocal's worker holds an
+ * exclusive handle on an open database, so `debugDatabase` must reuse it.
+ */
+const openClients = new Map<string, SQLocalDrizzle>();
+
 type Client = { client: SQLocalDrizzle; inMemory: boolean };
+
+async function opfsFileExists(name: string): Promise<boolean> {
+  const root = await navigator.storage.getDirectory();
+  try {
+    await root.getFileHandle(`${name}.sqlite3`);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 async function openClient(name: string): Promise<Client> {
   if (await isWebStoragePersistent()) {
-    return { client: new SQLocalDrizzle({ databasePath: `${name}.sqlite3` }), inMemory: false };
+    const client = new SQLocalDrizzle({ databasePath: `${name}.sqlite3` });
+    if (import.meta.env.DEV) openClients.set(name, client);
+    return { client, inMemory: false };
   }
   let client = memoryDatabases.get(name);
   if (!client) {
@@ -99,20 +117,16 @@ class SQLocalDriver implements SqlDriver {
   async exists(): Promise<boolean> {
     if (this.opened) return true;
     if (!(await isWebStoragePersistent())) return memoryDatabases.has(this.name);
-    const root = await navigator.storage.getDirectory();
-    try {
-      await root.getFileHandle(`${this.name}.sqlite3`);
-      return true;
-    } catch {
-      return false;
-    }
+    return await opfsFileExists(this.name);
   }
 
   async destroy(): Promise<void> {
     if (this.tx || !this.opened) return;
     const { client, inMemory } = await this.opened;
     // A memory database is gone once closed: it stays for the next open.
-    if (!inMemory) await client.destroy();
+    if (inMemory) return;
+    forgetClient(this.name, client);
+    await client.destroy();
   }
 
   async deleteDatabase(): Promise<void> {
@@ -123,8 +137,32 @@ class SQLocalDriver implements SqlDriver {
       await client.destroy();
       return;
     }
+    forgetClient(this.name, client);
     // `destroy: true` also closes the client: nothing reopens the file.
     await client.deleteDatabaseFile(undefined, true);
+  }
+}
+
+function forgetClient(name: string, client: SQLocalDrizzle): void {
+  if (openClients.get(name) === client) openClients.delete(name);
+}
+
+/**
+ * Runs `fn` on database `name` for the dev debug hook (apps/web `lutrelDebug`): on the client the
+ * app has open, else on a short-lived one closed after. Null when there is no such database.
+ */
+export async function debugDatabase<T>(
+  name: string,
+  fn: (client: SQLocalDrizzle) => Promise<T>,
+): Promise<T | null> {
+  const open = openClients.get(name) ?? memoryDatabases.get(name);
+  if (open) return await fn(open);
+  if (!(await isWebStoragePersistent()) || !(await opfsFileExists(name))) return null;
+  const client = new SQLocalDrizzle({ databasePath: `${name}.sqlite3` });
+  try {
+    return await fn(client);
+  } finally {
+    await client.destroy();
   }
 }
 

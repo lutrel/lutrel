@@ -1,0 +1,28 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "The main window's bundled web app may only keep its session in the OS keychain, unlock with Touch ID and run SQL on its own databases, say it is ready to quit, open a record's http(s) website in the browser, clear the clipboard unless something newer was copied and read the Mac's computer name and confirm, list and revoke browser extension pairings (Touch ID behind the confirm): no filesystem, shell or window access",
+  "windows": ["main"],
+  "permissions": [
+    "allow-session-store",
+    "allow-session-load",
+    "allow-session-clear",
+    "allow-biometric-available",
+    "allow-biometric-enroll",
+    "allow-biometric-unlock",
+    "allow-biometric-remove",
+    "allow-db-query",
+    "allow-db-exists",
+    "allow-db-close",
+    "allow-db-delete",
+    "allow-app-quit",
+    "allow-open-url",
+    "allow-clipboard-change-count",
+    "allow-clipboard-clear",
+    "allow-device-name",
+    "allow-native-pairing-confirm",
+    "allow-native-pairing-cancel",
+    "allow-native-pairings-list",
+    "allow-native-pairing-revoke"
+  ]
+}

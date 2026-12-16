@@ -47,7 +47,7 @@ describe("createEmergencyKit", () => {
       createdAt,
     });
 
-    expect(kit.fileName).toBe("passmgr-emergency-kit-2026-10-11.pdf");
+    expect(kit.fileName).toBe("lutrel-emergency-kit-2026-10-11.pdf");
     expect(Buffer.from(kit.bytes.subarray(0, 5)).toString()).toBe("%PDF-");
     const text = pageText(kit.bytes);
     expect(text).toContain("ada@example.com");
@@ -86,7 +86,7 @@ describe("createEmergencyKit", () => {
 describe("emergencyKitFileName", () => {
   it("uses the local date", () => {
     expect(emergencyKitFileName(new Date(2026, 0, 5, 23, 59))).toBe(
-      "passmgr-emergency-kit-2026-01-05.pdf",
+      "lutrel-emergency-kit-2026-01-05.pdf",
     );
   });
 });

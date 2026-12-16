@@ -1,6 +1,6 @@
 # @repo/mobile
 
-Mobile client for [passmgr](../../README.md). React Native + Expo (iOS / Android).
+Mobile client for [Lutrel](../../README.md). React Native + Expo (iOS / Android).
 
 ## Stack
 
@@ -36,6 +36,16 @@ This launches Expo's dev server. From there:
 - Press `i` for iOS simulator
 - Press `a` for Android emulator
 - Scan the QR with the Expo Go app for a device build (Expo Go's sandbox limitations apply)
+
+### Dev variant
+
+`APP_VARIANT=development` (`app.config.js`) builds "Lutrel Dev" with the bundle id / package
+`com.lutrel.pass.dev`, so it installs next to the release app; its autofill and share extensions,
+app group and keychain group get `.dev` ids too. Use the `:dev` scripts (`start:dev`, `ios:dev`,
+`android:dev`). `ios/` and `android/` are generated for one variant: switching runs `pnpm --filter mobile prebuild:dev`
+(or `expo prebuild --clean` back to release). Both variants link to `pass.lutrel.com` (associated domains, served by the web image from `apps/web/public/.well-known`, `webcredentials` + `applinks`); dev in
+`?mode=developer`, which skips Apple's CDN cache but needs Developer Mode on the device. Both variants register the `lutrel://` scheme, so with both installed
+the share extension may open either app.
 
 For full native-module support you'll need a development build — see [Expo's dev-build docs](https://docs.expo.dev/develop/development-builds/introduction/).
 

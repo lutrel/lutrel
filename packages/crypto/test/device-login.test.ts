@@ -1,8 +1,14 @@
+import { createPublicKey, verify } from "node:crypto";
+import { fromBase64 } from "@repo/util";
 import { describe, expect, it } from "vitest";
 import {
+  desktopDeviceKey,
+  desktopDeviceLoginMessage,
+  desktopDevicePublicKey,
   deviceLoginChallenge,
   deviceSessionKey,
   generateDeviceLoginKeyPair,
+  signDesktopDeviceLogin,
 } from "../src/device-login";
 
 describe("device login", () => {
@@ -43,5 +49,42 @@ describe("device login", () => {
       new Uint8Array(32).fill(1),
     );
     expect(first).not.toBe(second);
+  });
+});
+
+describe("desktop device key", () => {
+  const secret = new Uint8Array(32).fill(9);
+  const challenge = new Uint8Array(32).fill(4);
+
+  function verifies(publicKey: string, signature: string, message: Uint8Array) {
+    const key = createPublicKey({
+      key: Buffer.from(fromBase64(publicKey)),
+      format: "der",
+      type: "spki",
+    });
+    expect(key.asymmetricKeyType).toBe("ed25519");
+    return verify(null, message, key, Buffer.from(fromBase64(signature)));
+  }
+
+  it("signs the tagged challenge; the SPKI public key verifies it as the server does", async () => {
+    const key = await desktopDeviceKey(secret);
+    const signature = signDesktopDeviceLogin(key, challenge);
+
+    expect(
+      verifies(desktopDevicePublicKey(key), signature, desktopDeviceLoginMessage(challenge)),
+    ).toBe(true);
+    expect(verifies(desktopDevicePublicKey(key), signature, challenge)).toBe(false);
+  });
+
+  it("is the same key for the same Touch ID secret, another for another", async () => {
+    const key = await desktopDeviceKey(secret);
+    expect(await desktopDeviceKey(secret.slice())).toEqual(key);
+    expect(await desktopDeviceKey(new Uint8Array(32).fill(8))).not.toEqual(key);
+  });
+
+  it("leaves the secret as it is (the account key's unwrap still needs it)", async () => {
+    const input = secret.slice();
+    await desktopDeviceKey(input);
+    expect(input).toEqual(secret);
   });
 });

@@ -16,10 +16,10 @@ import { Vault } from "./vault";
 export type ProfileEntry = typeof profiles.$inferSelect;
 
 /** The registry's own database. */
-export const REGISTRY_DATABASE = "pass-mgr-profiles";
+export const REGISTRY_DATABASE = "lutrel-profiles";
 
 export function profileDatabaseName(profileId: string): string {
-  return `pass-mgr-${profileId}`;
+  return `lutrel-${profileId}`;
 }
 
 /** `ProfileStore.create` for a profile id the registry already lists. */

@@ -2,7 +2,7 @@
 .claude/skills/do-cloud/SKILL.md
 .claude/skills/do-n/SKILL.md
 .claude/skills/do/SKILL.md
-.claude/skills/passmgr-session/SKILL.md
+.claude/skills/lutrel-session/SKILL.md
 .claude/skills/playwright-cli/SKILL.md
 .claude/skills/playwright-cli/references/session-management.md
 .claude/skills/playwright-cli/references/tracing.md
@@ -11,6 +11,7 @@ CODE_OF_CONDUCT.md
 CONTRIBUTING.md
 README.md
 SECURITY.md
+apps/landing/.impeccable/surfaces/index-html.md
 apps/mobile/README.md
 apps/server/CLAUDE.md
 apps/server/README.md

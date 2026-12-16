@@ -3,11 +3,11 @@ plugins {
   id 'expo-module-gradle-plugin'
 }
 
-group = 'com.passmgr.autofill'
+group = 'com.lutrel.pass.autofill'
 version = '1.0.0'
 
 android {
-  namespace "com.passmgr.autofill"
+  namespace "com.lutrel.pass.autofill"
   defaultConfig {
     versionCode 1
     versionName '1.0.0'

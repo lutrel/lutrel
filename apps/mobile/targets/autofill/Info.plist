@@ -22,10 +22,10 @@
 		<string>$(PRODUCT_MODULE_NAME).CredentialProviderViewController</string>
 	</dict>
 	<key>NSFaceIDUsageDescription</key>
-	<string>Allow Passmgr to fill your passwords with Face ID.</string>
-	<key>PassmgrAppGroup</key>
+	<string>Allow Lutrel to fill your passwords with Face ID.</string>
+	<key>LutrelAppGroup</key>
 	<string>group.$(PRODUCT_BUNDLE_IDENTIFIER)</string>
-	<key>PassmgrKeychainGroup</key>
+	<key>LutrelKeychainGroup</key>
 	<string>$(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 </dict>
 </plist>

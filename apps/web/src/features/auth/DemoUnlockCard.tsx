@@ -11,7 +11,8 @@ import type { useStartDemo } from "./use-start-demo";
 type DemoUnlockCardProps = {
   name: string | null;
   hue?: number;
-  onSwitch: () => void;
+  /** Absent: no Switch (the demo page). */
+  onSwitch?: () => void;
   /** The page's: starting a new demo switches profiles, which unmounts this card for a moment. */
   demo: ReturnType<typeof useStartDemo>;
 };
@@ -33,8 +34,8 @@ export default function DemoUnlockCard({ name, hue, onSwitch, demo }: DemoUnlock
   }
 
   return (
-    <Card variant="glass" flatOnPhone>
-      <AuthCardHeader title="Unlock passmgr" />
+    <Card variant="plain">
+      <AuthCardHeader title="Unlock Lutrel" />
       <CardContent className="flex flex-col gap-6">
         <StoredAccountRow
           name={name}

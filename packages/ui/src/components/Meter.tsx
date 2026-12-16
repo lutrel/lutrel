@@ -14,7 +14,6 @@ function Meter({ value, max = 100, className, indicatorClassName, ...props }: Me
   return (
     <div
       data-slot="meter"
-      // oxlint-disable-next-line jsx_a11y/prefer-tag-over-role -- <meter>'s bar is styled per engine (-webkit-/-moz- pseudos)
       role="meter"
       aria-valuemin={0}
       aria-valuemax={max}

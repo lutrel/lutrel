@@ -5,9 +5,9 @@ loads it too.
 
 ## Project Overview
 
-A full-stack, cross-platform password manager built as a TypeScript monorepo using pnpm workspaces and Turborepo. It
-uses **OPAQUE** (an asymmetric password-authenticated key exchange protocol) for zero-knowledge authentication — the
-server never sees the user's plaintext password.
+Lutrel is a full-stack, cross-platform password manager built as a TypeScript monorepo using pnpm workspaces and
+Turborepo. It uses **OPAQUE** (an asymmetric password-authenticated key exchange protocol) for zero-knowledge
+authentication — the server never sees the user's plaintext password.
 
 ## Commands
 
@@ -30,14 +30,16 @@ pnpm db:up            # Start Postgres via Docker Compose
 pnpm --filter web dev          # Vite dev server
 pnpm --filter server dev       # Bun watch server
 pnpm --filter mobile start     # Expo dev server
+pnpm --filter desktop dev      # Tauri desktop app (macOS, needs Rust + tauri-cli)
 ```
 
 ### Testing
 
-Tests use **Vitest** (`pnpm --filter <name> test`, or `test:watch`). Configured in `server`, `web`, and packages
-`crypto`, `schema`, `db`, `store`, `ui`, `ui-shared`. Test files live in `test/` dirs or alongside source as
+Tests use **Vitest** (`pnpm --filter <name> test`, or `test:watch`). Configured in `server`, `web`, `extension`, and
+packages `crypto`, `schema`, `db`, `store`, `ui`, `ui-shared`. Test files live in `test/` dirs or alongside source as
 `*.test.ts`.
-Web E2E (Playwright): `pnpm --filter web e2e`, see `apps/web/CLAUDE.md`.
+Web E2E (Playwright): `pnpm --filter web e2e`, see `apps/web/CLAUDE.md`. Extension E2E (Chromium only):
+`pnpm --filter extension e2e`, see `apps/extension/CLAUDE.md`.
 
 **Keep E2E tests few.** E2E covers only the most important flows of the app (e.g. one for searching, not one per
 search feature). Add a new E2E test only when it is really necessary, i.e. the flow can't be covered any other way;
@@ -53,6 +55,8 @@ apps/
   web/       React 19 + Vite + Tailwind CSS v4, uses wouter for routing
   mobile/    React Native + Expo, styled with Uniwind (Tailwind v4 for RN)
   server/    Fastify 5 + tRPC backend, runs with Bun
+  extension/ Browser extension (Manifest V3, Chrome + Firefox), built with Vite
+  desktop/   macOS desktop app: Tauri 2 shell around the bundled web build, tray icon, lock on close
 packages/
   client/    Shared React hooks for auth (useLogin, useRegistration) + tRPC client setup
   crypto/    All cryptographic primitives (@noble/hashes, @noble/ciphers)
@@ -75,6 +79,8 @@ Nested `CLAUDE.md` files load when you work in their directory:
 - `apps/mobile/CLAUDE.md` — Uniwind styling, fonts, scroll title and sticky labels, tab stacks, auto-lock, record
   stream (SSE), autofill, share extension, error handling
 - `apps/server/CLAUDE.md` — request signing, tRPC routers, ops routes, env vars
+- `apps/extension/CLAUDE.md` — MV3 build per browser, entry points, background lifetime, offscreen
+- `apps/desktop/CLAUDE.md` — Tauri shell, bundled web build, capabilities and CSP, tray, lock on close
 - `packages/store/CLAUDE.md` — on-device SQLite, migrations, transactions
 - `packages/db/CLAUDE.md` — Postgres dev reset, Drizzle beta
 - `packages/crypto/CLAUDE.md` — password KEK params, Argon2, wrap AADs
@@ -105,11 +111,12 @@ vaultKey[v] ──wrap──► vaultKey[v-1]     (rotation chain, `previousKeys
 accountKey ──wrap──► x25519PrivateKey   (sharing; public key published, `user.publicKey`)
 senderPrivKey + memberPublicKey ──seal──► vaultKey   (invites, rotated keys: `sealVaultKey`, authenticated
                                                     by the sender; the member rewraps it, `vault.acceptKey`)
-(biometric KEK / mobile login bundle also hold the accountKey, never a vault key;
+(biometric KEK / mobile and desktop login bundle also hold the accountKey, never a vault key;
  mobile autofill entries hold decrypted login passwords, under a biometric-gated device key)
 
 sessionKey ──HKDF──► sessionSecret ──HKDF(+salt)──► authKey (HMAC signing)
 X25519(device login ephemerals) ──HKDF(challenge)──► sessionKey   (web biometric device login)
+desktop Touch ID secret ──HKDF──► Ed25519 device key   (signs the desktop device login; ADR 0004)
 ```
 
 Every record lives in one vault and is encrypted with that vault's key. Email is stored encrypted

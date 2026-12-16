@@ -5,7 +5,7 @@ import type { AutofillEntry, AutofillState, PendingAutofillLogin } from "./autof
 export type { AutofillEntry, AutofillState, PendingAutofillLogin };
 
 /** `apps/mobile/modules/autofill`: encrypts what it's given to a biometric-gated device key. */
-type PassmgrAutofillModule = {
+type LutrelAutofillModule = {
   isEnabled(): Promise<boolean>;
   openSettings(): Promise<boolean>;
   /** `payloadJson`: `{ profileLabel, entries, generator }`, stored encrypted as is. */
@@ -19,7 +19,7 @@ type PassmgrAutofillModule = {
   removePending(profileId: string, ids: string[] | null): Promise<void>;
 };
 
-const native = requireOptionalNativeModule<PassmgrAutofillModule>("PassmgrAutofill");
+const native = requireOptionalNativeModule<LutrelAutofillModule>("LutrelAutofill");
 
 // One profile's writes and clears run in call order: a write still in flight when the
 // profile signs out must not land after the clear and bring the passwords back.

@@ -56,7 +56,10 @@ describe("seedDemoVault", () => {
   it("dates versions back and keeps earlier passwords in the history", async () => {
     await seedDemoVault(active, demoSeed(), NOW);
     const rows = await active.records.getAll();
-    const github = rows.find((r) => decrypted(r).title === "GitHub")!;
+    const github = rows.find((r) => {
+      const { title, type } = decrypted(r);
+      return title === "GitHub" && type === "login";
+    })!;
 
     const history = await active.records.history(github.recordId);
     expect(history.map((v) => decrypted(v).password)).toEqual([

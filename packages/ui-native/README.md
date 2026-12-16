@@ -1,6 +1,6 @@
 # @repo/ui-native
 
-Mobile component library for [passmgr](../../README.md). Styled with
+Mobile component library for [Lutrel](../../README.md). Styled with
 [Uniwind](https://docs.uniwind.dev/) (Tailwind v4 for React Native).
 
 ## Consumers

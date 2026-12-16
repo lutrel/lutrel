@@ -9,7 +9,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: nightly-mutation
+  # Per ref: the scheduled run on main must not cancel a run dispatched on a branch.
+  group: nightly-mutation-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -18,8 +19,13 @@ jobs:
       fail-fast: false
       matrix:
         target: [crypto, store, server-auth, client]
+        include:
+          # Every server-auth mutant reruns the integration suite (Postgres + Redis, real Argon2):
+          # about 2.5 h when the incremental cache is cold.
+          - target: server-auth
+            timeout: 240
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: ${{ matrix.timeout || 45 }}
     env:
       TARGET: ${{ matrix.target }}
     steps:
@@ -38,7 +44,22 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      - name: Restore incremental mutation results
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: reports/stryker-incremental-${{ matrix.target }}.json
+          key: stryker-incremental-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: stryker-incremental-${{ matrix.target }}-
+
       - run: pnpm "stryker:$TARGET"
+
+      # Saved on a missed threshold too: the next run then only retests what changed.
+      - name: Save incremental mutation results
+        if: ${{ !cancelled() }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: reports/stryker-incremental-${{ matrix.target }}.json
+          key: stryker-incremental-${{ matrix.target }}-${{ github.run_id }}
 
       - name: Upload mutation report
         if: always()

@@ -22,11 +22,11 @@ import { createCaller, loginAndGetAuthKey } from "./_helpers";
 
 // Spelled out here instead of imported, so a change to the wrap format in
 // @repo/crypto shows up as a failure rather than passing silently.
-const ACCOUNT_KEY_AAD = fromString("passmgr/account-key/v1");
+const ACCOUNT_KEY_AAD = fromString("lutrel/account-key/v1");
 const vaultKeyAad = (vaultId: string, keyVersion: number) =>
-  fromString(`passmgr/vault-key/v1/${vaultId}/${keyVersion}`);
+  fromString(`lutrel/vault-key/v1/${vaultId}/${keyVersion}`);
 const privateKeyAad = (keyVersion: number) =>
-  fromString(`passmgr/user-private-key/v1/${keyVersion}`);
+  fromString(`lutrel/user-private-key/v1/${keyVersion}`);
 
 // Registers like the client but keeps the account, personal vault and recovery keys, so each
 // unwrap path can be checked on its own.
@@ -66,7 +66,7 @@ async function registerCapturingKeys(email: string, password: string) {
   const [encryptedMeta, metaEncryptionNonce] = encryptXChaChaWithAAD(
     vaultKey,
     JSON.stringify({ name: "Personal" }),
-    fromString(`passmgr/vault-meta/v1/${vaultId}`),
+    fromString(`lutrel/vault-meta/v1/${vaultId}`),
   );
   const userKeyPair = createUserKeyPair(accountKey);
 

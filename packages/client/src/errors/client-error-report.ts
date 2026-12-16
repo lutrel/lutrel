@@ -1,7 +1,9 @@
 import { CLIENT_ERROR_PLATFORMS, type ClientErrorInput, clientErrorVersion } from "@repo/schema";
 import { useContext, useEffect } from "react";
+import { usePreferences } from "../providers/PreferencesProvider";
 import { SessionContext } from "../providers/SessionProvider";
 import { useTRPCClient } from "../util/trpc";
+import { setErrorReportSender, setErrorReportStore } from "./error-report-queue";
 
 export type { ClientErrorInput } from "@repo/schema";
 
@@ -44,15 +46,22 @@ export function reportClientError(
   sender({ kind, area, platform, version: clientErrorVersion(appVersion) }).catch(() => {});
 }
 
-/** Mount once inside the providers: it makes `reportClientError` live while an account session is attached. */
+/** Mount once inside the providers: crash counts and error reports are sent only while an account session is attached. */
 export function useClientErrorReporting() {
   const trpcClient = useTRPCClient();
   const { mode } = useContext(SessionContext);
   const attached = mode === "online";
+  const store = usePreferences();
+
+  useEffect(() => setErrorReportStore(store), [store]);
 
   useEffect(() => {
     if (!attached) return;
     setClientErrorSender((report) => trpcClient.clientError.report.mutate(report));
-    return () => setClientErrorSender(null);
+    setErrorReportSender((report) => trpcClient.clientError.send.mutate(report));
+    return () => {
+      setClientErrorSender(null);
+      setErrorReportSender(null);
+    };
   }, [attached, trpcClient]);
 }

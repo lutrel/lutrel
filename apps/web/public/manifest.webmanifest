@@ -1,6 +1,6 @@
 {
-  "name": "passmgr",
-  "short_name": "passmgr",
+  "name": "Lutrel",
+  "short_name": "Lutrel",
   "description": "Zero-knowledge, end-to-end encrypted password manager.",
   "start_url": "/",
   "scope": "/",
