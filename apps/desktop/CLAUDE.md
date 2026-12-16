@@ -264,10 +264,14 @@ over any app, Spotlight-like; the shortcut again closes it.
   old one never shows the next). `main.tsx` makes the page transparent before React renders.
 - Non-activating (PB-184): activating Lutrel for the panel (tao's `set_focus`) makes macOS show and raise the main
   window too, so `src/quick_access/panel.rs` turns tao's window, built hidden, into an `NSPanel` subclass
-  (`object_setClass`, only when the panel class adds nothing to `NSWindow`'s layout, where tao's ivars follow;
-  else it logs and opens the activating way) with `NSWindowStyleMaskNonactivatingPanel`, key but never main, and
-  not hidden on deactivation (a Touch ID prompt). Shown with `makeKeyAndOrderFront` only; before `destroy` it is
-  ordered out and gets tao's class back, so tao's dealloc runs.
+  (`object_setClass`, only when the panel class adds nothing to `NSWindow`'s layout, where tao's ivars follow, and
+  the window's class is tao's or the KVO subclass AppKit makes of it once it observes the window; else it logs
+  and opens the activating way) with `NSWindowStyleMaskNonactivatingPanel`, key but never main,
+  not hidden on deactivation (a Touch ID prompt), and `canHide` off: shown while Lutrel is hidden (Cmd+H), a
+  window that can hide unhides the app and the main window with it. Built with `focus: false`: wry activates the
+  app when it builds a focused webview, so the shell makes the webview first responder itself once the panel
+  shows (`focus_webview`). Shown with `makeKeyAndOrderFront` only; before `destroy` it is ordered out and gets
+  tao's class back, so tao's dealloc runs.
 - Transparency: `macOSPrivateApi` (and tauri's `macos-private-api` feature; since Tauri 2.12.1 the private
   `drawsBackground` key is used either way). Private API: such a build is for direct, notarized distribution only,
   never the Mac App Store (App Review refuses it).
@@ -310,8 +314,9 @@ over any app, Spotlight-like; the shortcut again closes it.
 - Manual check (needs the running app): with another app in front, press Cmd+Shift+L: the panel floats over it, the
   main window stays where it was; type, Enter: the panel goes and the password pastes into that app. With the vault
   locked: the panel asks for Touch ID, then searches, and the main window shows the vault unlocked. Main window
-  hidden to the tray: the shortcut shows only the panel; Esc, a copy and a click in another app each close it and the
-  main window stays hidden. Main window visible behind another app: opening and closing the panel never brings it
-  forward or makes it flicker. Open it several times in a row, locked and unlocked: it appears once, fully drawn,
-  without a flash, as fast as before. In light and in dark appearance, over a light and over a dark background: the
-  rounded corners show what is behind the panel, no dark edge, and the blur still shows through.
+  hidden to the tray, and Lutrel hidden with Cmd+H: the shortcut shows only the panel; Esc, a copy and a click in
+  another app each close it and the main window stays hidden. Main window visible behind another app: opening and
+  closing the panel never brings it forward or makes it flicker. Open it several times in a row, locked and
+  unlocked: it appears once, fully drawn, without a flash, as fast as before. In light and in dark appearance, over a
+  light and over a dark background: the rounded corners show what is behind the panel, no dark edge, and the blur
+  still shows through.

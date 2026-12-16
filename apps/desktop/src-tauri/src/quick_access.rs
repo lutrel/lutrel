@@ -334,7 +334,10 @@ impl<R: Runtime> QuickShell for AppShell<'_, R> {
         window.show().map_err(|e| e.to_string())?;
         // `set_focus` activates Lutrel, and macOS then shows and raises the main window too.
         if non_activating {
-            return Ok(());
+            #[cfg(target_os = "macos")]
+            return window
+                .with_webview(|webview| panel::focus_webview(webview.ns_window(), webview.inner()))
+                .map_err(|e| e.to_string());
         }
         window.set_focus().map_err(|e| e.to_string())
     }

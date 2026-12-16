@@ -1,7 +1,7 @@
 //! The quick access window as a non-activating `NSPanel` (PB-184): it takes the keyboard without activating
 //! Lutrel, so macOS never shows or raises the main window for it. apps/desktop/CLAUDE.md, Quick access.
 
-use objc2::runtime::{AnyClass, NSObject};
+use objc2::runtime::{AnyClass, NSObject, NSObjectProtocol};
 use objc2::{define_class, ffi, ClassType, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{NSPanel, NSResponder, NSWindow, NSWindowStyleMask};
 use std::ffi::c_void;
@@ -32,12 +32,25 @@ static WINDOW_CLASS: OnceLock<&'static AnyClass> = OnceLock::new();
 
 /// `object_setClass` keeps the object's memory, and tao's ivars sit right after `NSWindow`'s: the panel class
 /// may swap in only for a direct `NSWindow` subclass and only when it adds nothing to `NSWindow`'s layout.
+/// Observing a window (KVO) gives it a runtime subclass of tao's class without ivars; that one counts as tao's.
 fn swappable(window_class: &AnyClass, panel_class: &AnyClass) -> bool {
     let ns_window = NSWindow::class();
-    window_class
-        .superclass()
+    let tao = match window_class.superclass() {
+        Some(superclass) if is_kvo_subclass(window_class) => {
+            if window_class.instance_size() != superclass.instance_size() {
+                return false;
+            }
+            superclass
+        }
+        _ => window_class,
+    };
+    tao.superclass()
         .is_some_and(|superclass| std::ptr::eq(superclass, ns_window))
         && panel_class.instance_size() == ns_window.instance_size()
+}
+
+fn is_kvo_subclass(class: &AnyClass) -> bool {
+    class.name().to_bytes().starts_with(b"NSKVONotifying_")
 }
 
 fn panel_style(mask: NSWindowStyleMask) -> NSWindowStyleMask {
@@ -67,6 +80,8 @@ pub(super) fn make_panel(ns_window: *mut c_void) -> bool {
     window.setStyleMask(panel_style(window.styleMask()));
     // A panel hides when its app deactivates; the Touch ID prompt would then hide it mid-unlock.
     window.setHidesOnDeactivate(false);
+    // Shown while Lutrel is hidden (Cmd+H), a window that can hide unhides the app, the main window with it.
+    window.setCanHide(false);
     true
 }
 
@@ -77,7 +92,23 @@ pub(super) fn is_panel(ns_window: *mut c_void) -> bool {
     }
     // SAFETY: as in `make_panel`.
     let window = unsafe { &*ns_window.cast::<NSWindow>() };
-    std::ptr::eq(window.class(), QuickPanel::class())
+    window.isKindOfClass(QuickPanel::class())
+}
+
+/// The window is built unfocused (`focus: false`, else wry activates Lutrel), so its webview never became the
+/// first responder: without it the search field gets no keys.
+pub(super) fn focus_webview(ns_window: *mut c_void, webview: *mut c_void) {
+    if MainThreadMarker::new().is_none() || ns_window.is_null() || webview.is_null() {
+        return;
+    }
+    // SAFETY: tauri's live NSWindow and its WKWebView (an NSResponder), on the main thread (checked above).
+    let (window, webview) = unsafe {
+        (
+            &*ns_window.cast::<NSWindow>(),
+            &*webview.cast::<NSResponder>(),
+        )
+    };
+    window.makeFirstResponder(Some(webview));
 }
 
 /// Before `destroy`: hidden first, so it is never a key window that activates, then tao's class again.
@@ -122,6 +153,41 @@ mod tests {
             .superclass()
             .is_some_and(|superclass| std::ptr::eq(superclass, NSPanel::class())));
         assert!(swappable(FakeTaoWindow::class(), panel));
+    }
+
+    define_class!(
+        /// What KVO makes of tao's window once something observes it: a runtime subclass without ivars.
+        #[unsafe(super(FakeTaoWindow, NSWindow, NSResponder, NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "NSKVONotifying_LutrelTestTaoWindow"]
+        struct ObservedTaoWindow;
+    );
+
+    define_class!(
+        #[unsafe(super(FakeTaoWindow, NSWindow, NSResponder, NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "NSKVONotifying_LutrelTestWideWindow"]
+        #[ivars = usize]
+        struct ObservedWideWindow;
+    );
+
+    define_class!(
+        /// A subclass of tao's window that is not KVO's.
+        #[unsafe(super(FakeTaoWindow, NSWindow, NSResponder, NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "LutrelTestTaoWindowSubclass"]
+        struct TaoWindowSubclass;
+    );
+
+    #[test]
+    fn an_observed_tao_window_can_become_the_panel() {
+        assert!(swappable(ObservedTaoWindow::class(), QuickPanel::class()));
+    }
+
+    #[test]
+    fn only_kvos_subclass_without_ivars_counts_as_taos_window() {
+        assert!(!swappable(ObservedWideWindow::class(), QuickPanel::class()));
+        assert!(!swappable(TaoWindowSubclass::class(), QuickPanel::class()));
     }
 
     #[test]

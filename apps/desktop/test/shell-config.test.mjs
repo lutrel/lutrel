@@ -233,6 +233,8 @@ test("quick access is its own transparent, borderless window, built by the shell
   assert.ok(panel.windowEffects.effects.length > 0, "no blur behind the panel");
   // macOS shadows a transparent window by its rectangle: a dark fringe around the rounded corners (PB-186).
   assert.equal(panel.shadow, false);
+  // A focused webview makes wry activate Lutrel when it is built, and macOS then shows the main window too.
+  assert.equal(panel.focus, false);
   // The blur's corners and the page's must match, or the corners show the blur or the page past the other.
   const page = read("../../web/src/features/quick-access/QuickAccess.tsx");
   assert.match(page, /<main[^>]*className="[^"]*\brounded-2xl\b/);
