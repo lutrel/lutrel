@@ -1,5 +1,4 @@
 export { DeleteVaultDialog } from "./DeleteVaultDialog";
-export { Fingerprint } from "./Fingerprint";
 export { RevokedVaults } from "./RevokedVaults";
 export { RotateVaultKeyDialog } from "./RotateVaultKeyDialog";
 export { VaultDialog } from "./VaultDialog";

@@ -28,7 +28,7 @@ async function opaqueInputFor(password: string, email: string): Promise<string> 
   }
 }
 
-export type StartedRegistration = {
+type StartedRegistration = {
   registrationRequest: string;
   finish: (registrationResponse: string) => Promise<{ registrationRecord: string }>;
 };
@@ -56,7 +56,7 @@ export async function clientStartRegistration(
   };
 }
 
-export type StartedLogin = {
+type StartedLogin = {
   startLoginRequest: string;
   finish: (
     loginResponse: string,

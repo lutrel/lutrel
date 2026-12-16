@@ -38,6 +38,7 @@
     "@types/jsdom": "^30.0.0",
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",
+    "expo-secure-store": "catalog:",
     "jsdom": "^29.1.1",
     "oxlint": "catalog:",
     "oxlint-tsgolint": "catalog:",

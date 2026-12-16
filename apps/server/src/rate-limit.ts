@@ -7,7 +7,7 @@ import type { FastifyRequest } from "fastify";
  */
 export const RATE_LIMITS = { auth: 10, deviceLogin: 30, general: 100 } as const;
 
-export type RateLimitBucket = keyof typeof RATE_LIMITS;
+type RateLimitBucket = keyof typeof RATE_LIMITS;
 
 const DEVICE_LOGIN_PATH_RE = /\/login\.(startDeviceLogin|finishDeviceLogin)(?=[/?]|$)/;
 const AUTH_PATH_RE = /\/(login|register|recovery)\.[A-Za-z]+/;

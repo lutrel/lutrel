@@ -17,7 +17,7 @@ export const ACCOUNT_FAILURES_MAX = 50;
 export const ACCOUNT_EVENTS_MAX_AGE_MS = 365 * DAY_MS;
 // The owner's events are pruned on about one write in this many, so their log can run a few
 // past its cap; failures, which anyone can cause, on every write.
-export const ACCOUNT_EVENTS_PRUNE_EVERY = 10;
+const ACCOUNT_EVENTS_PRUNE_EVERY = 10;
 
 const LOGIN_TYPES: AccountEventType[] = ["login", "device_login"];
 // Device names the owner has used: a login from one of them is not "new".
@@ -26,7 +26,7 @@ const KNOWN_DEVICE_TYPES: AccountEventType[] = [
   "account_created",
   "account_recovered",
 ];
-export const FAILURE_TYPES: AccountEventType[] = ["login_failed", "second_factor_failed"];
+const FAILURE_TYPES: AccountEventType[] = ["login_failed", "second_factor_failed"];
 
 type EventLog = { error: (obj: object, msg: string) => void };
 

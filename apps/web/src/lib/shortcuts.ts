@@ -1,6 +1,6 @@
-export type ShortcutGroup = "vault" | "app";
+type ShortcutGroup = "vault" | "app";
 
-export type ShortcutSpec = { key: string; description: string; group: ShortcutGroup };
+type ShortcutSpec = { key: string; description: string; group: ShortcutGroup };
 
 /**
  * Every keyboard shortcut of the web app (tinykeys bindings). The `?` dialog

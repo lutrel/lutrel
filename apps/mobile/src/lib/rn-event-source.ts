@@ -1,3 +1,4 @@
+// fallow-ignore-file unused-class-member -- the EventSource interface tRPC's SSE link calls
 import RNEventSource, { type EventSourceEvent } from "react-native-sse";
 
 // react-native-sse's undeclared `status` values; ERROR (-1) is its own, not in the DOM spec.

@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import type { LocalDb } from "../local-db";
 import { knownVaults } from "./tables";
 
-export type KnownVault = Pick<MemberVault, "vaultId" | "kind" | "keyVersion">;
+type KnownVault = Pick<MemberVault, "vaultId" | "kind" | "keyVersion">;
 
 export async function clearKnownVaultsTable(db: LocalDb) {
   await db.delete(knownVaults);

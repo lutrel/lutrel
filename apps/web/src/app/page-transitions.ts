@@ -9,7 +9,7 @@ import { navigate } from "wouter/use-browser-location";
 // location here, so a route change is held back until the transition has its "before" picture.
 
 type Direction = "push" | "pop";
-export type PageDepths = readonly (readonly [pattern: string, depth: number])[];
+type PageDepths = readonly (readonly [pattern: string, depth: number])[];
 type Parser = ReturnType<typeof useRouter>["parser"];
 
 const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";

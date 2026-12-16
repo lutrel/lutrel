@@ -111,7 +111,7 @@ export function openVault(vaultKeys: readonly MemberVault[], userKeyPair: UserKe
   initDecryptWorker();
 }
 
-export function sessionMode(
+function sessionMode(
   profileMode: ProfileMode | undefined,
   serverAttached: boolean,
 ): SessionMode | undefined {

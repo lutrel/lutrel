@@ -11,7 +11,7 @@ export function needsOffscreen(browser: Browser): boolean {
   return browser === "chrome";
 }
 
-export const ICON_SIZES = [16, 32, 48, 128];
+const ICON_SIZES = [16, 32, 48, 128];
 const ICONS = Object.fromEntries(ICON_SIZES.map((size) => [size, `icons/${size}.png`]));
 
 // activeTab: the popup reads the current tab's URL; clipboardWrite: the vault host clears a copied
@@ -21,7 +21,7 @@ const PERMISSIONS = ["storage", "alarms", "activeTab", "clipboardWrite", "native
 const WEB_PAGES = ["https://*/*", "http://*/*"];
 
 // SQLite (SQLocal) and Argon2 (hash-wasm) compile WebAssembly; MV3 allows nothing looser.
-export const EXTENSION_PAGES_CSP = "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'";
+const EXTENSION_PAGES_CSP = "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'";
 
 /**
  * The web app's origin, whose host is the biometric unlock's WebAuthn rpId: https only, as WebAuthn

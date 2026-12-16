@@ -39,7 +39,7 @@ export class RecoveryKeyInvalidError extends Error {
  * The recovery key opens its wrap, but not to the key of this vault: the
  * stored key material is inconsistent. Nothing may be overwritten with it.
  */
-export class LocalRecoveryMismatchError extends Error {
+class LocalRecoveryMismatchError extends Error {
   override message = "LocalRecoveryMismatchError";
 }
 

@@ -11,7 +11,7 @@ import type {
 import type { LocalProfile, ProfileEntry } from "@repo/store";
 import { type Mock, vi } from "vitest";
 
-export type FakeVault = {
+type FakeVault = {
   getVaults: Mock<() => Promise<MemberVault[]>>;
   getProfile: Mock;
   getAccountKeyMaterial: Mock;
@@ -23,7 +23,7 @@ export type FakeVault = {
   clearBiometricKeyMaterial: Mock;
 };
 
-export function fakeVault(): FakeVault {
+function fakeVault(): FakeVault {
   return {
     getVaults: vi.fn(async () => []),
     getProfile: vi.fn(async () => null),
@@ -189,5 +189,3 @@ export function createFakeStore() {
   };
   return store;
 }
-
-export type FakeStore = ReturnType<typeof createFakeStore>;

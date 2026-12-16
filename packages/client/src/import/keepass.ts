@@ -14,7 +14,7 @@ export type XmlElement = {
 /** Parses XML into its root element; web passes `DOMParser`, which React Native lacks. */
 export type ParseXml = (text: string) => XmlElement;
 
-export function domParseXml(text: string): XmlElement {
+function domParseXml(text: string): XmlElement {
   const document = new DOMParser().parseFromString(text, "application/xml");
   if (document.getElementsByTagName("parsererror").length > 0) throw new Error("Invalid XML");
   return document.documentElement;

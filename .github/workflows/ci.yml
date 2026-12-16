@@ -54,6 +54,9 @@ jobs:
 
       - run: pnpm lint:old-name
 
+      # The whole repo, never --affected: dead code shows up in the files a change didn't touch.
+      - run: pnpm fallow
+
       - run: pnpm typecheck $AFFECTED
 
       - run: pnpm build $AFFECTED

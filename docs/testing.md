@@ -251,7 +251,8 @@ Location: `packages/db/test/`. Own testcontainers Postgres 19 per run, migration
 `ci.yml` runs the code checks as four parallel jobs, each with its own install (the shared
 `.github/actions/setup` action) and a `timeout-minutes`:
 
-- `static`: the Bun pin check, `pnpm audit`, lint, `lint:md`, `lint:old-name` (old product name outside its allowlist), typecheck, build.
+- `static`: the Bun pin check, `pnpm audit`, lint, `lint:md`, `lint:old-name` (old product name outside its allowlist),
+  `fallow` (dead code, import cycles, boundaries; health and duplication against `fallow-baselines/`), typecheck, build.
 - `unit`: `test:packages` (unit + Layer 3 component + Layer 8 DB constraint suites) and `test:scripts`.
 - `integration`: `test:integration` (Layer 2 server integration suite, against testcontainers Postgres + Redis).
 - `browser`: `test:browser`. A turbo dry run first checks whether an affected package has that script;
@@ -336,7 +337,8 @@ the packages: their lint, typecheck, `test:packages`, `test:integration`, `test:
 output of `changes`. That output is the base only when every changed file outside `docs/` and Markdown lies
 inside a workspace package (`apps/*`, `packages/*`, `infra/*`). Turborepo does not see files outside the
 packages, so a change to the lockfile, `turbo.json`, a workflow or `scripts/` leaves it empty, and so do a
-release and an unknown base: then every package runs. The audit, `lint:md`, `lint:old-name` and `test:scripts` steps always run.
+release and an unknown base: then every package runs. The audit, `lint:md`, `lint:old-name`, `fallow` and `test:scripts`
+steps always run.
 
 ## Coverage thresholds (enforced)
 

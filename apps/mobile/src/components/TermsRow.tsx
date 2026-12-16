@@ -3,7 +3,7 @@ import { Check } from "lucide-react-native";
 import { Pressable, Text, View } from "react-native";
 import { useCSSVariable } from "uniwind";
 
-export type TermsRowProps = {
+type TermsRowProps = {
   checked: boolean;
   onChange: (next: boolean) => void;
 };

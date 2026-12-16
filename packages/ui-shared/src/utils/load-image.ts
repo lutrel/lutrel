@@ -3,7 +3,7 @@
  * (despite responding with HTTP 404, the body is a valid PNG, so <img> fires
  * `load` not `error`). Real favicons from DDG pass through at 16 or 32 px.
  */
-export function isDdgPlaceholder(img: HTMLImageElement) {
+function isDdgPlaceholder(img: HTMLImageElement) {
   return img.naturalWidth === 48 && img.naturalHeight === 48;
 }
 

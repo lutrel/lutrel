@@ -4,7 +4,7 @@ import { hasDatabaseError } from "./util/loggable-error";
 
 export type HealthCheck = () => Promise<unknown>;
 
-export const HEALTH_CHECK_TIMEOUT_MS = 2_000;
+const HEALTH_CHECK_TIMEOUT_MS = 2_000;
 
 type CheckResult = { status: "ok" } | { status: "error"; error: string };
 
@@ -41,7 +41,7 @@ export async function runHealthChecks(
   };
 }
 
-export const PUBLIC_HEALTH_CACHE_MS = 5_000;
+const PUBLIC_HEALTH_CACHE_MS = 5_000;
 
 /**
  * The status page's probe on the public listener: one database check, answered `ok` or `not ok` and nothing else.

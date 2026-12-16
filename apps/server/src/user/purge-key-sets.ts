@@ -3,7 +3,7 @@ import { lt } from "drizzle-orm";
 import { serverEnv } from "../env";
 import { DAY_MS } from "../util/time";
 
-export const KEY_SET_RETENTION_MS = serverEnv.KEY_SET_RETENTION_DAYS * DAY_MS;
+const KEY_SET_RETENTION_MS = serverEnv.KEY_SET_RETENTION_DAYS * DAY_MS;
 
 /**
  * Delete key sets closed more than `retentionMs` ago. The account key never

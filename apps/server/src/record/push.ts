@@ -44,7 +44,7 @@ type Indexed = { index: number; change: PushChange };
 
 type Appended = { index: number; version: NewVersion }[];
 
-export type PushOutcome = { results: PushResult[]; writtenVaultIds: string[] };
+type PushOutcome = { results: PushResult[]; writtenVaultIds: string[] };
 
 /**
  * Every vault written to is locked first, so the compare-and-swap on `baseVersion` is decided under

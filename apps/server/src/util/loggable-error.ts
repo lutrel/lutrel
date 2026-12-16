@@ -5,7 +5,7 @@ const MAX_AGGREGATED = 5;
 
 const WITHHELD_MESSAGE = "[withheld: database error]";
 
-export type LoggableError = {
+type LoggableError = {
   type: string;
   message: string;
   code?: string | number;

@@ -18,7 +18,7 @@ const noble = { argon2id: nobleArgon2idAsync, argon2d: nobleArgon2dAsync };
 
 let wasmUnavailable = false;
 
-export function wasmArgon2Async(
+function wasmArgon2Async(
   variant: Argon2Variant,
   password: Uint8Array | string,
   salt: Uint8Array | string,

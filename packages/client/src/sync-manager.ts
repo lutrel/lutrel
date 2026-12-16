@@ -36,7 +36,7 @@ export type SyncPage = SyncBatch & {
  * Accept newer vault keys sealed to the user, rotate vaults that lost a member
  * (`runSharingTasks`). Resolves whether the server changed: the round runs again.
  */
-export type SharingTasksHandler = (tasks: {
+type SharingTasksHandler = (tasks: {
   keyUpdates: VaultKeyUpdate[];
   rotationsDue: string[];
 }) => Promise<SharingTasksResult>;
@@ -48,20 +48,20 @@ export type SharingTasksHandler = (tasks: {
 export type SharingTasksResult = { changed: boolean; rotationsPending: readonly string[] };
 
 /** Pull a page of every vault's changes since its cursor (vaultId → cursor). */
-export type SyncFetcher = (cursors: Record<string, number>) => Promise<SyncPage>;
+type SyncFetcher = (cursors: Record<string, number>) => Promise<SyncPage>;
 
 /**
  * Send a batch of local changes to the server (`record.push`). Resolves one
  * result per change; throws when the batch didn't get through.
  */
-export type ChangePusher = (changes: PushChange[]) => Promise<PushResult[]>;
+type ChangePusher = (changes: PushChange[]) => Promise<PushResult[]>;
 
 /**
  * Runs when a pulled vault list differs from the device's, before the page is
  * applied (its merges may need a key it brings) and before the listeners. A
  * throw fails the round without applying the page.
  */
-export type VaultsChangedHandler = (vaults: MemberVault[]) => void | Promise<void>;
+type VaultsChangedHandler = (vaults: MemberVault[]) => void | Promise<void>;
 
 /**
  * The vault keys' part of a sync (ADR 0001 D11): seal each pending version for
@@ -747,6 +747,7 @@ export class SyncManager {
   }
 
   /** Start periodic background sync. */
+  // fallow-ignore-next-line unused-class-member -- StoreProvider calls it on a nullable SyncManager
   startPeriodicSync(intervalMs = 60_000): void {
     this.stopPeriodicSync();
     this.syncInterval = setInterval(() => {

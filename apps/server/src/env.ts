@@ -159,7 +159,7 @@ const envSchema = envFields
     }
   });
 
-export type ServerEnv = z.output<typeof envSchema>;
+type ServerEnv = z.output<typeof envSchema>;
 
 export function parseServerEnv(env: Record<string, string | undefined>): ServerEnv {
   const result = envSchema.safeParse(env);

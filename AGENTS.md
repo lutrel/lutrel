@@ -19,6 +19,7 @@ pnpm build            # Build all packages and apps
 pnpm lint             # Lint all packages (OXLint)
 pnpm typecheck        # Type check all packages
 pnpm format           # Format with Biome + sort imports/classNames (`format:check` for CI)
+pnpm fallow           # Dead code, cycles, boundaries (.fallowrc.json); health + dupes vs fallow-baselines/
 pnpm db:generate      # Generate Drizzle migrations
 pnpm db:migrate       # Run migrations
 pnpm db:up            # Start Postgres via Docker Compose

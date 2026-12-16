@@ -16,7 +16,7 @@ import { logWarning } from "@repo/util";
  */
 
 /** How many records one local write re-encrypts: a big vault rotates in several short transactions. */
-export const REKEY_BATCH_SIZE = 100;
+const REKEY_BATCH_SIZE = 100;
 
 /** Records already reported as unreadable, so a sync doesn't log them on every push. */
 const reportedUnreadable = new Set<string>();
@@ -59,7 +59,7 @@ function reencrypt(row: LocalRecordVersion) {
  * a big history doesn't hold one long transaction. A version that can't be
  * re-encrypted stays as it is: the server rejects it until it's parked.
  */
-export async function reencryptPendingVersions(vault: Vault): Promise<void> {
+async function reencryptPendingVersions(vault: Vault): Promise<void> {
   let batch: ReencryptedVersion[] = [];
   for (const row of await vault.getPendingUnderOldKeys()) {
     const ciphertext = reencrypt(row);
@@ -89,7 +89,7 @@ export async function reencryptPendingVersions(vault: Vault): Promise<void> {
  * Only the rotating device rewrites synced records: two devices doing it at
  * once would only fork every record into a conflict.
  */
-export async function reencryptRotatedVaults(vault: Vault): Promise<boolean> {
+async function reencryptRotatedVaults(vault: Vault): Promise<boolean> {
   const targets = Object.entries(await vault.getRekeyTargets());
   if (targets.length === 0) return false;
 

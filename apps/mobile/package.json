@@ -17,7 +17,6 @@
   },
   "dependencies": {
     "@bacons/apple-targets": "5.0.0",
-    "@expo/vector-icons": "catalog:",
     "@hookform/resolvers": "catalog:",
     "@repo/client": "workspace:*",
     "@repo/crypto": "workspace:*",
@@ -35,7 +34,6 @@
     "expo-dev-client": "catalog:",
     "expo-font": "catalog:",
     "expo-haptics": "catalog:",
-    "expo-image": "catalog:",
     "expo-linking": "catalog:",
     "expo-print": "catalog:",
     "expo-router": "catalog:",
@@ -43,7 +41,6 @@
     "expo-splash-screen": "catalog:",
     "expo-sqlite": "catalog:",
     "expo-status-bar": "catalog:",
-    "expo-symbols": "catalog:",
     "expo-web-browser": "catalog:",
     "lucide-react-native": "catalog:",
     "react": "catalog:",

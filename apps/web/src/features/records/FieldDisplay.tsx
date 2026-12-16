@@ -16,7 +16,7 @@ import { shortcutHint } from "@/lib/formatShortcut";
 import TotpField from "./login/TotpField";
 import { RECORD_SHORTCUTS } from "./use-record-actions";
 
-export type OnCopy = (value: string | undefined, label: string) => void;
+type OnCopy = (value: string | undefined, label: string) => void;
 
 type FieldDisplayProps = {
   spec: DetailFieldSpec;

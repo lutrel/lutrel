@@ -98,7 +98,7 @@ async function userExists(userId: string): Promise<boolean> {
   return user !== undefined;
 }
 
-export type ToggleResult = "done" | "unchanged" | "not_found";
+type ToggleResult = "done" | "unchanged" | "not_found";
 
 /**
  * Block the account: no login, recovery or request until `enableUser`, and every session
@@ -140,9 +140,9 @@ export async function enableUser(userId: string, log: AdminLog): Promise<ToggleR
   return "done";
 }
 
-export type Handover = { vaultId: string; newOwnerId: string };
+type Handover = { vaultId: string; newOwnerId: string };
 
-export type DeleteResult =
+type DeleteResult =
   | { status: "deleted"; handovers: Handover[] }
   | { status: "sole_owner"; vaultIds: string[] }
   | { status: "not_found" };

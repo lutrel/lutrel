@@ -1,17 +1,53 @@
 {
   "$schema": "https://raw.githubusercontent.com/fallow-rs/fallow/main/schema.json",
+  "minimumVersion": "3.55.0",
+  // The health and duplication findings of 2026-12 (PB-188), left for refactors per area: only new
+  // ones fail. A fix that removes one: `pnpm fallow baselines prune`.
+  "baselines": {
+    "health": "fallow-baselines/health.json",
+    "dupes": "fallow-baselines/dupes.json"
+  },
   "entry": [
-    "apps/web/src/main.{ts,tsx}",
     "apps/web/src/App.{ts,tsx}",
     "apps/web/public/sw.js",
     "apps/extension/src/**/*.ts",
+    // The extension pages: scripts/build.ts bundles each one from its index.html.
+    "apps/extension/src/*/index.html",
     "apps/extension/scripts/build.ts",
     "apps/extension/scripts/fixtures/src/**/*.ts",
+    // Static landing page and the old hosts' service worker: served as files, no package.
+    "apps/landing/index.html",
+    "infra/legacy-host/sw.js",
     "scripts/*.mjs",
     "apps/server/src/server.ts",
+    // Run by hand or by Docker Compose (docs/ops/deploy.md, packages/db/CLAUDE.md).
+    "apps/server/scripts/*.ts",
+    "packages/db/migrate.ts",
+    // Named in vitest.base.ts, which fallow's Vitest plugin doesn't read.
+    "apps/server/test/setup/{argon2-fast,global-setup}.ts",
+    "stryker.*.vitest.config.ts",
+    // Read by @bacons/apple-targets during Expo prebuild.
+    "apps/mobile/targets/*/expo-target.config.js",
     "apps/mobile/app/**/*.{ts,tsx}",
-    "packages/*/index.{ts,tsx}",
     "packages/*/src/index.{ts,tsx}"
+  ],
+  // app.json's userInterfaceStyle implies expo-system-ui, which the app dropped (c5fc85ed): iOS
+  // reads the key without it.
+  "ignoreFindings": ["apps/mobile/app.json"],
+  // Rybbit's tracker, proxied by the landing page's host.
+  "ignoreUnresolvedImports": ["/pulse/script.js*"],
+  "ignoreExports": [
+    // Stands in for the sqlocal package in Metro (metro.config.js): mirrors its exports.
+    { "file": "apps/mobile/metro/sqlocal-stub.js", "exports": ["SQLocal"] },
+    // Used by types/debug-hook.d.ts, which ignorePatterns leaves out.
+    { "file": "apps/web/src/app/debug-hook.ts", "exports": ["LutrelDebug"] },
+    // drizzle-kit reads every table this schema exports.
+    { "file": "packages/store/src/schema/registry-tables.ts", "exports": ["*"] }
+  ],
+  "ignoreDependencyOverrides": [
+    // Security floors from #112 (Dependabot alerts), kept even while nothing installs hono.
+    { "package": "hono", "source": "pnpm-workspace.yaml" },
+    { "package": "@hono/node-server", "source": "pnpm-workspace.yaml" }
   ],
   "ignorePatterns": [
     "**/*.generated.ts",
@@ -28,7 +64,14 @@
     "packages/ui/src/stories/**"
   ],
   "workspaces": {
-    "packages": ["apps/*", "packages/*", "infra/*"]
+    "packages": ["apps/*", "packages/*", "infra/*"],
+    "settings": {
+      "apps/mobile": {
+        // Native modules the app must list for autolinking: expo-dev-client is the dev build,
+        // react-native-argon2 is imported by @repo/crypto (argon2-impl.native.ts).
+        "ignoreDependencies": ["expo-dev-client", "react-native-argon2"]
+      }
+    }
   },
   "publicPackages": [
     "@repo/client",
@@ -39,19 +82,17 @@
     "@repo/ui",
     "@repo/util"
   ],
-  "ignoreDependencies": [
-    "@repo/client",
-    "@repo/crypto",
-    "@repo/db",
-    "@repo/schema",
-    "@repo/store",
-    "@repo/ui",
-    "@repo/util",
-    "@repo/typescript-config",
-    "server"
-  ],
+  "ignoreDependencies": ["@repo/crypto", "@repo/db", "@repo/util"],
   "boundaries": {
     "zones": [
+      // Before web, extension and server: a file belongs to the first zone that matches.
+      // The E2E suites share one stack and its helpers (apps/extension/CLAUDE.md, E2E tests).
+      { "name": "e2e", "patterns": ["apps/web/e2e/**", "apps/extension/e2e/**"] },
+      // The integration tests run the real client against the server; unit tests share their setup.
+      {
+        "name": "server-tests",
+        "patterns": ["apps/server/test/**", "apps/server/src/**/*.test.ts"]
+      },
       { "name": "web", "patterns": ["apps/web/**"] },
       { "name": "mobile", "patterns": ["apps/mobile/**"] },
       { "name": "extension", "patterns": ["apps/extension/**"] },
@@ -65,6 +106,14 @@
       { "name": "util", "patterns": ["packages/util/**"] }
     ],
     "rules": [
+      {
+        "from": "e2e",
+        "allow": ["web", "extension", "client", "store", "ui", "crypto", "schema", "util"]
+      },
+      {
+        "from": "server-tests",
+        "allow": ["server", "client", "store", "crypto", "schema", "db", "util"]
+      },
       { "from": "web", "allow": ["client", "store", "ui", "crypto", "schema", "util"] },
       { "from": "mobile", "allow": ["client", "store", "ui", "crypto", "schema", "util"] },
       { "from": "extension", "allow": ["client", "store", "ui", "crypto", "schema", "util"] },

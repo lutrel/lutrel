@@ -5,14 +5,14 @@ import type { SettingsSection } from "./settings-sections";
  * Where a search result lands on its page: a row by its label, else a group by
  * its label, both as rendered (`SettingsRow` / `SettingsGroup`). Neither: the page top.
  */
-export type SettingTarget = {
+type SettingTarget = {
   group?: string;
   row?: string;
   /** Where to land when the page doesn't show the target now (the generator's other mode). */
   fallback?: { group?: string; row?: string };
 };
 
-export type SettingEntry = SettingTarget & {
+type SettingEntry = SettingTarget & {
   path: string;
   /** What the result says; the row's label unless the row has none of its own. */
   label: string;
@@ -203,7 +203,7 @@ export const SETTINGS_INDEX: readonly SettingEntry[] = [
 ];
 
 export type SettingMatch = SettingEntry & { key: string };
-export type SettingsMatchGroup = { section: SettingsSection; matches: SettingMatch[] };
+type SettingsMatchGroup = { section: SettingsSection; matches: SettingMatch[] };
 
 function words(text: string): string[] {
   return text

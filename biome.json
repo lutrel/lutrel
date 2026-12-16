@@ -17,7 +17,8 @@
       "!packages/client/src/records/two-factor-directory.json",
       "!**/CHANGELOG.md",
       "!apps/mobile/eas.json",
-      "!apps/web/brand/**"
+      "!apps/web/brand/**",
+      "!fallow-baselines/**"
     ]
   },
   "formatter": {

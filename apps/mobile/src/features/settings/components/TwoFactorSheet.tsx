@@ -29,7 +29,7 @@ import { QrCode } from "@/components/QrCode";
 import { SecondFactorStep } from "@/features/auth/components/SecondFactorStep";
 import { useCopySecret } from "@/lib/clipboard";
 
-export type TwoFactorAction = "enable" | "disable" | "regenerate";
+type TwoFactorAction = "enable" | "disable" | "regenerate";
 
 type Step =
   | { kind: "password" }

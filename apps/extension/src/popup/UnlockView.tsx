@@ -5,10 +5,10 @@ import { PaletteIcon } from "lucide-react";
 import { type FormEvent, useId, useState } from "react";
 import type { PopupReply, ProfileSummary, SignInError } from "../shared/protocol";
 import { BiometricUnlockButton } from "./BiometricView";
-import { relyingParty } from "./biometric";
 import { DesktopUnlockButton } from "./DesktopView";
 import { IconButton } from "./IconButton";
 import type { Send } from "./Popup";
+import { relyingParty } from "./relying-party";
 import { asksForCode, SIGN_IN_ERRORS } from "./sign-in-errors";
 
 function TextField(props: {

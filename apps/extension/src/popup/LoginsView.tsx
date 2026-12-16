@@ -30,7 +30,6 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import type { CredentialsPurpose, LoginItem, LoginList, VaultStatus } from "../shared/protocol";
-import { relyingParty } from "./biometric";
 import { copyText } from "./clipboard";
 import { IconButton } from "./IconButton";
 import { PendingLogin } from "./PendingLogin";
@@ -44,6 +43,7 @@ import {
   type Page,
   requestFillAccess,
 } from "./page";
+import { relyingParty } from "./relying-party";
 
 const SEARCH_DELAY_MS = 120;
 /** How often a list that says "syncing" is asked for again: the popup has no push channel. */

@@ -32,7 +32,7 @@ export function sanitizeDeviceName(raw: string | undefined): string | undefined 
   return name || undefined;
 }
 
-export type SubscriptionAuthParams = {
+type SubscriptionAuthParams = {
   sessionId?: string;
   timestamp?: string;
   nonce?: string;

@@ -26,7 +26,7 @@ const PAIRING_FAILED: Record<Exclude<DesktopPairingOutcome, "paired">, string> =
   failed: "Pairing didn't work. Try again.",
 };
 
-export const DESKTOP_UNLOCK_FAILED: Record<DesktopUnlockError, string> = {
+const DESKTOP_UNLOCK_FAILED: Record<DesktopUnlockError, string> = {
   locked: "The desktop app is locked. Unlock it there, or use your password.",
   not_paired: "The desktop app no longer knows this browser. Pair it again.",
   unavailable: UNAVAILABLE,

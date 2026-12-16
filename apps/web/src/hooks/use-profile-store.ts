@@ -4,7 +4,7 @@ import { useRef } from "react";
 import { isDesktopShell, openDesktopDatabase } from "@/lib/desktop-shell";
 
 /** The desktop app's SQLite files, else OPFS through sqlocal. */
-export function profileDatabases(): OpenDatabase {
+function profileDatabases(): OpenDatabase {
   return isDesktopShell() ? openDesktopDatabase : createWebDriver;
 }
 

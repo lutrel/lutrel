@@ -13,7 +13,7 @@ import {
   Wifi,
 } from "lucide-react-native";
 
-export const RECORD_TYPE_ICONS: Record<RecordType, LucideIcon> = {
+const RECORD_TYPE_ICONS: Record<RecordType, LucideIcon> = {
   login: KeyRound,
   card: CreditCard,
   identity: IdCard,

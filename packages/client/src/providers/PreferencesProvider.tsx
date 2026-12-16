@@ -1,15 +1,10 @@
 import { WebsiteIconsContext } from "@repo/ui-shared";
-import { createContext, type ReactNode, useContext } from "react";
+import type { ReactNode } from "react";
 import { useWebsiteIconsPreference } from "../hooks/use-website-icons";
 import type { PreferencesStore } from "../preferences/PreferencesStore";
+import { PreferencesContext } from "./preferences-context";
 
-const PreferencesContext = createContext<PreferencesStore | null>(null);
-
-export function usePreferences(): PreferencesStore {
-  const ctx = useContext(PreferencesContext);
-  if (!ctx) throw new Error("usePreferences must be used within PreferencesProvider");
-  return ctx;
-}
+export { usePreferences } from "./preferences-context";
 
 type PreferencesProviderProps = {
   store: PreferencesStore;

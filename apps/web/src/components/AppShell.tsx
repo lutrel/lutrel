@@ -84,27 +84,3 @@ export function ShellPanel({
     />
   );
 }
-
-/**
- * Heading bar pinned to the top of a `ShellPanel`, content frosted beneath.
- * On phones it scrolls away under the shell's pinned header instead.
- */
-export function PanelHeader({ className, ...props }: ComponentProps<"header">) {
-  return (
-    <header
-      className={cn(
-        "sticky-bar flex min-h-14 items-center gap-2 px-4 pt-3 pb-2 max-sm:relative max-sm:before:hidden",
-        className,
-      )}
-      {...props}
-    />
-  );
-}
-
-export function PanelTitle({ className, children, ...props }: ComponentProps<"h2">) {
-  return (
-    <h2 className={cn("font-bold font-display text-lg tracking-[-0.02em]", className)} {...props}>
-      {children}
-    </h2>
-  );
-}

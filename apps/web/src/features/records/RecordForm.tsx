@@ -31,7 +31,7 @@ export type RecordFormHandle = {
   triggerSubmit: () => void;
 };
 
-export type RecordFormInstance = UseFormReturn<AnyFormValues>;
+type RecordFormInstance = UseFormReturn<AnyFormValues>;
 
 type RecordFormFieldsProps<T extends RecordType> = {
   type: T;

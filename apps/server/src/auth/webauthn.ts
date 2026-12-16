@@ -6,26 +6,26 @@ const FLAG_USER_PRESENT = 0x01;
 const FLAG_USER_VERIFIED = 0x04;
 const AUTH_DATA_MIN_LENGTH = 37;
 
-export type StoredCredential = {
+type StoredCredential = {
   publicKey: Uint8Array;
   algorithm: number;
   signCount: number;
 };
 
-export type Assertion = {
+type Assertion = {
   authenticatorData: Uint8Array;
   clientDataJSON: Uint8Array;
   signature: Uint8Array;
 };
 
 /** A device login's proof: a WebAuthn assertion, or the desktop device key's signature alone. */
-export type DeviceProof = {
+type DeviceProof = {
   authenticatorData?: Uint8Array | undefined;
   clientDataJSON?: Uint8Array | undefined;
   signature: Uint8Array;
 };
 
-export type AssertionResult = { ok: true; signCount: number } | { ok: false; reason: string };
+type AssertionResult = { ok: true; signCount: number } | { ok: false; reason: string };
 
 /**
  * The credential's public key, when it is of the type its algorithm names

@@ -1,7 +1,7 @@
 import { useCallback, useSyncExternalStore } from "react";
 import type { PreferencesStore } from "../preferences/PreferencesStore";
 import type { ChoicePreference } from "../preferences/security-choices";
-import { usePreferences } from "../providers/PreferencesProvider";
+import { usePreferences } from "../providers/preferences-context";
 
 const listeners = new Map<string, Set<() => void>>();
 

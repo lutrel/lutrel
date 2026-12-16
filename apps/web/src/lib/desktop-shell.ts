@@ -70,7 +70,7 @@ export function biometricName(): string {
 }
 
 /** The desktop app's OS keychain, through the only commands its capability grants (apps/desktop/CLAUDE.md). */
-export const desktopLoginBundleStorage: LoginBundleStorage = {
+const desktopLoginBundleStorage: LoginBundleStorage = {
   save: (profileId, bundle) => invoke("session_store", { profileId, bundle }),
   load: (profileId) => invoke<string | null>("session_load", { profileId }),
   clear: (profileId) => invoke("session_clear", { profileId }),

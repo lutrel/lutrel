@@ -88,7 +88,7 @@ function isBusyError(error: unknown): boolean {
   );
 }
 
-export type MigrateOptions = {
+type MigrateOptions = {
   /** Attempts per migration when another connection holds the lock. */
   busyAttempts?: number;
   /** Base delay between attempts; grows linearly. */

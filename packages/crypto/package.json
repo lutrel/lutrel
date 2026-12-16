@@ -37,6 +37,18 @@
     "hash-wasm": "4.12.0",
     "otplib": "^13.4.1"
   },
+  "peerDependencies": {
+    "react-native-argon2": "^4.0.0",
+    "react-native-quick-crypto": "^1.1.5"
+  },
+  "peerDependenciesMeta": {
+    "react-native-argon2": {
+      "optional": true
+    },
+    "react-native-quick-crypto": {
+      "optional": true
+    }
+  },
   "exports": {
     ".": "./index.ts",
     "./services/*": {

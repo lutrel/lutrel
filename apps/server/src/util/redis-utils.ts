@@ -17,7 +17,7 @@ const LOGIN_ATTEMPT_TTL_SECONDS = REQUEST_TIMESTAMP_WINDOW_MS / 1000;
 // A minute past the window, so a nonce outlives the timestamps it could replay.
 const NONCE_TTL_SECONDS = LOGIN_ATTEMPT_TTL_SECONDS + 60;
 const TOTP_ENROLLMENT_TTL_SECONDS = 10 * 60; // 10min to scan and confirm
-export const INVITE_TTL_SECONDS = 60 * 60 * 24;
+const INVITE_TTL_SECONDS = 60 * 60 * 24;
 // A new login past this signs out the user's least recently active sessions.
 export const MAX_SESSIONS_PER_USER = 50;
 
@@ -52,7 +52,7 @@ type Session = {
 };
 
 /** A live session of a user, as the session list shows it. */
-export type UserSession = {
+type UserSession = {
   sessionId: string;
   deviceName?: string;
   authenticatedAt: number;
@@ -165,7 +165,7 @@ function signedOutKey(sessionId: string) {
 
 // Second-factor codes of a device login count on their own throttle: a device
 // login never touches the password throttle.
-export type LoginThrottle = "password" | "device";
+type LoginThrottle = "password" | "device";
 
 function loginThrottleKey(emailHash: string, throttle: LoginThrottle = "password") {
   return throttle === "password"
@@ -677,7 +677,7 @@ function inviteIdKey(id: string) {
 const INVITE_INDEX_KEY = "invites";
 
 /** An open invite as the admin CLI lists it. */
-export type OpenInvite = { id: string; email?: string; expiresAt: number };
+type OpenInvite = { id: string; email?: string; expiresAt: number };
 
 /**
  * Mint a single-use registration invite. Lets one user register while

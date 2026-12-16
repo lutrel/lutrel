@@ -10,7 +10,7 @@ import { type ReactElement, type ReactNode, useState } from "react";
 import { usePreferencesStore } from "@/hooks/use-preferences-store";
 
 /** What `ClientProvider` would be configured with (`useServerUrl`). */
-export const TEST_SERVER_URL = "https://vault.example.com/trpc";
+const TEST_SERVER_URL = "https://vault.example.com/trpc";
 
 /**
  * Preferences are read deep in the tree (copy behaviour, reveal timeouts), so

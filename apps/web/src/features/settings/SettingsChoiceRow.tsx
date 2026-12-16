@@ -12,7 +12,7 @@ import { CheckIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { SettingsRow, SettingsRowButton, SettingsSelectTrigger } from "./SettingsRow";
 
-export type SettingsChoice<T extends string | number> = { value: T; label: string };
+type SettingsChoice<T extends string | number> = { value: T; label: string };
 
 type SettingsChoiceRowProps<T extends string | number> = {
   label: string;

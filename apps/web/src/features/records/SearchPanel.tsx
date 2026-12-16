@@ -155,7 +155,7 @@ function EnterHint({ label }: { label: string }) {
   );
 }
 
-export function TagRow({
+function TagRow({
   option,
   text,
   tagMode,

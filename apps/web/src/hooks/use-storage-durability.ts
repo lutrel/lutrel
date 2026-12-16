@@ -18,7 +18,7 @@ export async function requestPersistentStorage(): Promise<boolean | null> {
   }
 }
 
-export type StorageDurability = {
+type StorageDurability = {
   /** False until the browser answered (or turned out not to support the API). */
   loaded: boolean;
   /** Whether the browser promised to keep the data; `null` when it doesn't say. */

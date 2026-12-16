@@ -13,7 +13,6 @@ allowBuilds:
 
 catalog:
   "@cloudflare/opaque-ts": ^0.7.5
-  "@expo/vector-icons": ^15.1.1
   "@hookform/resolvers": ^5.4.0
   "@tailwindcss/postcss": ^4.3.2
   "@tailwindcss/vite": ^4.3.2
@@ -41,7 +40,6 @@ catalog:
   expo-dev-client: ~57.0.19
   expo-font: ~57.0.4
   expo-haptics: ~57.0.3
-  expo-image: ~57.0.5
   expo-linking: ~57.0.12
   expo-print: ~57.0.2
   expo-router: ~57.0.25
@@ -49,7 +47,6 @@ catalog:
   expo-splash-screen: ~57.0.9
   expo-sqlite: ~57.0.4
   expo-status-bar: ~57.0.1
-  expo-symbols: ~57.0.3
   expo-web-browser: ~57.0.3
   fast-check: ^4.9.0
   lucide-react: ^1.23.0

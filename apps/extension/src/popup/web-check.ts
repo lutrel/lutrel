@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { verifyWebApp, type WebCheck } from "../shared/web-verify";
-import { relyingParty } from "./biometric";
+import { relyingParty } from "./relying-party";
 
 /**
  * Checks the configured web app against its release now; null in a build without one, or with

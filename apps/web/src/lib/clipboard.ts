@@ -53,7 +53,7 @@ let copiedChangeCount: number | undefined;
  * so the clear goes through the shell, which needs no focus. It clears only
  * while the pasteboard is unchanged since the copy, so another app's copy stays.
  */
-export const desktopClipboard = {
+const desktopClipboard = {
   write: async (text: string) => {
     await webClipboard.write(text);
     copiedChangeCount = await clipboardChangeCount().catch(() => undefined);

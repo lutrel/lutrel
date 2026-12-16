@@ -92,7 +92,7 @@ export async function getRecoveryKey(db: LocalDb): Promise<RecoveryKeySchema | n
   return parsed.success ? parsed.data : null;
 }
 
-export async function clearRecoveryKey(db: LocalDb): Promise<void> {
+async function clearRecoveryKey(db: LocalDb): Promise<void> {
   await db.delete(keyMaterial).where(inArray(keyMaterial.key, RECOVERY_KEY_MATERIAL_KEYS));
 }
 

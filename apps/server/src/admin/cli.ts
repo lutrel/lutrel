@@ -13,14 +13,14 @@ import {
   type UserSummary,
 } from "./users";
 
-export type AdminIo = { out: (line: string) => void; err: (line: string) => void };
+type AdminIo = { out: (line: string) => void; err: (line: string) => void };
 
 /** Exit codes: done, refused or not found, bad usage. */
 export const EXIT_OK = 0;
 export const EXIT_FAILED = 1;
-export const EXIT_USAGE = 2;
+const EXIT_USAGE = 2;
 
-export const ADMIN_USAGE = `Usage: admin.ts <command>
+const ADMIN_USAGE = `Usage: admin.ts <command>
 
 Users (an email is never printed):
   users count                     Total, verified and disabled accounts

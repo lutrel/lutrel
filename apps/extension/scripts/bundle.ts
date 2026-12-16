@@ -119,7 +119,7 @@ export async function serviceWorkerProblems(outDir: string, entry: string): Prom
   return problems;
 }
 
-export type BuildOptions = {
+type BuildOptions = {
   version: string;
   /** The server's tRPC URL, absolute: the extension has no origin of its own to resolve it against. */
   serverUrl: string;

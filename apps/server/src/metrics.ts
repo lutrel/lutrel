@@ -31,7 +31,7 @@ export function recordTrpcCall(path: string, type: string, code: string, duratio
 // constants), never a user, vault, email or IP: those would leak identities
 // into the metrics store and blow up the series count.
 
-export type AuthFlow = "login" | "device_login" | "second_factor";
+type AuthFlow = "login" | "device_login" | "second_factor";
 
 const authFailures = new Counter({
   name: "lutrel_auth_failures_total",
@@ -66,7 +66,7 @@ export function recordLogin(method: "password" | "device", secondFactor: boolean
   logins.inc({ method, second_factor: String(secondFactor) });
 }
 
-export type RateLimiter = "ip" | "login" | "email_code" | "mail" | "account_lookup";
+type RateLimiter = "ip" | "login" | "email_code" | "mail" | "account_lookup";
 
 const rateLimited = new Counter({
   name: "lutrel_rate_limited_total",
@@ -79,7 +79,7 @@ export function recordRateLimited(limiter: RateLimiter) {
   rateLimited.inc({ limiter });
 }
 
-export type EmailVerificationEvent =
+type EmailVerificationEvent =
   | "code_sent"
   | "code_send_failed"
   | "verified"

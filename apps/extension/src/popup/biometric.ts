@@ -2,23 +2,12 @@ import { createPrfCredential, getPrfOutput, wipe } from "@repo/crypto";
 import { fromBase64, toBase64 } from "@repo/util";
 import { ENTRY } from "../shared/entry";
 import type { PopupReply } from "../shared/protocol";
-import { RELEASE_ORIGINS } from "../shared/web-verify";
 import type { Send } from "./Popup";
+import { relyingParty } from "./relying-party";
 import { checkWebApp } from "./web-check";
 
 /** What the popout window (Firefox) prompts for. */
 export type BiometricAction = { kind: "unlock"; profileId: string } | { kind: "enroll" };
-
-/** The web app's host as rpId, plus the host permissions to ask for. Null without a web app. */
-export function relyingParty(): { rpId: string; origin: string; origins: string[] } | null {
-  const origin = import.meta.env.VITE_WEB_ORIGIN;
-  if (!origin) return null;
-  return {
-    rpId: new URL(origin).hostname,
-    origin,
-    origins: [origin, ...RELEASE_ORIGINS].map((o) => `${o}/*`),
-  };
-}
 
 /** Firefox closes the popup when the prompt opens (bug 2026687): there it runs in a window of its own. */
 export function promptsInWindow(): boolean {
