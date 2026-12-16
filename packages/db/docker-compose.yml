@@ -1,7 +1,7 @@
 services:
   postgres_lutrel:
     # 18+: the volume holds /var/lib/postgresql (versioned subdirectory), not .../data.
-    image: "postgres:18@sha256:2ea8630df176ad090ec92136dee850397c5af8781e4bcf2e4162593691c61bbc"
+    image: "postgres:19@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e"
     shm_size: 128mb
     # Loopback only: the dev password is in the repo.
     ports:
