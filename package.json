@@ -45,6 +45,7 @@
     "stryker:store": "stryker run stryker.store.config.mjs",
     "stryker:server-auth": "stryker run stryker.server-auth.config.mjs",
     "stryker:client": "stryker run stryker.client.config.mjs",
+    "check:deploy": "node scripts/deploy-checks.mjs",
     "fallow": "fallow"
   },
   "devDependencies": {

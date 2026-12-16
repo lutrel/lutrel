@@ -49,7 +49,7 @@ Email is stored encrypted (XChaCha20-Poly1305) and indexed via a server-keyed HM
 - **Sync and sharing**: delta sync with conflict merge, live change notifications, shared vaults with per-member roles.
 - **Clients**: React web app (PWA, phone layout) and React Native / Expo mobile app, both with themes and accent colors; a Tauri desktop app for macOS and a browser extension for Chrome and Firefox.
 - **Server and ops**: HMAC-signed requests with replay protection, rate limiting, per-account login back-off, strict CSP, served-code integrity checks, Prometheus metrics, Docker deployment.
-- **Tests**: Vitest unit and integration suites, Playwright E2E, fuzz tests, nightly Stryker mutation testing.
+- **Tests**: Vitest unit and integration suites, Playwright E2E, fuzz tests, weekly Stryker mutation testing.
 
 ## What's missing
 

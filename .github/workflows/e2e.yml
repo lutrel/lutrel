@@ -7,6 +7,8 @@ on:
     branches: [main]
   # Reused by release.yml to gate deploys.
   workflow_call:
+  # A full run on any branch, the release-only jobs included (docs/testing.md, CI gating).
+  workflow_dispatch:
 
 permissions:
   contents: read

@@ -1,8 +1,8 @@
-name: Nightly mutation
+name: Weekly mutation
 
 on:
   schedule:
-    - cron: "0 3 * * *" # 03:00 UTC
+    - cron: "0 3 * * 0" # Sundays, 03:00 UTC
   workflow_dispatch: {}
 
 permissions:
@@ -10,7 +10,7 @@ permissions:
 
 concurrency:
   # Per ref: the scheduled run on main must not cancel a run dispatched on a branch.
-  group: nightly-mutation-${{ github.ref }}
+  group: weekly-mutation-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

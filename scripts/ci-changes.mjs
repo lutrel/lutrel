@@ -1,53 +1,31 @@
-// The areas a push or PR touches, one flag per CI job group; see docs/testing.md (CI gating).
+// The job groups a push or PR runs, one flag per group; see docs/testing.md (CI gating).
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
-const install =
-  "package\\.json$|pnpm-(lock|workspace)\\.yaml$|turbo\\.json$|\\.node-version$|\\.bun-version$|\\.npmrc$|patches/";
-const decider = "\\.github/workflows/changes\\.yml$|scripts/ci-changes\\.mjs$";
-// The web E2E stack builds both images from these (docker-compose.test.yml); the extension E2E boots it too.
-const e2eStack =
-  "apps/(web|server|landing)/|Dockerfile\\.(web|server)$|docker-compose\\.test\\.yml$|Caddyfile$|\\.dockerignore$|\\.github/workflows/e2e\\.yml$|\\.github/actions/";
+// The macOS desktop job and the two E2E suites: too slow for every PR, so only a full run has them.
+const FULL_ONLY = ["desktop", "web", "extension"];
 
-const patterns = {
-  code: /./,
-  desktop: `apps/(desktop|web)/|\\.github/workflows/ci\\.yml$`,
-  web: e2eStack,
-  extension: `apps/extension/|${e2eStack}`,
-};
-
-export const AREAS = Object.keys(patterns);
-
-const matchers = Object.fromEntries(
-  Object.entries(patterns).map(([area, pattern]) => [
-    area,
-    area === "code" ? pattern : new RegExp(`^(${pattern}|packages/|${install}|${decider})`),
-  ]),
-);
+export const AREAS = ["code", ...FULL_ONLY];
 
 const isDocs = (file) => file.startsWith("docs/") || file.endsWith(".md");
 const inPackage = (file) => /^(apps|packages|infra)\/[^/]+\//.test(file);
 
-/** One flag per area: does any changed file outside docs and Markdown fall in it. */
-export function areas(files) {
-  const code = files.filter((file) => !isDocs(file));
-  return Object.fromEntries(
-    AREAS.map((area) => [area, code.some((file) => matchers[area].test(file))]),
-  );
-}
-
-/** A release, or a push whose base is unknown (new branch, force push), runs every area. */
-export function decide({ release, base, baseKnown, files }) {
-  if (release || !base || !baseKnown) return Object.fromEntries(AREAS.map((area) => [area, true]));
-  return areas(files);
+/**
+ * A full run (a release tag or a manual workflow_dispatch) runs every area. Otherwise only the code
+ * checks run, for any change outside docs and Markdown, or for a push whose base is unknown.
+ */
+export function decide({ full, base, baseKnown, files }) {
+  if (full) return Object.fromEntries(AREAS.map((area) => [area, true]));
+  const code = !base || !baseKnown || files.some((file) => !isDocs(file));
+  return { code, ...Object.fromEntries(FULL_ONLY.map((area) => [area, false])) };
 }
 
 /**
  * The base for `turbo --affected`, or "" to run every package: turbo ignores files outside the
  * workspace packages (lockfile, turbo.json, workflows), so any such change runs everything.
  */
-export function affectedBase({ release, base, baseKnown, files }) {
-  if (release || !base || !baseKnown) return "";
+export function affectedBase({ full, base, baseKnown, files }) {
+  if (full || !base || !baseKnown) return "";
   return files.filter((file) => !isDocs(file)).every(inPackage) ? base : "";
 }
 
@@ -67,7 +45,7 @@ function main() {
   const files = baseKnown
     ? git(["diff", "--name-only", base, "HEAD"]).split("\n").filter(Boolean)
     : [];
-  const input = { release: process.env.RELEASE === "true", base, baseKnown, files };
+  const input = { full: process.env.FULL_RUN === "true", base, baseKnown, files };
   for (const [area, run] of Object.entries(decide(input))) console.log(`${area}=${run}`);
   console.log(`affected_base=${affectedBase(input)}`);
 }

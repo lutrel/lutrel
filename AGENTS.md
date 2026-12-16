@@ -40,6 +40,9 @@ packages `crypto`, `schema`, `db`, `store`, `ui`, `ui-shared`. Test files live i
 `*.test.ts`.
 Web E2E (Playwright): `pnpm --filter web e2e`, see `apps/web/CLAUDE.md`. Extension E2E (Chromium only):
 `pnpm --filter extension e2e`, see `apps/extension/CLAUDE.md`.
+CI runs the macOS `desktop` job and both E2E suites only for a `v*` tag or a manual `workflow_dispatch`, not on
+PRs. `pnpm check:deploy` runs them locally (`--mutation` adds the `stryker:*` targets); run it before a release or
+when the human asks (skill `deploy-checks`). Mutation testing runs weekly. Details: `docs/testing.md`, CI gating.
 
 **Keep E2E tests few.** E2E covers only the most important flows of the app (e.g. one for searching, not one per
 search feature). Add a new E2E test only when it is really necessary, i.e. the flow can't be covered any other way;

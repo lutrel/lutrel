@@ -180,11 +180,11 @@ Already used above for schemas. Additional dedicated suites:
 | `stryker.server-auth.config.mjs`| `apps/server/vitest.integration.config.ts`      | `apps/server/src/auth/**/*.ts` (minus `*.test.ts`)           | 90 |
 | `stryker.client.config.mjs`     | `apps/server/vitest.integration.config.ts`      | `packages/client/src/register.ts`, `packages/client/src/login.ts` | 85 |
 
-All four share `thresholds: { high: 95, low: 85, break: 80 }` (server-auth breaks at 55, its score when the nightly first ran to the end: 56.58), `coverageAnalysis: "perTest"`, `disableTypeChecks: true` (TS 6.0.3 outside the version range of `@stryker-mutator/typescript-checker`; runtime test signal suffices), `incremental: true` (results kept in `reports/stryker-incremental-<target>.json`, so a rerun only tests mutants whose code or tests changed), and write HTML + JSON reports to `reports/mutation/<target>/`. The two integration-runner configs set `concurrency: 2` because each Stryker worker spawns its own Postgres + Redis pair via `apps/server/test/setup/global-setup.ts`.
+All four share `thresholds: { high: 95, low: 85, break: 80 }` (server-auth breaks at 55, its score when the scheduled run first got to the end: 56.58), `coverageAnalysis: "perTest"`, `disableTypeChecks: true` (TS 6.0.3 outside the version range of `@stryker-mutator/typescript-checker`; runtime test signal suffices), `incremental: true` (results kept in `reports/stryker-incremental-<target>.json`, so a rerun only tests mutants whose code or tests changed), and write HTML + JSON reports to `reports/mutation/<target>/`. The two integration-runner configs set `concurrency: 2` because each Stryker worker spawns its own Postgres + Redis pair via `apps/server/test/setup/global-setup.ts`.
 
 Root scripts: `pnpm stryker:crypto`, `pnpm stryker:store`, `pnpm stryker:server-auth`, `pnpm stryker:client`.
 
-Run nightly via `.github/workflows/nightly-mutation.yml` (cron `0 3 * * *`, GitHub Actions matrix across the four targets), not on every PR (5–15 min per target × 4 targets is too slow for PRs). Each matrix job uploads its `reports/mutation/<target>/` directory as a build artifact and keeps its incremental file in the Actions cache between runs. server-auth gets a 240-minute timeout: with a cold cache it reruns the integration suite for every mutant (about 2.5 h). Mutation scores are informational on PRs; a nightly run fails (and notifies via GitHub's default cron-failure email) when the `break` threshold is missed.
+Run weekly via `.github/workflows/weekly-mutation.yml` (cron `0 3 * * 0`, Sundays 03:00 UTC, also started by hand with `workflow_dispatch`; GitHub Actions matrix across the four targets), not on every PR (5–15 min per target × 4 targets is too slow for PRs). Each matrix job uploads its `reports/mutation/<target>/` directory as a build artifact and keeps its incremental file in the Actions cache between runs. server-auth gets a 240-minute timeout: with a cold cache it reruns the integration suite for every mutant (about 2.5 h). Mutation scores are informational on PRs; a weekly run fails (and notifies via GitHub's default cron-failure email) when the `break` threshold is missed.
 
 ### Layer 7 — Supply-chain & static security
 
@@ -224,7 +224,7 @@ Location: `packages/db/test/`. Own testcontainers Postgres 16 per run, migration
 | `apps/web/src/test/setup.ts`                              | jsdom + MSW server.                                                                  |
 | `docker-compose.test.yml`                                 | E2E test stack.                                                                      |
 | `stryker.config.json` (root)                              | Mutation testing config.                                                             |
-| `.github/workflows/nightly-mutation.yml`                  | Nightly Stryker run.                                                                 |
+| `.github/workflows/weekly-mutation.yml`                   | Weekly Stryker run.                                                                  |
 | `.github/workflows/security.yml`                          | gitleaks + Semgrep.                                                                  |
 | `.github/workflows/e2e.yml`                               | Playwright shards, each booting `docker-compose.test.yml`.                           |
 
@@ -274,6 +274,15 @@ plus a weekly cron.
 shard the specs still run one at a time (`workers: 1`). The summary job `playwright` needs the shards and
 is the required check. The `extension` job runs the extension suite in Chromium.
 
+The macOS `desktop` job (`ci.yml`), the Playwright shards and `extension` run only in a full run: a `v*` tag
+(`release.yml` reuses `ci.yml` and `e2e.yml`, and its `build` needs both) or a manual `workflow_dispatch` of
+`ci.yml` or `e2e.yml`, on any branch. On a PR or a push to `main` their `if` skips them, so PRs don't wait on
+the macOS runner or the long E2E suites. Run them locally before a release with `pnpm check:deploy`
+(`scripts/deploy-checks.mjs`): the desktop build, `cargo fmt --check` and `cargo test` (macOS with Rust and
+tauri-cli), the web and the extension E2E (Docker for `docker-compose.test.yml`, the Playwright browsers). It
+runs them one after another, prints which passed and exits non-zero when one failed; `--mutation` adds the four
+`stryker:*` targets, `--dry-run` prints the plan only. The `deploy-checks` skill (`.claude/skills/`) runs it.
+
 The summary jobs (`check`, `playwright`) run on `always()` and fail when a job they need failed or was
 cancelled; a skipped one passes. Not `!cancelled()`: a summary skipped in a cancelled run would count as a
 passed required check. The Playwright browsers are cached per Playwright version and browser list
@@ -286,7 +295,7 @@ when the PR closes (they are reachable only from that PR), and `release.yml` wri
 `mode=min`. Dependabot groups every npm minor and patch update into one weekly PR, so fewer lockfile
 versions are cached.
 
-`nightly-mutation.yml` cron at 03:00 UTC, matrix over the four Stryker
+`weekly-mutation.yml` cron Sundays 03:00 UTC, matrix over the four Stryker
 targets, uploads `reports/mutation/<target>/` as artifacts.
 
 Branch protection on `main` is the `General` ruleset: no deletion, no force
@@ -295,29 +304,29 @@ push, signed commits, and the required checks `check`, `markdown`, `desktop`,
 Actions). A job skipped by its `if` counts as passed. Repository admins bypass
 the ruleset, so a signed push straight to `main` lands before CI has run; PRs
 (Dependabot, contributors) wait for the checks. Mutation score artifacts are
-informational (nightly job, not blocking PRs).
+informational (weekly job, not blocking PRs).
 
 ### Which changes run which job
 
 Each of `ci.yml`, `e2e.yml` and `security.yml` starts with a `changes` job, the reusable
 `.github/workflows/changes.yml`. It runs `scripts/ci-changes.mjs`, which diffs the push or PR against its base
 (`pull_request.base.sha`, else `before`) and sets one output per area. Files under `docs/` and Markdown files
-anywhere count for no area. "Install files" are `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`,
-`turbo.json`, `.node-version`, `.bun-version`, `.npmrc` and `patches/`.
+anywhere count for no area. A full run (`FULL_RUN`: a tag ref or `workflow_dispatch`) sets every area.
 
 | Job                             | Runs when the change touches                                                        |
 | ------------------------------- | ----------------------------------------------------------------------------------- |
 | `ci.yml` `check` (its four jobs) | any file outside `docs/` and Markdown                                               |
 | `ci.yml` `markdown`             | only `docs/` or Markdown (the Markdown line check that `check`'s `pnpm lint` runs)    |
-| `ci.yml` `desktop`              | `apps/desktop`, `apps/web`, `packages/`, install files, `ci.yml`                       |
-| `e2e.yml` `playwright` (shards)   | `apps/web`, `apps/server`, `apps/landing`, `packages/`, install files, `Dockerfile.web`, `Dockerfile.server`, `docker-compose.test.yml`, `Caddyfile`, `.dockerignore`, `e2e.yml`, `.github/actions/` |
-| `e2e.yml` `extension`           | `apps/extension` or anything that runs `playwright` (it boots the same stack)        |
+| `ci.yml` `desktop`              | never on a PR or push: a full run only (tag, `workflow_dispatch`)                   |
+| `e2e.yml` `playwright` (shards)   | never on a PR or push: a full run only (tag, `workflow_dispatch`)                   |
+| `e2e.yml` `extension`           | never on a PR or push: a full run only (tag, `workflow_dispatch`)                   |
 | `security.yml` `semgrep`        | any file outside `docs/` and Markdown                                               |
 | `security.yml` `gitleaks`       | always: a secret can land in any file                                               |
 
-A change to `changes.yml` or `scripts/ci-changes.mjs` runs every job. So do a tag build (also when `release.yml`
-reuses `ci.yml` and `e2e.yml`: a reused workflow sees its caller's event, so the tag shows only in the ref), a push
-whose base is not in the history (first push, force push) and the weekly `security.yml` cron. Gated jobs test
+A full run runs every job: a tag build (also when `release.yml` reuses `ci.yml` and `e2e.yml`: a reused workflow
+sees its caller's event, so the tag shows only in the ref) and a manual `workflow_dispatch`. A push whose base is
+not in the history (first push, force push) runs the code checks, and the weekly `security.yml` cron runs
+`semgrep`. Gated jobs test
 `!= 'false'`, so a failed `changes` job runs them instead of skipping them. A job skipped by its `if` reports
 success, so the required checks pass on a skip.
 
@@ -354,7 +363,7 @@ Notes on numbers that drift from the obvious 95/95/95 baseline:
   Redis error paths. Raise as those branches get tightened.
 - Mutation scores are still aspirational: enforced by Stryker config
   `thresholds: { high: 95, low: 85, break: 80 }` per target (server-auth:
-  break 55), but only nightly.
+  break 55), but only weekly.
 
 ## Verification
 
@@ -407,6 +416,6 @@ Layers 1 and 2 already exist. The remaining work splits into a **slim-down** pas
 7. Web component tests with MSW (Layer 3).
 8. Playwright E2E + `docker-compose.test.yml` (Layer 4).
 9. Property-based & fuzz expansion (Layer 5).
-10. Stryker nightly (Layer 6).
+10. Stryker weekly (Layer 6).
 11. Supply-chain & static security (audit + gitleaks + Semgrep) (Layer 7).
 12. DB constraint tests (Layer 8).
