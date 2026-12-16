@@ -272,5 +272,8 @@ export function usePairingRequest(): PairingRequest | null {
 /** Closes the panel's window (its page and keys go with it) and hands the focus back to the app it came from. */
 export const closeQuickAccess = () => invoke("quick_access_close");
 
+/** The panel is built hidden: the shell shows it once its page has rendered, so it appears once, fully drawn. */
+export const quickAccessReady = () => invoke("quick_access_ready");
+
 /** A website in the default browser; the shell refuses anything but http(s). */
 export const openUrl = (url: string) => invoke("open_url", { url });

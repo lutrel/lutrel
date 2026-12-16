@@ -1,10 +1,11 @@
-//! Quick access (PB-120, PB-183, PB-184): a global shortcut opens a separate, transparent, non-activating panel
+//! Quick access (PB-120, PB-183, PB-184, PB-185): a global shortcut opens a separate, transparent, non-activating panel
 //! over any app; the main window is never touched. Flow: apps/desktop/CLAUDE.md, Quick access.
 
 #[cfg(target_os = "macos")]
 mod panel;
 
 use std::sync::Mutex;
+use std::time::Duration;
 use tauri::{
     AppHandle, Manager, PhysicalPosition, PhysicalSize, Runtime, Url, WebviewWindowBuilder,
 };
@@ -15,6 +16,9 @@ pub(crate) const WINDOW: &str = "quick-access";
 
 /** `QUICK_ACCESS_BLUR_EVENT` in apps/web/src/lib/desktop-shell.ts (the config test pins it). */
 pub(crate) const BLUR_EVENT: &str = "lutrel:quick-access-blur";
+
+/// How long a page that never says it is ready (`quick_access_ready`) stays hidden before it shows as it is.
+const READY_TIMEOUT: Duration = Duration::from_millis(1000);
 
 /// Cmd+Shift+L, fixed until there is a setting for it.
 pub(crate) fn shortcut() -> Shortcut {
@@ -47,9 +51,12 @@ pub(crate) trait QuickShell {
     /// Lutrel is the active app: opened from Lutrel, or something activated it meanwhile (the panel itself never
     /// does, it is non-activating).
     fn is_active(&self) -> bool;
-    /// Creates the panel's window, shows it and gives it the keyboard without activating Lutrel; a fresh page
-    /// every time.
+    /// Creates the panel's window, hidden: a fresh page every time.
     fn open_panel(&self) -> Result<(), String>;
+    /// Shows the panel and gives it the keyboard without activating Lutrel.
+    fn show_panel(&self) -> Result<(), String>;
+    /// Calls `QuickAccess::reveal(id)` after `READY_TIMEOUT`.
+    fn reveal_later(&self, id: u64);
     /// Destroys the panel's window: the page holding its keys goes with it. True when there was one, whose
     /// Destroyed event (`QuickAccess::closed`) follows.
     fn close_panel(&self) -> bool;
@@ -62,8 +69,13 @@ pub(crate) trait QuickShell {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Panel {
     Closed,
-    /// The app to hand the focus back to, if it was not Lutrel.
-    Open(Option<i32>),
+    /// Built hidden, `shown` once its page is ready (`QuickAccess::ready`). `hand_back`: the app to hand the
+    /// focus back to, if it was not Lutrel. `id` tells this window's reveal timer from an older window's.
+    Open {
+        hand_back: Option<i32>,
+        shown: bool,
+        id: u64,
+    },
     /// `destroy` is asynchronous: the window keeps its label until its Destroyed event. A shortcut press
     /// meanwhile opens the next panel only then (`reopen`), never the dying window.
     Closing {
@@ -71,21 +83,30 @@ enum Panel {
     },
 }
 
-pub(crate) struct QuickAccess(Mutex<Panel>);
+struct State {
+    panel: Panel,
+    opened: u64,
+}
+
+pub(crate) struct QuickAccess(Mutex<State>);
 
 impl Default for QuickAccess {
     fn default() -> Self {
-        Self(Mutex::new(Panel::Closed))
+        Self(Mutex::new(State {
+            panel: Panel::Closed,
+            opened: 0,
+        }))
     }
 }
 
 impl QuickAccess {
-    fn state(&self) -> std::sync::MutexGuard<'_, Panel> {
+    fn state(&self) -> std::sync::MutexGuard<'_, State> {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    #[cfg(test)]
     pub fn is_open(&self) -> bool {
-        matches!(*self.state(), Panel::Open(_))
+        matches!(self.state().panel, Panel::Open { .. })
     }
 
     fn hand_back(shell: &impl QuickShell) -> Option<i32> {
@@ -94,25 +115,74 @@ impl QuickAccess {
     }
 
     pub fn toggle(&self, shell: &impl QuickShell) {
-        let state = *self.state();
-        match state {
-            Panel::Open(_) => self.close(shell, true),
+        let panel = self.state().panel;
+        match panel {
+            Panel::Open { .. } => self.close(shell, true),
             Panel::Closed => self.open(shell, Self::hand_back(shell)),
             Panel::Closing { reopen } => {
                 let reopen = match reopen {
                     None => Some(Self::hand_back(shell)),
                     Some(_) => None,
                 };
-                *self.state() = Panel::Closing { reopen };
+                self.state().panel = Panel::Closing { reopen };
             }
         }
     }
 
     fn open(&self, shell: &impl QuickShell, hand_back: Option<i32>) {
-        *self.state() = Panel::Open(hand_back);
-        if let Err(e) = shell.open_panel() {
-            eprintln!("opening quick access failed: {e}");
-            self.destroy(shell);
+        let id = {
+            let mut state = self.state();
+            state.opened += 1;
+            state.panel = Panel::Open {
+                hand_back,
+                shown: false,
+                id: state.opened,
+            };
+            state.opened
+        };
+        match shell.open_panel() {
+            Ok(()) => shell.reveal_later(id),
+            Err(e) => {
+                eprintln!("opening quick access failed: {e}");
+                self.destroy(shell);
+            }
+        }
+    }
+
+    /// The page has rendered (the unlock, or the search with its logins): shown only now, so it appears once,
+    /// fully drawn, never a blank or half-loaded window.
+    pub fn ready(&self, shell: &impl QuickShell) {
+        self.show(shell, None);
+    }
+
+    /// `READY_TIMEOUT` after the open of panel `id`: a page that never got ready (a crash) still shows.
+    pub fn reveal(&self, shell: &impl QuickShell, id: u64) {
+        self.show(shell, Some(id));
+    }
+
+    fn show(&self, shell: &impl QuickShell, timer: Option<u64>) {
+        {
+            let mut state = self.state();
+            let Panel::Open {
+                hand_back,
+                shown: false,
+                id,
+            } = state.panel
+            else {
+                return;
+            };
+            if timer.is_some_and(|timer| timer != id) {
+                return;
+            }
+            state.panel = Panel::Open {
+                hand_back,
+                shown: true,
+                id,
+            };
+        }
+        if let Err(e) = shell.show_panel() {
+            eprintln!("showing quick access failed: {e}");
+            self.close(shell, false);
         }
     }
 
@@ -122,18 +192,21 @@ impl QuickAccess {
         } else {
             Panel::Closed
         };
-        *self.state() = next;
+        self.state().panel = next;
     }
 
     /// Esc, an action, focus loss, the shortcut again, a lock or the main window opening. `hand_back` is false
     /// when Lutrel stays in front; while Lutrel is not active the app in front still is (or a click took the focus
     /// elsewhere), so nothing is activated. A panel still closing does not reopen after it.
     pub fn close(&self, shell: &impl QuickShell, hand_back: bool) {
-        let state = *self.state();
-        let previous = match state {
-            Panel::Open(previous) => previous,
+        let panel = self.state().panel;
+        let previous = match panel {
+            Panel::Open {
+                hand_back: previous,
+                ..
+            } => previous,
             Panel::Closing { .. } => {
-                *self.state() = Panel::Closing { reopen: None };
+                self.state().panel = Panel::Closing { reopen: None };
                 return;
             }
             Panel::Closed => return,
@@ -148,18 +221,19 @@ impl QuickAccess {
     /// The window's Destroyed event (after `close`, or macOS closed it): a shortcut press while it was closing
     /// opens the next panel now.
     pub fn closed(&self, shell: &impl QuickShell) {
-        let state = std::mem::replace(&mut *self.state(), Panel::Closed);
+        let panel = std::mem::replace(&mut self.state().panel, Panel::Closed);
         if let Panel::Closing {
             reopen: Some(hand_back),
-        } = state
+        } = panel
         {
             self.open(shell, hand_back);
         }
     }
 
-    /// The page closes the panel unless a Touch ID prompt took the focus.
+    /// The page closes the panel unless a Touch ID prompt took the focus. A hidden panel's focus events come
+    /// from its creation, not from the user.
     pub fn blur(&self, shell: &impl QuickShell) {
-        if self.is_open() {
+        if matches!(self.state().panel, Panel::Open { shown: true, .. }) {
             shell.dispatch_blur();
         }
     }
@@ -220,13 +294,39 @@ impl<R: Runtime> QuickShell for AppShell<'_, R> {
             return Err("the last panel is still closing".into());
         }
         let window = self.build()?;
-        // `set_focus` activates Lutrel, and macOS then shows and raises the main window too.
         #[cfg(target_os = "macos")]
-        if panel::make_panel(window.ns_window().map_err(|e| e.to_string())?) {
-            return window.show().map_err(|e| e.to_string());
-        }
+        panel::make_panel(window.ns_window().map_err(|e| e.to_string())?);
+        #[cfg(not(target_os = "macos"))]
+        drop(window);
+        Ok(())
+    }
+
+    fn show_panel(&self) -> Result<(), String> {
+        let window = self
+            .0
+            .get_webview_window(WINDOW)
+            .ok_or("the panel is gone")?;
+        #[cfg(target_os = "macos")]
+        let non_activating = window.ns_window().is_ok_and(panel::is_panel);
+        #[cfg(not(target_os = "macos"))]
+        let non_activating = false;
         window.show().map_err(|e| e.to_string())?;
+        // `set_focus` activates Lutrel, and macOS then shows and raises the main window too.
+        if non_activating {
+            return Ok(());
+        }
         window.set_focus().map_err(|e| e.to_string())
+    }
+
+    fn reveal_later(&self, id: u64) {
+        let app = self.0.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(READY_TIMEOUT);
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                handle.state::<QuickAccess>().reveal(&AppShell(&handle), id);
+            });
+        });
     }
 
     fn close_panel(&self) -> bool {
@@ -294,6 +394,7 @@ mod tests {
         front: Option<i32>,
         active: Cell<bool>,
         fails: bool,
+        show_fails: bool,
         window: Cell<bool>,
         calls: RefCell<Vec<String>>,
     }
@@ -304,6 +405,7 @@ mod tests {
                 front,
                 active: Cell::new(true),
                 fails: false,
+                show_fails: false,
                 window: Cell::new(false),
                 calls: RefCell::default(),
             }
@@ -335,6 +437,16 @@ mod tests {
             }
             self.window.set(true);
             Ok(())
+        }
+        fn show_panel(&self) -> Result<(), String> {
+            self.log("show_panel");
+            if self.show_fails {
+                return Err("no window".into());
+            }
+            Ok(())
+        }
+        fn reveal_later(&self, id: u64) {
+            self.log(format!("reveal_later {id}"));
         }
         fn close_panel(&self) -> bool {
             self.log("close_panel");
@@ -371,7 +483,7 @@ mod tests {
 
         quick.toggle(&shell);
         assert!(quick.is_open());
-        assert_eq!(shell.calls(), ["open_panel"]);
+        assert_eq!(shell.calls(), ["open_panel", "reveal_later 1"]);
 
         quick.toggle(&shell);
         assert!(!quick.is_open());
@@ -422,6 +534,78 @@ mod tests {
     }
 
     #[test]
+    fn the_panel_shows_once_its_page_is_ready_and_only_once() {
+        let quick = QuickAccess::default();
+        let shell = FakeShell::new(Some(SAFARI));
+        quick.toggle(&shell);
+        assert!(
+            !shell.calls().contains(&"show_panel".to_string()),
+            "built hidden"
+        );
+
+        quick.ready(&shell);
+        assert_eq!(shell.calls(), ["show_panel"]);
+        quick.ready(&shell);
+        quick.reveal(&shell, 1);
+        assert!(shell.calls().is_empty());
+        assert!(quick.is_open());
+    }
+
+    #[test]
+    fn a_page_that_never_gets_ready_shows_after_the_timeout() {
+        let quick = QuickAccess::default();
+        let shell = FakeShell::new(Some(SAFARI));
+        quick.toggle(&shell);
+        shell.calls();
+        quick.reveal(&shell, 1);
+        assert_eq!(shell.calls(), ["show_panel"]);
+        quick.ready(&shell);
+        assert!(shell.calls().is_empty());
+    }
+
+    #[test]
+    fn an_older_panels_timer_never_shows_the_next_one() {
+        let shell = FakeShell::new(Some(SAFARI));
+        let quick = closing(&shell);
+        quick.reveal(&shell, 1);
+        quick.toggle(&shell);
+        quick.closed(&shell);
+        shell.calls();
+
+        quick.reveal(&shell, 1);
+        assert!(shell.calls().is_empty());
+        quick.reveal(&shell, 2);
+        assert_eq!(shell.calls(), ["show_panel"]);
+    }
+
+    #[test]
+    fn ready_while_closing_or_closed_shows_nothing() {
+        let quick = QuickAccess::default();
+        let shell = FakeShell::new(Some(SAFARI));
+        quick.ready(&shell);
+        assert!(shell.calls().is_empty());
+
+        let quick = closing(&shell);
+        quick.ready(&shell);
+        quick.reveal(&shell, 1);
+        assert!(shell.calls().is_empty());
+    }
+
+    #[test]
+    fn a_panel_that_fails_to_show_is_closed() {
+        let quick = QuickAccess::default();
+        let shell = FakeShell {
+            show_fails: true,
+            ..FakeShell::new(Some(SAFARI))
+        };
+        quick.toggle(&shell);
+        shell.calls();
+        quick.ready(&shell);
+        assert_eq!(shell.calls(), ["show_panel", "close_panel"]);
+        assert!(!quick.is_open());
+    }
+
+    #[test]
     fn focus_loss_asks_the_page_only_while_open() {
         let quick = QuickAccess::default();
         let shell = FakeShell::new(None);
@@ -430,6 +614,14 @@ mod tests {
         assert!(shell.calls().is_empty());
 
         quick.toggle(&shell);
+        shell.calls();
+        quick.blur(&shell);
+        assert!(
+            shell.calls().is_empty(),
+            "the hidden panel's creation, not the user"
+        );
+
+        quick.ready(&shell);
         shell.calls();
         quick.blur(&shell);
         assert_eq!(shell.calls(), [BLUR_EVENT]);
@@ -471,7 +663,7 @@ mod tests {
         assert!(!quick.is_open());
 
         quick.closed(&shell);
-        assert_eq!(shell.calls(), ["open_panel"]);
+        assert_eq!(shell.calls(), ["open_panel", "reveal_later 2"]);
         assert!(quick.is_open());
         quick.close(&shell, true);
         assert_eq!(shell.calls(), ["close_panel", "activate 200"]);
@@ -485,7 +677,7 @@ mod tests {
         assert!(shell.calls().is_empty());
         assert!(!quick.is_open());
         quick.toggle(&shell);
-        assert_eq!(shell.calls(), ["open_panel"]);
+        assert_eq!(shell.calls(), ["open_panel", "reveal_later 2"]);
     }
 
     #[test]

@@ -1,7 +1,7 @@
-import { SessionContext } from "@repo/client";
+import { SessionContext, useRecordsContext } from "@repo/client";
 import { useCallback, useContext, useEffect, useRef } from "react";
 import { QuickUnlock } from "@/features/auth";
-import { closeQuickAccess, QUICK_ACCESS_BLUR_EVENT } from "@/lib/desktop-shell";
+import { closeQuickAccess, QUICK_ACCESS_BLUR_EVENT, quickAccessReady } from "@/lib/desktop-shell";
 import { QuickSearch } from "./QuickSearch";
 
 /**
@@ -10,8 +10,14 @@ import { QuickSearch } from "./QuickSearch";
  */
 export default function QuickAccess() {
   const { vaultUnlocked } = useContext(SessionContext);
+  const { ready: recordsReady } = useRecordsContext();
   const busy = useRef(false);
   const close = useCallback(() => void closeQuickAccess(), []);
+  // Hidden until then: the unlock, or the search with its logins, never an empty list that fills in.
+  const rendered = !vaultUnlocked || recordsReady;
+  useEffect(() => {
+    if (rendered) void quickAccessReady();
+  }, [rendered]);
 
   useEffect(() => {
     const onBlur = () => {

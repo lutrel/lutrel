@@ -22,7 +22,7 @@ const TOUCH_ID_COMMANDS = [
 const DATABASE_COMMANDS = ["db_close", "db_delete", "db_exists", "db_query"];
 const QUIT_COMMANDS = ["app_quit"];
 // Cmd+O opens only http(s) URLs (`web_url` in quick_access.rs).
-const QUICK_ACCESS_COMMANDS = ["open_url", "quick_access_close"];
+const QUICK_ACCESS_COMMANDS = ["open_url", "quick_access_close", "quick_access_ready"];
 // The clear leaves a newer copy alone (`clear_if_unchanged` in clipboard.rs); the panel's runs in the shell.
 const CLIPBOARD_COMMANDS = ["clipboard_change_count", "clipboard_clear", "clipboard_clear_after"];
 const DEVICE_COMMANDS = ["device_name"];
@@ -46,7 +46,7 @@ const COMMANDS = [
 ].sort();
 // What each window's page may call. The quick access panel reads the main window's session and unlocks; it
 // never enrols Touch ID, deletes a database, pairs an extension or quits (apps/desktop/CLAUDE.md, Quick access).
-const PANEL_ONLY = ["clipboard_clear_after", "quick_access_close"];
+const PANEL_ONLY = ["clipboard_clear_after", "quick_access_close", "quick_access_ready"];
 const WINDOW_COMMANDS = {
   main: COMMANDS.filter((command) => !PANEL_ONLY.includes(command)),
   "quick-access": [

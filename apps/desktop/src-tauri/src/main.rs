@@ -121,6 +121,12 @@ fn quick_access_close(app: AppHandle) {
     app.state::<QuickAccess>().close(&AppShell(&app), true);
 }
 
+/// The panel's page has rendered: the shell shows it only now, so it never flashes half drawn.
+#[tauri::command]
+fn quick_access_ready(app: AppHandle) {
+    app.state::<QuickAccess>().ready(&AppShell(&app));
+}
+
 /// The panel's page and the keys it holds go; Lutrel stays in front.
 fn close_panel(app: &AppHandle) {
     app.state::<QuickAccess>().close(&AppShell(app), false);
@@ -245,6 +251,7 @@ fn main() {
             db_delete,
             app_quit,
             quick_access_close,
+            quick_access_ready,
             open_url,
             clipboard_change_count,
             clipboard_clear,

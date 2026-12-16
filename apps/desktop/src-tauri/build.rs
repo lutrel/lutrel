@@ -19,6 +19,7 @@ fn main() {
         "db_delete",
         "app_quit",
         "quick_access_close",
+        "quick_access_ready",
         "open_url",
         "clipboard_change_count",
         "clipboard_clear",

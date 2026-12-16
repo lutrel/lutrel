@@ -12,9 +12,9 @@ import { QUICK_ACCESS_LIMIT, quickAccessResults } from "./quick-access-results";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => undefined) }));
 const copy = vi.hoisted(() => vi.fn(async (_value: string) => true));
 vi.mock("@/lib/clipboard", () => ({ useHandOffCopySecret: () => copy }));
-const records = vi.hoisted(() => ({ value: [] as DecryptedRecord[] }));
+const records = vi.hoisted(() => ({ value: [] as DecryptedRecord[], ready: true }));
 vi.mock("@repo/client/src/providers/RecordsProvider", () => ({
-  useRecordsContext: () => ({ records: records.value, ready: true }),
+  useRecordsContext: () => ({ records: records.value, ready: records.ready }),
 }));
 vi.mock("@repo/client/src/hooks/use-totp", async (importActual) => ({
   ...(await importActual<object>()),
@@ -69,11 +69,13 @@ function renderPanel(vaultUnlocked = true) {
   return { ...view, unlock: () => view.rerender(ui(true)) };
 }
 
-const closed = () =>
-  vi.mocked(invoke).mock.calls.filter(([command]) => command === "quick_access_close");
+const calls = (name: string) =>
+  vi.mocked(invoke).mock.calls.filter(([command]) => command === name);
+const closed = () => calls("quick_access_close");
 
 beforeEach(() => {
   records.value = [GITLAB, NOTE, GITHUB];
+  records.ready = true;
 });
 
 describe("quick access results", () => {
@@ -86,6 +88,21 @@ describe("quick access results", () => {
 });
 
 describe("quick access panel", () => {
+  it("has the shell show it only once the logins are in, so it never flashes an empty list", () => {
+    records.ready = false;
+    const { unlock } = renderPanel();
+    expect(calls("quick_access_ready")).toHaveLength(0);
+    records.ready = true;
+    unlock();
+    expect(calls("quick_access_ready")).toHaveLength(1);
+  });
+
+  it("locked, it shows the unlock at once", () => {
+    records.ready = false;
+    renderPanel(false);
+    expect(calls("quick_access_ready")).toHaveLength(1);
+  });
+
   it("shows title and username, never a password or one-time code", async () => {
     renderPanel();
     const field = screen.getByRole("combobox", { name: "Search logins" });

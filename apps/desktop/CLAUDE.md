@@ -255,6 +255,10 @@ over any app, Spotlight-like; the shortcut again closes it.
   the top of the screen the pointer is on (`panel_position`). The shell builds it on the shortcut and destroys it on
   close, so every open is a fresh page and the keys it holds go with its window. The main window is never shown,
   resized, covered or reordered.
+- Shown once drawn (PB-185): built hidden, the panel shows only when its page calls `quick_access_ready` (the unlock
+  rendered, or the search with its logins loaded; `QuickAccess.tsx`), so it never flashes blank, opaque or with an
+  empty list. A page that never calls it (a crash) shows after 1 s (`READY_TIMEOUT`; a timer per window, so an
+  old one never shows the next). `main.tsx` makes the page transparent before React renders.
 - Non-activating (PB-184): activating Lutrel for the panel (tao's `set_focus`) makes macOS show and raise the main
   window too, so `src/quick_access/panel.rs` turns tao's window, built hidden, into an `NSPanel` subclass
   (`object_setClass`, only when the panel class adds nothing to `NSWindow`'s layout, where tao's ivars follow;
@@ -275,7 +279,7 @@ over any app, Spotlight-like; the shortcut again closes it.
   it with their `session_clear`, which from the main window destroys the panel before it drops the item (`clear_from`
   in `src/session_keychain.rs`): the lock's last step, after the main page's keys are wiped. Capability
   `capabilities/quick-access.json`: the session, Touch ID unlock / remove, its databases (no delete), device name,
-  `quick_access_close`, `open_url`, `clipboard_clear_after`; no enrolment, pairing or quit.
+  `quick_access_ready`, `quick_access_close`, `open_url`, `clipboard_clear_after`; no enrolment, pairing or quit.
 - Locked (no keychain session): the panel shows `QuickUnlock` (Touch ID, or the password; no recovery or vault
   switch), then the search. Its unlock stores the session; `session_store` from the panel sends the main window
   `lutrel:desktop-session-stored` (`DESKTOP_SESSION_STORED_EVENT`, pinned by the config test), and a locked or offline
@@ -291,8 +295,9 @@ over any app, Spotlight-like; the shortcut again closes it.
   was copied (`PendingClear` in `src/clipboard.rs`; each schedule gets a new generation, so an old timer never
   clears a later copy); a lock or quit runs it at once. Tray Open and the Dock close the panel but keep its timer.
 - Closing: Esc, a finished action or focus loss call `quick_access_close`. Focus loss is `WindowEvent::Focused(false)`
-  sent to the page as `lutrel:quick-access-blur` (`QUICK_ACCESS_BLUR_EVENT`), which it ignores while an unlock runs
-  (the Touch ID prompt takes the focus). The app in front stays the active app while the panel is open, so the
+  sent to the page as `lutrel:quick-access-blur` (`QUICK_ACCESS_BLUR_EVENT`), only once the panel is shown (a hidden
+  one's focus events come from its creation), which the page ignores while an unlock runs (the Touch ID prompt takes
+  the focus). The app in front stays the active app while the panel is open, so the
   paste lands there; only when something activated Lutrel meanwhile does the shell activate that app again
   (`NSWorkspace.frontmostApplication` at the shortcut press); not when that was Lutrel, and not when a click in
   another app already took it. Tray Open and the Dock close it first. `destroy` is
@@ -303,4 +308,5 @@ over any app, Spotlight-like; the shortcut again closes it.
   locked: the panel asks for Touch ID, then searches, and the main window shows the vault unlocked. Main window
   hidden to the tray: the shortcut shows only the panel; Esc, a copy and a click in another app each close it and the
   main window stays hidden. Main window visible behind another app: opening and closing the panel never brings it
-  forward or makes it flicker.
+  forward or makes it flicker. Open it several times in a row, locked and unlocked: it appears once, fully drawn,
+  without a flash, as fast as before.

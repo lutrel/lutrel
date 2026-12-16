@@ -70,16 +70,23 @@ pub(super) fn make_panel(ns_window: *mut c_void) -> bool {
     true
 }
 
+/// `make_panel` turned it into the panel: shown without `set_focus`, which would activate Lutrel.
+pub(super) fn is_panel(ns_window: *mut c_void) -> bool {
+    if MainThreadMarker::new().is_none() || ns_window.is_null() {
+        return false;
+    }
+    // SAFETY: as in `make_panel`.
+    let window = unsafe { &*ns_window.cast::<NSWindow>() };
+    std::ptr::eq(window.class(), QuickPanel::class())
+}
+
 /// Before `destroy`: hidden first, so it is never a key window that activates, then tao's class again.
 pub(super) fn release_panel(ns_window: *mut c_void) {
-    if MainThreadMarker::new().is_none() || ns_window.is_null() {
+    if !is_panel(ns_window) {
         return;
     }
     // SAFETY: as in `make_panel`.
     let window = unsafe { &*ns_window.cast::<NSWindow>() };
-    if !std::ptr::eq(window.class(), QuickPanel::class()) {
-        return;
-    }
     window.orderOut(None);
     if let Some(original) = WINDOW_CLASS.get() {
         // SAFETY: the class the window had before `make_panel`.
