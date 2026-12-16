@@ -79,6 +79,84 @@ can't handle, restore the pre-deploy backup.
 `infra/deploy/remote-deploy.sh` takes a `pg_dump` before each migrate step (kept on the host, last 10). That is not an
 off-site backup. Back up `.env.production` separately: a database without its `OPAQUE_*` secrets is useless.
 
+### Upgrading Postgres to a new major version
+
+A new major server refuses to start on the old data directory, so the upgrade is a dump and restore with downtime.
+Since 18 the image keeps its data in `/var/lib/postgresql` (versioned subdirectory), so the compose file mounts a new
+volume there (`postgres_data_19`) and leaves the old one (`postgres_data`, Postgres 17) untouched.
+
+> **Do the upgrade before the release that ships `postgres:19-alpine`.** The release workflow copies
+> `docker-compose.prod.yml` to the host and `infra/deploy/remote-deploy.sh` then recreates `postgres` on the empty
+> `postgres_data_19` volume and migrates an empty database: production comes up empty. Don't tag a release with the
+> Postgres 19 compose file until step 9 below has passed. The script's pre-deploy `pg_dump` is also skipped whenever
+> `postgres` isn't running, so don't count on it as the backup for this.
+
+Rehearse first: restore a copy of a dump into a throwaway `docker run postgres:19-alpine` mounted at
+`/var/lib/postgresql` and check the row counts as in step 7.
+
+On the host, in `$DEPLOY_PATH`, define `compose` so that it runs the deployed release (the images in
+`docker-compose.prod.yml` default to `:latest` otherwise; the variables are read from the files that
+`remote-deploy.sh` writes), and a count helper that prints every table's exact row count:
+
+```bash
+compose() {
+  IMAGE_TAG=$(cat .deployed-tag 2>/dev/null || true) \
+  WEB_DIGEST=$(sed -n 's/^web //p' .deployed-digests 2>/dev/null || true) \
+  SERVER_DIGEST=$(sed -n 's/^server //p' .deployed-digests 2>/dev/null || true) \
+  docker compose -f docker-compose.prod.yml --env-file .env.production "$@"
+}
+counts() {
+  compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At' <<'SQL'
+select table_name || ' ' || (xpath('/row/c/text()',
+  query_to_xml(format('select count(*) as c from %I', table_name), false, true, '')))[1]::text
+from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE' order by 1;
+SQL
+}
+```
+
+1. Announce a window: monitoring scrapes `/health` and the status page shows the downtime.
+2. Take an off-site backup: a fresh `pg_dump` copied off the host, plus `.env.production` (see [Backups](#backups)).
+3. Stop the stack but keep the old database up: `compose stop web server` (and any other service using the
+   database). Save the counts: `counts > ~/counts-pg17.txt`.
+4. Dump everything (roles included) from the 17 container. The dump holds every user's data: write it with mode 600
+   to a directory outside the repository checkout, next to `remote-deploy.sh`'s `backups/`:
+
+   ```bash
+   mkdir -p ~/pg-upgrade && (umask 077; compose exec -T postgres pg_dumpall -U lutrel | gzip > ~/pg-upgrade/pg17-dumpall.sql.gz)
+   ls -l ~/pg-upgrade/pg17-dumpall.sql.gz   # -rw-------, not empty
+   ```
+
+5. Stop the old database (`compose stop postgres`; never delete `postgres_data`), then, from a workstation checkout
+   of the change (not on the host), copy the 19 compose file over:
+   `scp docker-compose.prod.yml <host>:<path>/` (`<path>` is `$DEPLOY_PATH`). Back on the host, start only the database.
+   It initialises an empty cluster on `postgres_data_19`:
+
+   ```bash
+   compose pull postgres
+   compose up -d --wait postgres
+   ```
+
+6. Restore. The empty cluster already has the `lutrel` role and database, so those two statements fail with
+   "already exists"; anything else is a real error:
+
+   ```bash
+   gunzip -c ~/pg-upgrade/pg17-dumpall.sql.gz | compose exec -T postgres psql -U lutrel -d postgres > ~/pg-upgrade/restore.log 2>&1
+   grep -i error ~/pg-upgrade/restore.log | grep -vi 'already exists'   # must print nothing
+   ```
+
+7. Compare the row counts: `counts | diff ~/counts-pg17.txt - && echo same`.
+8. Run the migrations: `compose run --rm migrate`. The dump carries `lutrel_app` with its old password hash; this
+   step sets it again from `POSTGRES_APP_PASSWORD` (`APP_DB_PASSWORD`, `grantAppRole` in `packages/db/migrate.ts`)
+   and re-grants its privileges. Then start everything: `compose up -d --remove-orphans --wait`.
+9. Check: `/health` is green (the server connects as `lutrel_app`, so that proves the login), sign in, sync a vault.
+10. Keep `postgres_data` and the dump until step 9 has held for a few days, then remove the volume
+    (`docker volume rm <project>_postgres_data`) and the dump.
+
+Rollback before step 10: `compose down`, restore the previous compose file (Postgres 17 image
+`postgres:17-alpine@sha256:a77aa70e641402a21411b92b721c58d10f23b50ae5fdd2333efd22d166e1e5f7`, volume
+`postgres_data:/var/lib/postgresql/data`, volume entry `postgres_data`), `compose up -d --wait`. Data written after the
+upgrade is lost, so this only covers a failed check shortly after.
+
 ### Admin CLI
 
 Users and invites are managed from inside the server container. There is no admin API or UI:
@@ -168,6 +246,6 @@ Internet
 - **web** (Caddy) serves the pre-built React app and proxies `/trpc/*` to the server, and the landing page on `:8081`.
 - **server** (Bun + Fastify + tRPC) handles the API on `:3000`; `/health` and `/metrics` are on `:3001` only (plus `/trpc/health` on `:3000`, a database check for the status page).
 - **migrate** is a one-shot run of the server image (`profiles: [migrate]`).
-- **postgres** stores accounts, key sets, vaults and every record version (`postgres_data` volume).
+- **postgres** stores accounts, key sets, vaults and every record version (`postgres_data_19` volume).
 - **redis** stores login state and sessions (`redis_data` volume).
 - Every container runs read-only, with `no-new-privileges` and all capabilities dropped except what the databases need.

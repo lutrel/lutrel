@@ -6,7 +6,7 @@ import { Client } from "pg";
 let pgContainer: StartedPostgreSqlContainer | undefined;
 
 export async function setup() {
-  pgContainer = await new PostgreSqlContainer("postgres:16-alpine").start();
+  pgContainer = await new PostgreSqlContainer("postgres:19-alpine").start();
   process.env.DATABASE_URL = pgContainer.getConnectionUri();
 
   const client = new Client({ connectionString: process.env.DATABASE_URL });

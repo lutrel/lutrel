@@ -7,7 +7,7 @@ Backend for [Lutrel](../../README.md). Fastify 5 + tRPC 11, runs on Bun.
 - **Fastify 5** HTTP server
 - **tRPC 11** for the API
 - **Bun** runtime (watch mode via `bun --watch`)
-- **Drizzle ORM** (1.0 beta) against PostgreSQL 17
+- **Drizzle ORM** (1.0 beta) against PostgreSQL 19
 - **Redis 7** for session storage and OPAQUE login-state
 - **OPAQUE** via `@cloudflare/opaque-ts`
 

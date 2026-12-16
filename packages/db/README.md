@@ -1,6 +1,6 @@
 # @repo/db
 
-Drizzle ORM schema + migrations for [Lutrel](../../README.md). PostgreSQL 17.
+Drizzle ORM schema + migrations for [Lutrel](../../README.md). PostgreSQL 19.
 
 ## Consumers
 

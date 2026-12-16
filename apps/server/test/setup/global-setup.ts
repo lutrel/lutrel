@@ -32,7 +32,7 @@ export async function setup() {
   process.env.SERVER_DATA_KEY = randomBytes(32).toString("base64");
 
   [pgContainer, redisContainer] = await Promise.all([
-    startWithRetry(() => new PostgreSqlContainer("postgres:16-alpine").start()),
+    startWithRetry(() => new PostgreSqlContainer("postgres:19-alpine").start()),
     startWithRetry(() => new GenericContainer("redis:7-alpine").withExposedPorts(6379).start()),
   ]);
 

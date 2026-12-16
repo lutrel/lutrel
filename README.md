@@ -64,7 +64,7 @@ Email is stored encrypted (XChaCha20-Poly1305) and indexed via a server-keyed HM
 | Web     | React 19, Vite (rolldown-vite), Tailwind v4, wouter, tRPC client      |
 | Mobile  | React Native, Expo, Uniwind (Tailwind v4 for RN)                      |
 | Server  | Fastify 5, tRPC 11, Bun runtime, Drizzle ORM (1.0 beta)               |
-| Data    | PostgreSQL 17, Redis 7                                                |
+| Data    | PostgreSQL 19, Redis 7                                                |
 | Crypto  | `@cloudflare/opaque-ts`, `@noble/hashes`, `@noble/ciphers`            |
 | Tooling | pnpm 10 workspaces, Turborepo, OXLint, Biome, Lefthook, commitlint    |
 

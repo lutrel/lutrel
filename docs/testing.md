@@ -202,7 +202,7 @@ CI split across `.github/workflows/ci.yml` (audit) and `.github/workflows/securi
 
 ### Layer 8 — DB constraint tests *(implemented 2026-05-20)*
 
-Location: `packages/db/test/`. Own testcontainers Postgres 16 per run, migrations applied at `globalSetup`, `beforeEach` truncates via `TRUNCATE ... RESTART IDENTITY CASCADE`. Wired into `vitest.workspace.ts`.
+Location: `packages/db/test/`. Own testcontainers Postgres 19 per run, migrations applied at `globalSetup`, `beforeEach` truncates via `TRUNCATE ... RESTART IDENTITY CASCADE`. Wired into `vitest.workspace.ts`.
 
 - `test/constraints/users-unique.test.ts` — re-insert with duplicate `encryptedEmail` / `emailHash` / `registrationRecord` → expect Postgres `23505`.
 - `test/constraints/keys-unique.test.ts` — re-insert with duplicate `recoveryKekSalt`, `passwordKekSalt`, `encryptedVaultKey`, `vaultKeyEncryptionNonce`, `encryptedVaultKeyRecovery`, `vaultKeyEncryptionNonceRecovery` → expect `23505`.

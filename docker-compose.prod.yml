@@ -124,9 +124,9 @@ services:
     <<: [*hardened, *db-capabilities]
     read_only: true
     tmpfs: [/tmp, /var/run/postgresql]
-    image: postgres:17-alpine@sha256:a77aa70e641402a21411b92b721c58d10f23b50ae5fdd2333efd22d166e1e5f7
+    image: postgres:19-alpine@sha256:c11abae8b93955fd349fc6aa13cb13b950b8dd7a9317ed11d48f87446a2e641b
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - postgres_data_19:/var/lib/postgresql
     environment:
       - POSTGRES_USER=lutrel
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
@@ -195,7 +195,7 @@ networks:
     external: true
 
 volumes:
-  postgres_data:
+  postgres_data_19:
   redis_data:
   # Comment in when using stalwart
   # stalwart_data:
