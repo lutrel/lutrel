@@ -133,46 +133,72 @@ export function planImport(
   let skipped = 0;
 
   for (const record of data.records) {
-    if (!hasRecordStructure(record)) {
+    const entry = hasRecordStructure(record)
+      ? planEntry(record, { heads, seen }, options)
+      : undefined;
+    if (!entry) {
       skipped++;
       continue;
     }
-    const vaultId = options.vaultMap[record.vaultId] ?? options.fallbackVaultId;
-    const recordData = importRecordData(record);
-    const origin = originId(record);
-    const sameId = heads.get(record.id);
-    const originHead = heads.get(origin);
-    const found = (head: LocalHead | undefined, recordId: string) =>
-      head?.vaultId === vaultId ? { ...head, recordId } : undefined;
-    const match =
-      found(sameId, record.id) ??
-      found(originHead, origin) ??
-      (seen.get(origin)?.vaultId === vaultId ? seen.get(origin) : undefined);
-    const withOrigin = (recordId: string): RecordData =>
-      options.trackOrigin && recordId !== origin
-        ? ({ ...recordData, importedFrom: { recordId: origin } } as RecordData)
-        : recordData;
-    let entry: ImportEntry | undefined;
-
-    if (match && options.duplicates === "overwrite") {
-      const { recordId } = match;
-      entry = { kind: "update", recordId, vaultId, data: withOrigin(recordId) };
-    } else if (match && options.duplicates === "skip") {
-      skipped++;
-    } else {
-      const recordId = !sameId && vaultId === record.vaultId ? record.id : crypto.randomUUID();
-      entry = { kind: "create", recordId, vaultId, data: withOrigin(recordId) };
-    }
-
-    if (entry) {
-      entries.push(entry);
-      // A file holding the same record twice: the second one is a duplicate of the first.
-      const head = { vaultId, deleted: false };
-      heads.set(entry.recordId, head);
-      seen.set(origin, { ...head, recordId: entry.recordId });
-    }
+    entries.push(entry);
+    // A file holding the same record twice: the second one is a duplicate of the first.
+    const head = { vaultId: entry.vaultId, deleted: false };
+    heads.set(entry.recordId, head);
+    seen.set(originId(record), { ...head, recordId: entry.recordId });
   }
   return { entries, skipped };
+}
+
+type ImportState = {
+  heads: ReadonlyMap<string, LocalHead>;
+  seen: ReadonlyMap<string, ImportedHead>;
+};
+
+/** What a record of the file becomes; `undefined` for a duplicate that is skipped. */
+function planEntry(
+  record: ExportRecord,
+  state: ImportState,
+  options: ImportOptions,
+): ImportEntry | undefined {
+  const vaultId = options.vaultMap[record.vaultId] ?? options.fallbackVaultId;
+  const origin = originId(record);
+  const match = duplicateOf(record, vaultId, state);
+  if (match && options.duplicates === "skip") return undefined;
+  const data = (recordId: string) => importedData(record, origin, recordId, options.trackOrigin);
+  if (match && options.duplicates === "overwrite")
+    return { kind: "update", recordId: match.recordId, vaultId, data: data(match.recordId) };
+  const keepsId = !state.heads.has(record.id) && vaultId === record.vaultId;
+  const recordId = keepsId ? record.id : crypto.randomUUID();
+  return { kind: "create", recordId, vaultId, data: data(recordId) };
+}
+
+/** The record in `vaultId` that `record` is found again as: by its id, or by its origin. */
+function duplicateOf(
+  record: ExportRecord,
+  vaultId: string,
+  { heads, seen }: ImportState,
+): ImportedHead | undefined {
+  const origin = originId(record);
+  const found = (head: LocalHead | undefined, recordId: string) =>
+    head?.vaultId === vaultId ? { ...head, recordId } : undefined;
+  const earlier = seen.get(origin);
+  return (
+    found(heads.get(record.id), record.id) ??
+    found(heads.get(origin), origin) ??
+    (earlier?.vaultId === vaultId ? earlier : undefined)
+  );
+}
+
+function importedData(
+  record: ExportRecord,
+  origin: string,
+  recordId: string,
+  trackOrigin: boolean | undefined,
+): RecordData {
+  const recordData = importRecordData(record);
+  return trackOrigin && recordId !== origin
+    ? ({ ...recordData, importedFrom: { recordId: origin } } as RecordData)
+    : recordData;
 }
 
 /** The id a record had where it was first written: its own, or the one an import remembered. */

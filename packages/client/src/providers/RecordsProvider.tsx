@@ -1,5 +1,5 @@
 import type { DecryptedRecord, EncryptedRecordSchema } from "@repo/schema";
-import type { LocalRecordVersion } from "@repo/store";
+import type { LocalRecordVersion, Vault } from "@repo/store";
 import { logError } from "@repo/util";
 import {
   createContext,
@@ -51,16 +51,76 @@ function buildFingerprint(record: EncryptedRecordSchema): string {
 
 const NO_RECORDS: DecryptedRecord[] = [];
 
-type DecryptedRecordsProviderProps = {
-  children: ReactNode;
-};
+/** The decrypted records, each with the fingerprint of the row it was decrypted from. */
+class DecryptedRecordCache {
+  readonly #records = new Map<string, DecryptedRecord>();
+  readonly #fingerprints = new Map<string, string>();
 
-export function RecordsProvider({ children }: DecryptedRecordsProviderProps) {
-  const { vaultUnlocked } = useContext(SessionContext);
-  const { vault, syncManager } = useStore();
+  /** The rows that are new or changed since their decryption, and the ids of every live row. */
+  stale(rows: readonly LocalRecordVersion[]): {
+    toDecrypt: LocalRecordVersion[];
+    live: Set<string>;
+  } {
+    const live = new Set<string>();
+    const toDecrypt: LocalRecordVersion[] = [];
+    for (const row of rows) {
+      if (row.deleted_at) continue;
+      live.add(row.recordId);
+      if (this.#fingerprints.get(row.recordId) !== buildFingerprint(row)) toDecrypt.push(row);
+    }
+    return { toDecrypt, live };
+  }
 
-  const recordsMapRef = useRef(new Map<string, DecryptedRecord>());
-  const fingerprintMapRef = useRef(new Map<string, string>());
+  set(row: EncryptedRecordSchema, record: DecryptedRecord) {
+    this.#records.set(record.recordId, record);
+    this.#fingerprints.set(row.recordId, buildFingerprint(row));
+  }
+
+  delete(id: string) {
+    this.#records.delete(id);
+    this.#fingerprints.delete(id);
+  }
+
+  /** Drops every record not in `live`; whether any went. */
+  keepOnly(live: ReadonlySet<string>): boolean {
+    const gone = [...this.#records.keys()].filter((id) => !live.has(id));
+    for (const id of gone) this.delete(id);
+    return gone.length > 0;
+  }
+
+  values(): DecryptedRecord[] {
+    return Array.from(this.#records.values());
+  }
+}
+
+/**
+ * Decrypts `rows` into `cache`. One that fails (wrong key, tampered) is left out and retried on
+ * the next run, instead of hiding every other record. Resolves whether a record changed, `null`
+ * when `stillCurrent` turned false meanwhile.
+ */
+async function decryptInto(
+  cache: DecryptedRecordCache,
+  rows: LocalRecordVersion[],
+  stillCurrent: () => boolean,
+): Promise<boolean | null> {
+  if (rows.length === 0) return false;
+  const results = await timed(`decrypt ${rows.length} records`, () =>
+    Promise.allSettled(rows.map((row) => decryptRecordRow(row))),
+  );
+  if (!stillCurrent()) return null;
+
+  let failed = 0;
+  results.forEach((result, i) => {
+    if (result.status === "rejected") failed++;
+    else cache.set(rows[i]!, result.value);
+  });
+  if (failed > 0) logError(`${failed} record(s) could not be decrypted and are hidden`);
+  return failed < rows.length;
+}
+
+/** The decrypted records of `vault` while it is unlocked, re-read by `decryptAll`. */
+function useDecryptedRecords(vault: Vault | null, vaultUnlocked: boolean) {
+  const cacheRef = useRef(new DecryptedRecordCache());
   const runningRef = useRef<Promise<void> | null>(null);
   // Bumped when the decrypted records are dropped: a run queued before must not write them back.
   const generationRef = useRef(0);
@@ -73,60 +133,21 @@ export function RecordsProvider({ children }: DecryptedRecordsProviderProps) {
 
   const runDecryptAll = useCallback(
     async (generation: number) => {
-      if (!vault || !unlockedRef.current || generation !== generationRef.current) return;
+      const current = () => generation === generationRef.current;
+      if (!vault || !unlockedRef.current || !current()) return;
       // The vault list with the records: a sync that changed one may change the other.
       const [vaultRows, encrypted] = await Promise.all([vault.getVaults(), vault.getAllLatest()]);
-      if (generation !== generationRef.current) return;
+      if (!current()) return;
       // The same list keeps its identity: every `useVaults` consumer would re-render on each sync.
       const nextVaults = decryptVaults(vaultRows);
-      setVaults((current) => (sameVaultInfos(current, nextVaults) ? current : nextVaults));
-      const activeIds = new Set<string>();
+      setVaults((known) => (sameVaultInfos(known, nextVaults) ? known : nextVaults));
 
-      const toDecrypt: LocalRecordVersion[] = [];
-      for (const record of encrypted) {
-        if (record.deleted_at) continue;
-
-        activeIds.add(record.recordId);
-        const fp = buildFingerprint(record);
-
-        if (fingerprintMapRef.current.get(record.recordId) !== fp) toDecrypt.push(record);
-      }
-
-      // Decrypt changed/new records. One that fails (wrong key, tampered) is left
-      // out and retried on the next run, instead of hiding every other record.
-      let changed = false;
-      if (toDecrypt.length > 0) {
-        const results = await timed(`decrypt ${toDecrypt.length} records`, () =>
-          Promise.allSettled(toDecrypt.map((row) => decryptRecordRow(row))),
-        );
-        if (generation !== generationRef.current) return;
-
-        let failed = 0;
-        results.forEach((result, i) => {
-          const encryptedRecord = toDecrypt[i]!;
-          if (result.status === "rejected") {
-            failed++;
-            return;
-          }
-          recordsMapRef.current.set(result.value.recordId, result.value);
-          fingerprintMapRef.current.set(
-            encryptedRecord.recordId,
-            buildFingerprint(encryptedRecord),
-          );
-          changed = true;
-        });
-        if (failed > 0) logError(`${failed} record(s) could not be decrypted and are hidden`);
-      }
-
-      for (const id of recordsMapRef.current.keys()) {
-        if (!activeIds.has(id)) {
-          recordsMapRef.current.delete(id);
-          fingerprintMapRef.current.delete(id);
-          changed = true;
-        }
-      }
-
-      if (changed) setRecords(Array.from(recordsMapRef.current.values()));
+      const cache = cacheRef.current;
+      const { toDecrypt, live } = cache.stale(encrypted);
+      const decrypted = await decryptInto(cache, toDecrypt, current);
+      if (decrypted === null) return;
+      const dropped = cache.keepOnly(live);
+      if (decrypted || dropped) setRecords(cache.values());
       bumpRevision();
       setReady(true);
     },
@@ -154,8 +175,7 @@ export function RecordsProvider({ children }: DecryptedRecordsProviderProps) {
   useEffect(() => {
     generationRef.current++;
     unlockedRef.current = vaultUnlocked;
-    recordsMapRef.current = new Map();
-    fingerprintMapRef.current = new Map();
+    cacheRef.current = new DecryptedRecordCache();
     setRecords(NO_RECORDS);
     setVaults([]);
     setReady(false);
@@ -165,6 +185,39 @@ export function RecordsProvider({ children }: DecryptedRecordsProviderProps) {
       if (vault) forgetPasswordRatings(vault);
     };
   }, [vaultUnlocked, vault, decryptAll, bumpRevision]);
+
+  const refreshRecord = useCallback(
+    async (id: string) => {
+      if (!vault || !unlockedRef.current) return;
+      const generation = generationRef.current;
+      const encrypted = await vault.getByRecordId(id);
+      if (generation !== generationRef.current) return;
+      const decrypted =
+        encrypted && !encrypted.deleted_at ? await decryptRecordRow(encrypted) : undefined;
+      if (generation !== generationRef.current) return;
+
+      if (encrypted && decrypted) cacheRef.current.set(encrypted, decrypted);
+      else cacheRef.current.delete(id);
+      setRecords(cacheRef.current.values());
+      bumpRevision();
+    },
+    [vault, bumpRevision],
+  );
+
+  return { records, ready, vaults, revision, decryptAll, refreshRecord };
+}
+
+type DecryptedRecordsProviderProps = {
+  children: ReactNode;
+};
+
+export function RecordsProvider({ children }: DecryptedRecordsProviderProps) {
+  const { vaultUnlocked } = useContext(SessionContext);
+  const { vault, syncManager } = useStore();
+  const { records, ready, vaults, revision, decryptAll, refreshRecord } = useDecryptedRecords(
+    vault,
+    vaultUnlocked,
+  );
 
   useEffect(() => {
     if (!vaultUnlocked || !syncManager) return;
@@ -177,32 +230,7 @@ export function RecordsProvider({ children }: DecryptedRecordsProviderProps) {
     latestDecryptAll.current = decryptAll;
   }, [decryptAll]);
   const reload = useCallback(() => latestDecryptAll.current(), []);
-
-  const refreshRecord = useCallback(
-    async (id: string) => {
-      if (!vault || !unlockedRef.current) return;
-      const generation = generationRef.current;
-      const encrypted = await vault.getByRecordId(id);
-      if (generation !== generationRef.current) return;
-      const decrypted =
-        encrypted && !encrypted.deleted_at ? await decryptRecordRow(encrypted) : undefined;
-      if (generation !== generationRef.current) return;
-
-      if (encrypted && decrypted) {
-        recordsMapRef.current.set(id, decrypted);
-        fingerprintMapRef.current.set(id, buildFingerprint(encrypted));
-      } else {
-        recordsMapRef.current.delete(id);
-        fingerprintMapRef.current.delete(id);
-      }
-
-      setRecords(Array.from(recordsMapRef.current.values()));
-      bumpRevision();
-    },
-    [vault, bumpRevision],
-  );
-
-  // Gated in render too: the render where the lock lands comes before the effect that clears the maps.
+  // Gated in render too: the render where the lock lands comes before the effect that drops the cache.
   const recordsById = useMemo(
     () => new Map(records.map((record) => [record.recordId, record])),
     [records],

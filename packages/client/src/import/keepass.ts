@@ -1,5 +1,10 @@
 import { fromBase64 } from "@repo/util";
-import { type ForeignImport, ForeignImportBuilder, isoDate } from "./foreign-import";
+import {
+  type ForeignImport,
+  ForeignImportBuilder,
+  type ForeignRecord,
+  isoDate,
+} from "./foreign-import";
 
 /* KeePass 2 / KeePassXC XML export (File → Export → KeePass XML): unencrypted. */
 
@@ -81,6 +86,35 @@ function passwordDates(entry: XmlElement, password: string) {
   };
 }
 
+const isCustomKey = (key: string) =>
+  !STANDARD_KEYS.has(key) && !TOTP_KEYS.has(key) && !key.startsWith("TimeOtp-");
+
+/** An entry as a login; `path` is its group's, tagged as one tag. */
+function entryRecord(entry: XmlElement, path: string[]): ForeignRecord {
+  const strings = entryStrings(entry);
+  const get = (key: string) => strings.get(key)?.value;
+  const password = get("Password") ?? "";
+  const { changedAt, previousPasswords } = passwordDates(entry, password);
+  const totpKey = [...strings.keys()].find((key) => TOTP_KEYS.has(key));
+  return {
+    type: "login",
+    title: get("Title"),
+    fields: { username: get("UserName"), password, totp: totpKey && get(totpKey) },
+    websites: [get("URL") ?? ""],
+    note: get("Notes"),
+    tags: [
+      ...(path.some(Boolean) ? [path.filter(Boolean).join("/")] : []),
+      ...(text(entry, "Tags") ?? "").split(/[;,]/),
+    ],
+    customFields: [...strings]
+      .filter(([key]) => isCustomKey(key))
+      .map(([key, { value, secret }]) => ({ title: key, value, secret })),
+    createdAt: keePassTime(text(child(entry, "Times"), "CreationTime")),
+    passwordChangedAt: changedAt,
+    leftBehind: { previousPasswords, attachments: kids(entry, "Binary").length },
+  };
+}
+
 export function isKeePassXml(file: string): boolean {
   return /<KeePassFile[\s>]/.test(file.slice(0, 4096));
 }
@@ -93,33 +127,7 @@ export function importKeePassXml(file: string, parseXml: ParseXml = domParseXml)
 
   const walk = (group: XmlElement, path: string[]) => {
     if (recycleBin && text(group, "UUID") === recycleBin) return;
-    for (const entry of kids(group, "Entry")) {
-      const strings = entryStrings(entry);
-      const get = (key: string) => strings.get(key)?.value;
-      const password = get("Password") ?? "";
-      const { changedAt, previousPasswords } = passwordDates(entry, password);
-      const totpKey = [...strings.keys()].find((key) => TOTP_KEYS.has(key));
-      builder.add({
-        type: "login",
-        title: get("Title"),
-        fields: { username: get("UserName"), password, totp: totpKey && get(totpKey) },
-        websites: [get("URL") ?? ""],
-        note: get("Notes"),
-        tags: [
-          ...(path.some(Boolean) ? [path.filter(Boolean).join("/")] : []),
-          ...(text(entry, "Tags") ?? "").split(/[;,]/),
-        ],
-        customFields: [...strings]
-          .filter(
-            ([key]) =>
-              !STANDARD_KEYS.has(key) && !TOTP_KEYS.has(key) && !key.startsWith("TimeOtp-"),
-          )
-          .map(([key, { value, secret }]) => ({ title: key, value, secret })),
-        createdAt: keePassTime(text(child(entry, "Times"), "CreationTime")),
-        passwordChangedAt: changedAt,
-        leftBehind: { previousPasswords, attachments: kids(entry, "Binary").length },
-      });
-    }
+    for (const entry of kids(group, "Entry")) builder.add(entryRecord(entry, path));
     for (const sub of kids(group, "Group")) walk(sub, [...path, text(sub, "Name") ?? ""]);
   };
 

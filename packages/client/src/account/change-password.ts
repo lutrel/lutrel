@@ -28,6 +28,17 @@ export class WrongPasswordError extends Error {
   override message = "WrongPasswordError";
 }
 
+/** What the user can act on when a password-gated change's fresh login fails (`freshLogin`). */
+export function freshLoginError(
+  e: unknown,
+): "wrong_password" | "throttled" | "second_factor" | undefined {
+  if (e instanceof WrongPasswordError) return "wrong_password";
+  if (e instanceof LoginThrottledError) return "throttled";
+  if (e instanceof SecondFactorCancelledError || e instanceof SecondFactorExpiredError)
+    return "second_factor";
+  return undefined;
+}
+
 /** The server couldn't be reached or refused the change; nothing changed on it. */
 export class PasswordChangeFailedError extends Error {
   override message = "PasswordChangeFailedError";

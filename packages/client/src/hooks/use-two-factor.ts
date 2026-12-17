@@ -4,13 +4,8 @@ import { logError } from "@repo/util";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { TRPCClientError } from "@trpc/client";
 import { useCallback, useContext, useState } from "react";
-import { freshLogin, WrongPasswordError } from "../account/change-password";
-import {
-  LoginThrottledError,
-  SecondFactorCancelledError,
-  SecondFactorExpiredError,
-  type SecondFactorPrompt,
-} from "../login";
+import { freshLogin, freshLoginError } from "../account/change-password";
+import type { SecondFactorPrompt } from "../login";
 import { useSecondFactorPrompt } from "../providers/SecondFactorPromptProvider";
 import { SessionContext } from "../providers/SessionProvider";
 import { useStore } from "../providers/StoreProvider";
@@ -143,15 +138,18 @@ export function useTwoFactor(onSecondFactor?: SecondFactorPrompt) {
 }
 
 function toError(e: unknown): TwoFactorError {
-  if (e instanceof WrongPasswordError) return "wrong_password";
-  if (e instanceof LoginThrottledError || isThrottled(e)) return "throttled";
-  if (e instanceof SecondFactorCancelledError || e instanceof SecondFactorExpiredError)
-    return "second_factor";
-  if (e instanceof TRPCClientError && isServerAnswer(e)) {
-    // confirmTotp: a wrong code, or the pending secret (or the fresh login) ran out.
-    if (e.data?.code === "BAD_REQUEST") return "wrong_code";
-    if (e.data?.code === "NOT_FOUND" || e.data?.code === "FORBIDDEN") return "expired";
-  }
+  if (isThrottled(e)) return "throttled";
+  const known = freshLoginError(e) ?? serverAnswerError(e);
+  if (known) return known;
   if (!(e instanceof TwoFactorFailedError)) logError("Two-factor change failed", e);
   return "failed";
+}
+
+/** confirmTotp: a wrong code, or the pending secret (or the fresh login) ran out. */
+function serverAnswerError(e: unknown): TwoFactorError | undefined {
+  if (!(e instanceof TRPCClientError) || !isServerAnswer(e)) return undefined;
+  const code = e.data?.code;
+  if (code === "BAD_REQUEST") return "wrong_code";
+  if (code === "NOT_FOUND" || code === "FORBIDDEN") return "expired";
+  return undefined;
 }

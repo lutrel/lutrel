@@ -161,44 +161,63 @@ export function addressLines(record: IdentityRecord): string[] {
   return [record.street, cityLine, record.country].filter((line): line is string => !!line);
 }
 
+type DetailDisplay = Partial<DetailFieldSpec>;
+
+function cardNumberDisplay(field: FieldSpec): DetailDisplay {
+  const number = field.copyValue ?? field.value;
+  const brand = detectCardBrand(number ?? "");
+  return {
+    mono: true,
+    maskedValue: maskedCardNumber(number),
+    badge: brand && CARD_BRAND_LABELS[brand],
+  };
+}
+
+/** How the detail shows a field, by the kind of its form input. */
+const FORM_KIND_DISPLAY: Partial<
+  Record<FormFieldSpec["kind"], (field: FieldSpec, form: FormFieldSpec, now: Date) => DetailDisplay>
+> = {
+  multiline: () => ({ block: "code" }),
+  secretMultiline: (_, form) => (form.mask === "blur" ? { block: "blur" } : {}),
+  cardNumber: cardNumberDisplay,
+  cardExpiry: (field, _, now) => ({ mono: true, status: cardExpiryStatus(field.value, now) }),
+};
+
+function birthDateFieldDisplay(field: FieldSpec, now: Date): DetailDisplay {
+  const birth = birthDateDisplay(field.value, now);
+  return birth ? { value: birth.date, copyValue: field.value, hint: birth.age } : {};
+}
+
+function apiSecretDisplay(secret: string): DetailDisplay {
+  const prefix = apiSecretPrefix(secret);
+  return {
+    maskedValue: prefix && `${prefix}••••••••••••`,
+    hint: counted(textStats(secret).characters, "character", "characters"),
+  };
+}
+
+/** How the detail shows a field of one record type. */
+function recordTypeDisplay(field: FieldSpec, record: RecordData, now: Date): DetailDisplay {
+  if (record.type === "identity" && field.key === "birthDate")
+    return birthDateFieldDisplay(field, now);
+  if (record.type === "api_key" && field.key === "secret" && field.value)
+    return apiSecretDisplay(field.value);
+  return {};
+}
+
 function detailField(
   field: FieldSpec,
   form: FormFieldSpec | undefined,
   record: RecordData,
   now: Date,
 ): DetailFieldSpec {
-  const spec: DetailFieldSpec = { ...field, mono: form?.mono, phoneShare: !!form?.phoneShare };
-
-  switch (form?.kind) {
-    case "multiline":
-      spec.block = "code";
-      break;
-    case "secretMultiline":
-      if (form.mask === "blur") spec.block = "blur";
-      break;
-    case "cardNumber": {
-      spec.mono = true;
-      spec.maskedValue = maskedCardNumber(field.copyValue ?? field.value);
-      const brand = detectCardBrand(field.copyValue ?? field.value ?? "");
-      spec.badge = brand && CARD_BRAND_LABELS[brand];
-      break;
-    }
-    case "cardExpiry":
-      spec.mono = true;
-      spec.status = cardExpiryStatus(field.value, now);
-      break;
-  }
-
-  if (record.type === "identity" && field.key === "birthDate") {
-    const birth = birthDateDisplay(field.value, now);
-    if (birth) Object.assign(spec, { value: birth.date, copyValue: field.value, hint: birth.age });
-  }
-  if (record.type === "api_key" && field.key === "secret" && field.value) {
-    const prefix = apiSecretPrefix(field.value);
-    spec.maskedValue = prefix && `${prefix}••••••••••••`;
-    spec.hint = counted(textStats(field.value).characters, "character", "characters");
-  }
-  return spec;
+  return {
+    ...field,
+    mono: form?.mono,
+    phoneShare: !!form?.phoneShare,
+    ...(form && FORM_KIND_DISPLAY[form.kind]?.(field, form, now)),
+    ...recordTypeDisplay(field, record, now),
+  };
 }
 
 /** Two to a row: the fields of a type without inputs (`fixedFields`), which has no form rows to follow. */

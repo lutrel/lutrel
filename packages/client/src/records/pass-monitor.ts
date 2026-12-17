@@ -73,6 +73,14 @@ export function findReusedPasswords(records: readonly DecryptedRecord[]): Monito
   return toGroups(byPassword.values());
 }
 
+/** A login's username with each host it's for; none without a username. */
+function loginAccounts(record: DecryptedRecord): string[] {
+  if (!isRecordType(record, "login")) return [];
+  const username = normalize(loginAccountName(record) ?? "");
+  if (!username) return [];
+  return [...new Set(loginHosts(record))].map((host) => `${username}\n${host}`);
+}
+
 /**
  * Logins for the same account: the same username, or email without one (case and
  * spacing aside), on a shared website host. Logins chain into one group through any
@@ -91,11 +99,7 @@ export function findDuplicateLogins(records: readonly DecryptedRecord[]): Monito
   const firstByAccount = new Map<string, string>();
   const linked = new Set<string>();
   for (const record of records) {
-    if (!isRecordType(record, "login")) continue;
-    const username = normalize(loginAccountName(record) ?? "");
-    if (!username) continue;
-    for (const host of new Set(loginHosts(record))) {
-      const account = `${username}\n${host}`;
+    for (const account of loginAccounts(record)) {
       const first = firstByAccount.get(account);
       if (first === undefined) firstByAccount.set(account, record.recordId);
       else {

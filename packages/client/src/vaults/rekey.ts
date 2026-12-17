@@ -104,35 +104,56 @@ async function reencryptRotatedVaults(vault: Vault): Promise<boolean> {
     }
     if (keyVersion < target || !hasCurrentKey(vaultId, keyVersion)) continue;
 
-    const stale = (await vault.getAllLatest(vaultId)).filter((r) => r.keyVersion < keyVersion);
-    const changes: (RecordCiphertext & { headVersion: number })[] = [];
-    let waiting = false;
-    for (const row of stale) {
-      const ciphertext = reencrypt(row);
-      // An unreadable record stays as it is: no retry would open it.
-      if (ciphertext === "unreadable") continue;
-      if (ciphertext === "later") {
-        waiting = true;
-        continue;
-      }
-      changes.push({
-        recordId: row.recordId,
-        vaultId,
-        ...ciphertext,
-        // Not an edit: the record keeps its edit time (a merge compares it, D5).
-        clientUpdatedAt: row.clientUpdatedAt,
-        // Edited meanwhile: that edit is under the new key already, and stays on top.
-        headVersion: row.version,
-      });
-    }
-    for (let i = 0; i < changes.length; i += REKEY_BATCH_SIZE) {
-      const written = await vault.writeReencryptedVersions(changes.slice(i, i + REKEY_BATCH_SIZE));
-      wrote ||= written > 0;
-    }
+    const { written, waiting } = await reencryptVault(vault, vaultId, keyVersion);
+    wrote ||= written;
     // A record that can't be re-encrypted yet keeps the rotation open for the next try.
     if (!waiting) await vault.clearRekeyTarget(vaultId, target);
   }
   return wrote;
+}
+
+/** A vault's records under an older key than `keyVersion`, written anew under it. */
+async function reencryptVault(
+  vault: Vault,
+  vaultId: string,
+  keyVersion: number,
+): Promise<{ written: boolean; waiting: boolean }> {
+  const stale = (await vault.getAllLatest(vaultId)).filter((r) => r.keyVersion < keyVersion);
+  const { changes, waiting } = reencryptedVersions(stale, vaultId);
+  let written = false;
+  for (let i = 0; i < changes.length; i += REKEY_BATCH_SIZE) {
+    const count = await vault.writeReencryptedVersions(changes.slice(i, i + REKEY_BATCH_SIZE));
+    written ||= count > 0;
+  }
+  return { written, waiting };
+}
+
+/** `waiting`: a record whose key isn't loaded yet. */
+function reencryptedVersions(
+  stale: readonly LocalRecordVersion[],
+  vaultId: string,
+): { changes: (RecordCiphertext & { headVersion: number })[]; waiting: boolean } {
+  const changes: (RecordCiphertext & { headVersion: number })[] = [];
+  let waiting = false;
+  for (const row of stale) {
+    const ciphertext = reencrypt(row);
+    // An unreadable record stays as it is: no retry would open it.
+    if (ciphertext === "unreadable") continue;
+    if (ciphertext === "later") {
+      waiting = true;
+      continue;
+    }
+    changes.push({
+      recordId: row.recordId,
+      vaultId,
+      ...ciphertext,
+      // Not an edit: the record keeps its edit time (a merge compares it, D5).
+      clientUpdatedAt: row.clientUpdatedAt,
+      // Edited meanwhile: that edit is under the new key already, and stays on top.
+      headVersion: row.version,
+    });
+  }
+  return { changes, waiting };
 }
 
 function hasCurrentKey(vaultId: string, keyVersion: number): boolean {

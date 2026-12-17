@@ -173,6 +173,14 @@ type SyncManagerOptions = {
   sealer?: RecordSealer;
 };
 
+/** A purge of a record the server never got (its create never arrived). */
+function purgeOfUnknown(
+  change: PendingChange,
+  result: Extract<PushResult, { status: "rejected" }>,
+): boolean {
+  return result.reason === "not_found" && change.record.tombstoneKind === "purged";
+}
+
 /**
  * A record's pending changes always go in one batch, which the server applies all or nothing; the
  * round, retries and parking: see docs/architecture/vaults-and-sync.md (ADR 0001 D8).
@@ -369,48 +377,59 @@ export class SyncManager {
       if (!pushed) pushed = await this.pushOutbox();
       // A held-back vault waits for its key (the sharing tasks below): retried.
       done = pushed && !this.pullHeldBack;
-
-      this.allowedVaultLoss = [];
-      this.notify(vaultsChanged);
-      this.setStatus({
-        phase: this.enabled ? "idle" : "offline",
-        error: null,
-        lastSyncedAt: Date.now(),
-        paused: false,
-        vaultsMissing: [],
-        vaultListRejected: false,
-      });
-      await this.runSharingTasks();
-      this.setStatus({
-        rotationsPending: sameList(
-          [...new Set([...this.sharingRotationsPending, ...this.reencryptPending])],
-          this.status.rotationsPending,
-        ),
-      });
+      await this.finishRound(vaultsChanged);
       return true;
     } catch (error) {
       paused = this.isPaused(error);
-      const refused =
-        error instanceof VaultsMissingError || error instanceof VaultListRejectedError;
-      const offline = !this.enabled || paused || (!refused && this.isOffline(error));
-      this.setStatus({
-        phase: offline ? "offline" : "error",
-        error: offline ? null : errorMessage(error),
-        paused,
-        vaultsMissing: error instanceof VaultsMissingError ? error.vaultIds : [],
-        vaultListRejected: error instanceof VaultListRejectedError,
-      });
+      this.setStatus(this.failedRoundStatus(error, paused));
       return false;
     } finally {
-      this.syncing = false;
-      await this.refreshCounts();
-      if (done || paused) this.clearRetry();
-      else this.scheduleRetry();
-      // Not once disabled: locked or offline meanwhile, its pushes could only fail.
-      if (this.rerun) {
-        this.rerun = false;
-        if (this.enabled) void this.sync();
-      }
+      await this.endRound(done || paused);
+    }
+  }
+
+  private async finishRound(vaultsChanged: boolean): Promise<void> {
+    this.allowedVaultLoss = [];
+    this.notify(vaultsChanged);
+    this.setStatus({
+      phase: this.enabled ? "idle" : "offline",
+      error: null,
+      lastSyncedAt: Date.now(),
+      paused: false,
+      vaultsMissing: [],
+      vaultListRejected: false,
+    });
+    await this.runSharingTasks();
+    this.setStatus({
+      rotationsPending: sameList(
+        [...new Set([...this.sharingRotationsPending, ...this.reencryptPending])],
+        this.status.rotationsPending,
+      ),
+    });
+  }
+
+  private failedRoundStatus(error: unknown, paused: boolean): Partial<SyncStatus> {
+    const refused = error instanceof VaultsMissingError || error instanceof VaultListRejectedError;
+    const offline = !this.enabled || paused || (!refused && this.isOffline(error));
+    return {
+      phase: offline ? "offline" : "error",
+      error: offline ? null : errorMessage(error),
+      paused,
+      vaultsMissing: error instanceof VaultsMissingError ? error.vaultIds : [],
+      vaultListRejected: error instanceof VaultListRejectedError,
+    };
+  }
+
+  /** `settled`: nothing is left to retry (or the round waits for the email's verification). */
+  private async endRound(settled: boolean): Promise<void> {
+    this.syncing = false;
+    await this.refreshCounts();
+    if (settled) this.clearRetry();
+    else this.scheduleRetry();
+    // Not once disabled: locked or offline meanwhile, its pushes could only fail.
+    if (this.rerun) {
+      this.rerun = false;
+      if (this.enabled) void this.sync();
     }
   }
 
@@ -573,65 +592,90 @@ export class SyncManager {
     try {
       results = await this.push!(changes);
     } catch (error) {
-      if (this.stopsRound(error)) throw error;
-      const chains = [...groupChains(batch).values()];
-      if (chains.length > 1) {
-        const half = Math.ceil(chains.length / 2);
-        await this.pushBatch(chains.slice(0, half).flat(), failed, sealed);
-        await this.pushBatch(chains.slice(half).flat(), failed, sealed);
-        return;
-      }
-      for (const change of batch) await this.fail(change, errorMessage(error));
-      failed.add(batch[0]!.record.recordId);
+      await this.batchRefused(batch, error, failed, sealed);
       return;
     }
 
     const byId = new Map(results.map((result) => [result.clientChangeId, result]));
     for (const change of batch) {
       const result = byId.get(change.changeId);
-      if (result?.status === "applied") {
-        // The server has it: a failed local ack must not count as a failed
-        // push. It ends the sync instead; the retry gets the stored version.
-        // A copy that isn't the change (forged, another record's, other
-        // content) is a failed push: counted, so it is parked in the end.
-        const accepted =
-          this.answers(change, sealed.get(change.changeId)!, result.record) &&
-          (await this.store.ackPendingChange(change.changeId, result.record, {
-            isSealed: (row) => this.sealer.isSealedRow(row),
-          }));
-        if (!accepted) {
-          failed.add(change.record.recordId);
-          await this.fail(change, "the server's copy isn't this change");
-        }
-        continue;
-      }
-      if (
-        result?.status === "rejected" &&
-        result.reason === "not_found" &&
-        change.record.tombstoneKind === "purged"
-      ) {
-        // A purge of a record the server never got (its create never arrived): done.
-        await this.store.ackPendingChange(change.changeId, null);
-        continue;
-      }
-      failed.add(change.record.recordId);
-      if (result?.status === "rejected" && result.reason === "key_version") {
-        // Sealed under a key the vault rotated away from: the next push seals it
-        // under the one the pull brings. Counted, in case it never does.
-        await this.fail(change, failureMessage(result));
-      } else if (result?.status === "rejected") {
-        // Not found, forbidden (e.g. access revoked) or over quota: retrying won't help on its own.
-        if (result.reason === "quota") this.setStatus({ storageFull: true });
-        await this.store.parkPendingChange(change.changeId, failureMessage(result));
-      } else if (result?.status === "stale") {
-        // Another device wrote first: the pull merges it, so it never counts.
-        await this.store.failPendingChange(change.changeId, failureMessage(result), {
-          count: false,
-        });
-      } else {
-        await this.fail(change, failureMessage(result));
-      }
+      if (result?.status === "applied") await this.applied(change, result, failed, sealed);
+      else await this.notApplied(change, result, failed);
     }
+  }
+
+  /** The server refused the whole batch: split by record chain, down to the one it refuses. */
+  private async batchRefused(
+    batch: PendingChange[],
+    error: unknown,
+    failed: Set<string>,
+    sealed: Map<string, PushChange>,
+  ): Promise<void> {
+    if (this.stopsRound(error)) throw error;
+    const chains = [...groupChains(batch).values()];
+    if (chains.length > 1) {
+      const half = Math.ceil(chains.length / 2);
+      await this.pushBatch(chains.slice(0, half).flat(), failed, sealed);
+      await this.pushBatch(chains.slice(half).flat(), failed, sealed);
+      return;
+    }
+    for (const change of batch) await this.fail(change, errorMessage(error));
+    failed.add(batch[0]!.record.recordId);
+  }
+
+  /**
+   * The server has it: a failed local ack must not count as a failed push. It ends the sync
+   * instead; the retry gets the stored version. A copy that isn't the change (forged, another
+   * record's, other content) is a failed push: counted, so it is parked in the end.
+   */
+  private async applied(
+    change: PendingChange,
+    result: Extract<PushResult, { status: "applied" }>,
+    failed: Set<string>,
+    sealed: Map<string, PushChange>,
+  ): Promise<void> {
+    const accepted =
+      this.answers(change, sealed.get(change.changeId)!, result.record) &&
+      (await this.store.ackPendingChange(change.changeId, result.record, {
+        isSealed: (row) => this.sealer.isSealedRow(row),
+      }));
+    if (accepted) return;
+    failed.add(change.record.recordId);
+    await this.fail(change, "the server's copy isn't this change");
+  }
+
+  private async notApplied(
+    change: PendingChange,
+    result: Exclude<PushResult, { status: "applied" }> | undefined,
+    failed: Set<string>,
+  ): Promise<void> {
+    if (result?.status === "rejected" && purgeOfUnknown(change, result)) {
+      await this.store.ackPendingChange(change.changeId, null);
+      return;
+    }
+    failed.add(change.record.recordId);
+    if (result?.status === "rejected") await this.rejected(change, result);
+    else if (result?.status === "stale") {
+      // Another device wrote first: the pull merges it, so it never counts.
+      await this.store.failPendingChange(change.changeId, failureMessage(result), {
+        count: false,
+      });
+    } else await this.fail(change, failureMessage(result));
+  }
+
+  private async rejected(
+    change: PendingChange,
+    result: Extract<PushResult, { status: "rejected" }>,
+  ): Promise<void> {
+    if (result.reason === "key_version") {
+      // Sealed under a key the vault rotated away from: the next push seals it
+      // under the one the pull brings. Counted, in case it never does.
+      await this.fail(change, failureMessage(result));
+      return;
+    }
+    // Not found, forbidden (e.g. access revoked) or over quota: retrying won't help on its own.
+    if (result.reason === "quota") this.setStatus({ storageFull: true });
+    await this.store.parkPendingChange(change.changeId, failureMessage(result));
   }
 
   /**
@@ -747,7 +791,6 @@ export class SyncManager {
   }
 
   /** Start periodic background sync. */
-  // fallow-ignore-next-line unused-class-member -- StoreProvider calls it on a nullable SyncManager
   startPeriodicSync(intervalMs = 60_000): void {
     this.stopPeriodicSync();
     this.syncInterval = setInterval(() => {

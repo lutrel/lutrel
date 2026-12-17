@@ -1,21 +1,16 @@
 import { deriveOpaquePassword, wipe } from "@repo/crypto";
 import type { AccountKeyMaterial, PasswordKeySchema } from "@repo/schema";
-import { secretsStore } from "@repo/store";
+import { type LocalProfile, secretsStore } from "@repo/store";
 import { logError } from "@repo/util";
 import { useCallback, useContext, useState } from "react";
 import {
   changeAccountPassword,
   changeLocalPassword,
+  freshLoginError,
   PasswordChangeFailedError,
   PasswordChangeUnconfirmedError,
-  WrongPasswordError,
 } from "../account/change-password";
-import {
-  LoginThrottledError,
-  SecondFactorCancelledError,
-  SecondFactorExpiredError,
-  type SecondFactorPrompt,
-} from "../login";
+import type { SecondFactorPrompt } from "../login";
 import { useSecondFactorPrompt } from "../providers/SecondFactorPromptProvider";
 import { SessionContext } from "../providers/SessionProvider";
 import { type ActiveProfile, useStore } from "../providers/StoreProvider";
@@ -53,6 +48,19 @@ export const CHANGE_PASSWORD_ERROR_MESSAGES: Record<ChangePasswordError, string>
     "The server didn't confirm the change. Sign in with your new password next time; if that doesn't work, your current password still does.",
 };
 
+type ChangeTarget = {
+  active: ActiveProfile;
+  profile: LocalProfile;
+  material: AccountKeyMaterial;
+};
+
+/** The active profile with what a password change needs, while its vault is unlocked. */
+function unlockedTarget(active: ActiveProfile | null): ChangeTarget | undefined {
+  if (!active?.profile || !active.accountKeyMaterial || !secretsStore.isVaultUnlocked)
+    return undefined;
+  return { active, profile: active.profile, material: active.accountKeyMaterial };
+}
+
 /**
  * Only the account key wrap changes, in both modes; a linked profile needs `online`. See
  * docs/architecture/auth.md (Password change). `onSecondFactor` defaults to `SecondFactorPromptProvider`.
@@ -87,45 +95,65 @@ export function useChangePassword(onSecondFactor?: SecondFactorPrompt) {
     currentPassword: string,
     newPassword: string,
   ): Promise<ChangePasswordError | undefined> {
-    const active = store.current();
-    const profile = active?.profile;
-    const material = active?.accountKeyMaterial;
-    if (!active || !profile || !material || !secretsStore.isVaultUnlocked) return "failed";
-    if (profile.mode === "linked" && (blocked || !secretsStore.hasServerSession)) return "offline";
+    const target = unlockedTarget(store.current());
+    if (!target) return "failed";
+    if (target.profile.mode === "linked" && (blocked || !secretsStore.hasServerSession))
+      return "offline";
 
     let changed: AccountKeyMaterial;
     try {
-      changed =
-        profile.mode === "local"
-          ? await changeLocalPassword(material, currentPassword, newPassword)
-          : await changeAccountPassword(
-              trpc,
-              attachServer,
-              profile,
-              material,
-              currentPassword,
-              newPassword,
-              prompt,
-              () => persistSession(active.entry.profileId, { withoutServer: true }),
-            );
+      changed = await changedKeyMaterial(target, currentPassword, newPassword);
     } catch (e) {
-      if (e instanceof PasswordChangeUnconfirmedError && profile.mode === "linked")
-        return await confirmChange(active, profile.email, currentPassword, newPassword, e.material);
-      // Refused: the attached session still works; the persisted login went out without it before
-      // the fresh login, as on every linked change.
-      if (profile.mode === "linked") {
-        // The fresh login ended the session but attaching its own one failed.
-        if (!secretsStore.hasServerSession) detachServer();
-        await persistSession(active.entry.profileId);
-      }
-      if (e instanceof WrongPasswordError) return "wrong_password";
-      if (e instanceof LoginThrottledError) return "throttled";
-      if (e instanceof SecondFactorCancelledError || e instanceof SecondFactorExpiredError)
-        return "second_factor";
-      if (!(e instanceof PasswordChangeFailedError)) logError("Password change failed", e);
-      return "failed";
+      return await changeFailed(e, target, currentPassword, newPassword);
     }
+    return await storeChange(target, changed, newPassword);
+  }
 
+  function changedKeyMaterial(
+    { active, profile, material }: ChangeTarget,
+    currentPassword: string,
+    newPassword: string,
+  ): Promise<AccountKeyMaterial> {
+    if (profile.mode === "local")
+      return changeLocalPassword(material, currentPassword, newPassword);
+    return changeAccountPassword(
+      trpc,
+      attachServer,
+      profile,
+      material,
+      currentPassword,
+      newPassword,
+      prompt,
+      () => persistSession(active.entry.profileId, { withoutServer: true }),
+    );
+  }
+
+  async function changeFailed(
+    e: unknown,
+    { active, profile }: ChangeTarget,
+    currentPassword: string,
+    newPassword: string,
+  ): Promise<ChangePasswordError | undefined> {
+    if (e instanceof PasswordChangeUnconfirmedError && profile.mode === "linked")
+      return await confirmChange(active, profile.email, currentPassword, newPassword, e.material);
+    // Refused: the attached session still works; the persisted login went out without it before
+    // the fresh login, as on every linked change.
+    if (profile.mode === "linked") {
+      // The fresh login ended the session but attaching its own one failed.
+      if (!secretsStore.hasServerSession) detachServer();
+      await persistSession(active.entry.profileId);
+    }
+    const loginError = freshLoginError(e);
+    if (loginError) return loginError;
+    if (!(e instanceof PasswordChangeFailedError)) logError("Password change failed", e);
+    return "failed";
+  }
+
+  async function storeChange(
+    { active, profile }: ChangeTarget,
+    changed: AccountKeyMaterial,
+    newPassword: string,
+  ): Promise<ChangePasswordError | undefined> {
     try {
       await store.saveAccount(active.entry.profileId, changed, await active.vault.getVaults());
     } catch (e) {

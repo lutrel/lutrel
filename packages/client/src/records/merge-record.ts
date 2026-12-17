@@ -48,18 +48,26 @@ export function mergeRecord(
   const merged: Record<string, unknown> = { type: base.type };
   for (const key of fieldKeys(localHead.data, remoteHead.data, base)) {
     if (key === PASSWORD_DATE) continue;
-    const [b, l, r] = [baseFields[key], localFields[key], remoteFields[key]];
-    let value: unknown;
-    if (key === TAGS) value = mergeTags(b, l, r);
-    else if (sameValue(r, b) || sameValue(l, r)) value = l;
-    else if (sameValue(l, b)) value = r;
-    else value = isLater(localTimes.get(key), remoteTimes.get(key)) ? l : r;
-
+    const value = mergeField(key, [baseFields[key], localFields[key], remoteFields[key]], () =>
+      isLater(localTimes.get(key), remoteTimes.get(key)),
+    );
     if (value !== undefined) merged[key] = value;
   }
   const passwordDate = mergedPasswordDate(merged.password, [baseFields, localFields, remoteFields]);
   if (passwordDate !== undefined) merged[PASSWORD_DATE] = passwordDate;
   return { data: merged as RecordData, deleted };
+}
+
+/** One field three ways: the side that changed it wins, the later edit when both did. */
+function mergeField(
+  key: string,
+  [b, l, r]: [base: unknown, local: unknown, remote: unknown],
+  localIsLater: () => boolean,
+): unknown {
+  if (key === TAGS) return mergeTags(b, l, r);
+  if (sameValue(r, b) || sameValue(l, r)) return l;
+  if (sameValue(l, b)) return r;
+  return localIsLater() ? l : r;
 }
 
 /** The latest `passwordChangedAt` among the versions holding the merged password. */

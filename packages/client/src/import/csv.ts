@@ -7,35 +7,50 @@ export function parseCsv(text: string): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
   let cell = "";
-  let quoted = false;
 
-  const endRow = () => {
+  const endCell = () => {
     row.push(cell);
-    if (row.length > 1 || row[0] !== "") rows.push(row);
-    row = [];
     cell = "";
   };
+  const endRow = () => {
+    endCell();
+    if (row.length > 1 || row[0] !== "") rows.push(row);
+    row = [];
+  };
 
-  for (let i = 0; i < input.length; i++) {
+  let i = 0;
+  while (i < input.length) {
     const char = input[i];
-    if (quoted) {
-      if (char !== '"') cell += char;
-      else if (input[i + 1] === '"') {
-        cell += '"';
-        i++;
-      } else quoted = false;
-    } else if (char === '"') quoted = true;
-    else if (char === ",") {
-      row.push(cell);
-      cell = "";
-    } else if (char === "\n") endRow();
+    if (char === '"') {
+      const [value, end] = quotedText(input, i + 1);
+      cell += value;
+      i = end;
+      continue;
+    }
+    i++;
+    if (char === ",") endCell();
+    else if (char === "\n") endRow();
     else if (char === "\r") {
-      if (input[i + 1] === "\n") i++;
+      if (input[i] === "\n") i++;
       endRow();
     } else cell += char;
   }
   if (cell !== "" || row.length > 0) endRow();
   return rows;
+}
+
+/** The text of a quoted part from `start` (after its opening quote) and where it ends; `""` is a quote. */
+function quotedText(input: string, start: number): [value: string, end: number] {
+  let value = "";
+  let at = start;
+  for (;;) {
+    const quote = input.indexOf('"', at);
+    if (quote === -1) return [value + input.slice(at), input.length];
+    value += input.slice(at, quote);
+    if (input[quote + 1] !== '"') return [value, quote + 1];
+    value += '"';
+    at = quote + 2;
+  }
 }
 
 /** Rows as objects keyed by the header row, header names lowercased. */

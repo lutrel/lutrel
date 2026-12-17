@@ -45,6 +45,14 @@ export type PassMonitor = {
 
 const CHUNK_SIZE = 20;
 
+const NO_CHEAP_FINDINGS = {
+  monitored: null,
+  reused: null,
+  duplicates: null,
+  old: null,
+  insecure: null,
+} as const;
+
 const versionKey = (record: DecryptedRecord) =>
   `${record.recordId}|${record.version}|${record.clientUpdatedAt}`;
 
@@ -134,13 +142,9 @@ export function usePassMonitor(): PassMonitor {
 
   return useMemo(
     () => ({
-      monitored: cheap?.monitored ?? null,
+      ...(cheap ?? NO_CHEAP_FINDINGS),
       weak,
       weakFailed,
-      reused: cheap?.reused ?? null,
-      duplicates: cheap?.duplicates ?? null,
-      old: cheap?.old ?? null,
-      insecure: cheap?.insecure ?? null,
       missingTwoFactor,
       twoFactorFailed,
     }),

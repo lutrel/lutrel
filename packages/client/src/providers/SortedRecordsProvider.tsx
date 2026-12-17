@@ -139,25 +139,18 @@ function getMonday(d: Date): Date {
   return date;
 }
 
+const sameMonth = (a: Date, b: Date) =>
+  a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth();
+const sameDay = (a: Date, b: Date) => sameMonth(a, b) && a.getDate() === b.getDate();
+
 function getDateBucket(ts: string | null, now: Date): (typeof BUCKET_ORDER)[number] {
   if (!ts) return "Older";
   const then = new Date(ts);
-
-  if (
-    now.getFullYear() === then.getFullYear() &&
-    now.getMonth() === then.getMonth() &&
-    now.getDate() === then.getDate()
-  )
-    return "Today";
+  if (sameDay(now, then)) return "Today";
 
   const yesterday = new Date(now);
   yesterday.setDate(yesterday.getDate() - 1);
-  if (
-    yesterday.getFullYear() === then.getFullYear() &&
-    yesterday.getMonth() === then.getMonth() &&
-    yesterday.getDate() === then.getDate()
-  )
-    return "Yesterday";
+  if (sameDay(yesterday, then)) return "Yesterday";
 
   const thenDay = new Date(then.getFullYear(), then.getMonth(), then.getDate());
   const mondayThisWeek = getMonday(now);
@@ -167,12 +160,8 @@ function getDateBucket(ts: string | null, now: Date): (typeof BUCKET_ORDER)[numb
   if (thenDay >= mondayThisWeek) return "This week";
   if (thenDay >= mondayLastWeek) return "Last week";
 
-  if (now.getFullYear() === then.getFullYear() && now.getMonth() === then.getMonth())
-    return "This month";
-
-  const lastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-  if (lastMonth.getFullYear() === then.getFullYear() && lastMonth.getMonth() === then.getMonth())
-    return "Last month";
+  if (sameMonth(now, then)) return "This month";
+  if (sameMonth(new Date(now.getFullYear(), now.getMonth() - 1, 1), then)) return "Last month";
 
   return "Older";
 }
@@ -201,50 +190,48 @@ function groupRecords(
   return [{ label: FAVORITES_LABEL, records: favorites }, ...rest];
 }
 
-function groupBySort(sortedRecords: DecryptedRecord[], sort: SortOption): RecordGroup[] {
-  if (sort === "alphabetical") {
-    const letterMap = new Map<string | null, DecryptedRecord[]>();
-
-    for (const record of sortedRecords) {
-      const first = record.title.charAt(0).toUpperCase();
-      const key = /^[A-Z]$/.test(first) ? first : null;
-      const list = letterMap.get(key);
-      if (list) list.push(record);
-      else letterMap.set(key, [record]);
-    }
-
-    const groups: RecordGroup[] = [];
-    // Non-letter group first (no label)
-    const misc = letterMap.get(null);
-    if (misc) groups.push({ label: null, records: misc });
-    // Letter groups in alphabetical order
-    for (const [key, records] of letterMap) {
-      if (key !== null) groups.push({ label: key, records });
-    }
-    return groups;
-  }
-
-  const bucketMap = new Map<string, DecryptedRecord[]>();
-  const now = new Date();
-
-  for (const record of sortedRecords) {
-    const bucket = getDateBucket(
-      sort === "most-recent" ? record.clientUpdatedAt : createdAt(record),
-      now,
-    );
-    const list = bucketMap.get(bucket);
+function groupBy<K>(records: DecryptedRecord[], keyOf: (record: DecryptedRecord) => K) {
+  const groups = new Map<K, DecryptedRecord[]>();
+  for (const record of records) {
+    const key = keyOf(record);
+    const list = groups.get(key);
     if (list) list.push(record);
-    else bucketMap.set(bucket, [record]);
+    else groups.set(key, [record]);
   }
+  return groups;
+}
 
+function groupByLetter(sortedRecords: DecryptedRecord[]): RecordGroup[] {
+  const letterMap = groupBy(sortedRecords, (record) => {
+    const first = record.title.charAt(0).toUpperCase();
+    return /^[A-Z]$/.test(first) ? first : null;
+  });
+  // The non-letter group first (no label), then the letters in alphabetical order.
+  const misc = letterMap.get(null);
+  return [
+    ...(misc ? [{ label: null, records: misc }] : []),
+    ...[...letterMap]
+      .filter(([key]) => key !== null)
+      .map(([label, records]) => ({ label, records })),
+  ];
+}
+
+function groupByDate(sortedRecords: DecryptedRecord[], sort: SortOption): RecordGroup[] {
+  const now = new Date();
+  const bucketMap = groupBy(sortedRecords, (record) =>
+    getDateBucket(sort === "most-recent" ? record.clientUpdatedAt : createdAt(record), now),
+  );
   const order = sort === "oldest" ? [...BUCKET_ORDER].reverse() : BUCKET_ORDER;
-
   return order
     .filter((b) => bucketMap.has(b))
     .map((b) => ({
       label: b,
       records: bucketMap.get(b)!,
     }));
+}
+
+function groupBySort(sortedRecords: DecryptedRecord[], sort: SortOption): RecordGroup[] {
+  return sort === "alphabetical" ? groupByLetter(sortedRecords) : groupByDate(sortedRecords, sort);
 }
 
 /**
@@ -583,158 +570,16 @@ function tagCounts(
   ];
 }
 
-type SortedRecordsProviderProps = {
-  children: ReactNode;
-};
+type RecordFilters = ReturnType<typeof useRecordFilters>;
 
-export function SortedRecordsProvider({ children }: SortedRecordsProviderProps) {
-  const { records } = useGetRecords();
-  const [query, setStoredQuery] = useState("");
-  const [tagSearch, setTagSearch] = useState(true);
-  const [searchAllFor, setSearchAllFor] = useState<string | null>(null);
-  const [recentIds, setRecentIds] = useState<string[]>([]);
-  const [storedSearches, setRecentSearches] = useState<RecentSearch[]>([]);
+/** The vault, category and tags in view, and what changes them. */
+function useRecordFilters() {
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>("all");
   const [vaultFilter, setStoredVaultFilter] = useVaultFilter();
   const vaultTags = useTags(vaultFilter);
   const [tagFilters, setTagFilters] = useTagFilters(vaultTags);
-  const { vaults, hasSeveralVaults } = useVaults();
-  const [groupByVault, setGroupByVault] = usePreference(PREF_KEYS.groupByVault, false, isBoolean);
-  const [foldedVaults, setFoldedVaults] = useState<ReadonlySet<string>>(() => new Set());
-  const [sort, setStoredSort] = useSortPreference();
-
-  const searchedQuery = useDeferredValue(query);
-  const search = useMemo(() => parseSearch(searchedQuery, tagSearch), [searchedQuery, tagSearch]);
-  // A lone `#` with tag search off searches nothing yet.
-  const hasQuery = search.tagMode || search.text !== "";
-  const canGroupByVault = vaultFilter === "all" && hasSeveralVaults;
-  const groupedByVault = groupByVault && canGroupByVault && !hasQuery;
-  const vaultRecords = useMemo(() => filterByVault(records, vaultFilter), [records, vaultFilter]);
-  const taggedRecords = useMemo(
-    () => filterByTags(vaultRecords, tagFilters),
-    [vaultRecords, tagFilters],
-  );
-  const browsed = useMemo(
-    () => filterByCategory(taggedRecords, categoryFilter),
-    [taggedRecords, categoryFilter],
-  );
-  const categoryCounts = useMemo(() => countCategories(taggedRecords), [taggedRecords]);
-  const tags = useMemo(
-    () => tagCounts(vaultTags, tagFilters, browsed),
-    [vaultTags, tagFilters, browsed],
-  );
-
-  const filtersKey = [vaultFilter, categoryFilter, ...tagFilters.map(tagKey)].join("\u0000");
-  const searchAll = searchAllFor === filtersKey;
-  const searchScope = searchAll ? records : browsed;
-  const canSearchAll =
-    !searchAll &&
-    (activeFilterCount(categoryFilter, tagFilters) > 0 ||
-      (vaultFilter !== "all" && hasSeveralVaults));
-  const recordMatches = useMemo(
-    () => (hasQuery && !search.tagMode ? matchRecords(searchScope, search.text) : []),
-    [hasQuery, search, searchScope],
-  );
-  // Counted rather than hidden, so a match the filters keep out doesn't read as "not in the vault".
-  const outsideScope = useMemo(() => {
-    if (!hasQuery || search.tagMode || searchScope === records) return [];
-    const inScope = new Set(recordMatches.map(({ record }) => record.recordId));
-    return matchRecords(records, search.text)
-      .map(({ record }) => record)
-      .filter((record) => !inScope.has(record.recordId));
-  }, [recordMatches, hasQuery, search, searchScope, records]);
-
-  const recordGroups = useMemo(
-    () =>
-      hasQuery
-        ? [
-            {
-              label: null,
-              records: search.tagMode
-                ? filterByTagText(searchScope, search.text)
-                : recordMatches.map(({ record }) => record),
-            },
-          ]
-        : groupedByVault
-          ? groupRecordsByVault(sortRecords(browsed, sort), vaults, foldedVaults)
-          : groupRecords(sortRecords(browsed, sort), sort, categoryFilter),
-    [
-      hasQuery,
-      search,
-      searchScope,
-      recordMatches,
-      browsed,
-      sort,
-      categoryFilter,
-      groupedByVault,
-      vaults,
-      foldedVaults,
-    ],
-  );
-  // In the order shown, so arrow keys walk the list as it reads.
-  const sortedRecords = useMemo(
-    () => recordGroups.flatMap((recordGroup) => (recordGroup.folded ? [] : recordGroup.records)),
-    [recordGroups],
-  );
-
-  const toggleVaultFold = useCallback(
-    (vaultId: string) =>
-      setFoldedVaults((folded) => {
-        const next = new Set(folded);
-        if (!next.delete(vaultId)) next.add(vaultId);
-        return next;
-      }),
-    [],
-  );
-
-  const hasGroupLabels = recordGroups.some((recordGroup) => recordGroup.label);
-
-  const setQuery = useCallback(
-    (next: string) => {
-      setStoredQuery(next);
-      // Tag mode lists tags, not past the filters.
-      if (!next.trim() || parseSearch(next, tagSearch).tagMode) setSearchAllFor(null);
-    },
-    [tagSearch],
-  );
-  const searchAllItems = useCallback(() => setSearchAllFor(filtersKey), [filtersKey]);
-
-  const noteOpened = useCallback(
-    (recordId: string) =>
-      setRecentIds((ids) =>
-        ids[0] === recordId
-          ? ids
-          : [recordId, ...ids.filter((id) => id !== recordId)].slice(0, RECENT_LIMIT),
-      ),
-    [],
-  );
-  const noteSearched = useCallback(
-    (search: RecentSearch) => setRecentSearches((searches) => addRecentSearch(searches, search)),
-    [],
-  );
-  const forgetSearch = useCallback(
-    (search: RecentSearch) =>
-      setRecentSearches((searches) => searches.filter((own) => !sameSearch(own, search))),
-    [],
-  );
-  const clearRecentSearches = useCallback(() => setRecentSearches([]), []);
-  // One whose tag the vault in view doesn't have would run without it.
-  const recentSearches = useMemo(() => {
-    const known = new Set(vaultTags.map(({ tag }) => tagKey(tag)));
-    return storedSearches.filter(({ tags }) => tags.every((tag) => known.has(tagKey(tag))));
-  }, [storedSearches, vaultTags]);
-  const countSearch = useCallback(
-    ({ text, tags }: RecentSearch) => {
-      const scope = filterRecords(vaultRecords, { category: categoryFilter, tags });
-      return text.trim() ? matchRecords(scope, text.trim()).length : scope.length;
-    },
-    [vaultRecords, categoryFilter],
-  );
-
-  const recentRecords = useMemo(() => {
-    const byId = new Map(vaultRecords.map((record) => [record.recordId, record]));
-    return recentIds.flatMap((id) => byId.get(id) ?? []);
-  }, [recentIds, vaultRecords]);
+  const tagActions = useTagFilterActions(setTagFilters);
+  const { clearTags } = tagActions;
 
   const setVaultFilter = useCallback(
     (vault: VaultFilter) => {
@@ -743,7 +588,36 @@ export function SortedRecordsProvider({ children }: SortedRecordsProviderProps) 
     },
     [setStoredVaultFilter],
   );
+  const clearFilters = useCallback(() => {
+    setCategoryFilter("all");
+    clearTags();
+  }, [clearTags]);
+  const revealRecord = useCallback(
+    (record: DecryptedRecord) => {
+      // Not `setVaultFilter`: it would drop a category that still shows the record.
+      if (filterByVault([record], vaultFilter).length === 0) setStoredVaultFilter("all");
+      if (filterRecords([record], { category: categoryFilter, tags: tagFilters }).length === 0)
+        clearFilters();
+    },
+    [vaultFilter, setStoredVaultFilter, categoryFilter, tagFilters, clearFilters],
+  );
 
+  return {
+    categoryFilter,
+    setCategoryFilter,
+    vaultFilter,
+    setVaultFilter,
+    vaultTags,
+    tagFilters,
+    ...tagActions,
+    clearFilters,
+    revealRecord,
+    /** Changes whenever a filter does. */
+    filtersKey: [vaultFilter, categoryFilter, ...tagFilters.map(tagKey)].join("\u0000"),
+  };
+}
+
+function useTagFilterActions(setTagFilters: (update: (tags: string[]) => string[]) => void) {
   const toggleTag = useCallback(
     (tag: string) =>
       setTagFilters((selected) =>
@@ -766,25 +640,329 @@ export function SortedRecordsProvider({ children }: SortedRecordsProviderProps) 
     [setTagFilters],
   );
   const clearTags = useCallback(() => setTags([]), [setTags]);
-  const clearFilters = useCallback(() => {
-    setCategoryFilter("all");
-    clearTags();
-  }, [clearTags]);
-  const revealRecord = useCallback(
-    (record: DecryptedRecord) => {
-      // Not `setVaultFilter`: it would drop a category that still shows the record.
-      if (filterByVault([record], vaultFilter).length === 0) setStoredVaultFilter("all");
-      if (filterRecords([record], { category: categoryFilter, tags: tagFilters }).length === 0)
-        clearFilters();
-    },
-    [vaultFilter, setStoredVaultFilter, categoryFilter, tagFilters, clearFilters],
+  return { toggleTag, removeTag, setTags, clearTags };
+}
+
+/** The records the filters let through, and the counts the filter pickers show. */
+function useBrowsedRecords(
+  records: DecryptedRecord[],
+  { vaultFilter, tagFilters, categoryFilter, vaultTags }: RecordFilters,
+) {
+  const vaultRecords = useMemo(() => filterByVault(records, vaultFilter), [records, vaultFilter]);
+  const taggedRecords = useMemo(
+    () => filterByTags(vaultRecords, tagFilters),
+    [vaultRecords, tagFilters],
   );
+  const browsed = useMemo(
+    () => filterByCategory(taggedRecords, categoryFilter),
+    [taggedRecords, categoryFilter],
+  );
+  const categoryCounts = useMemo(() => countCategories(taggedRecords), [taggedRecords]);
+  const tags = useMemo(
+    () => tagCounts(vaultTags, tagFilters, browsed),
+    [vaultTags, tagFilters, browsed],
+  );
+  return { vaultRecords, browsed, categoryCounts, tags };
+}
+
+/** The search field's query, the search it makes and whether it runs past the filters. */
+function useQueryState(filtersKey: string) {
+  const [query, setStoredQuery] = useState("");
+  const [tagSearch, setTagSearch] = useState(true);
+  const [searchAllFor, setSearchAllFor] = useState<string | null>(null);
+  const searchedQuery = useDeferredValue(query);
+  const search = useMemo(() => parseSearch(searchedQuery, tagSearch), [searchedQuery, tagSearch]);
+
+  const setQuery = useCallback(
+    (next: string) => {
+      setStoredQuery(next);
+      // Tag mode lists tags, not past the filters.
+      if (!next.trim() || parseSearch(next, tagSearch).tagMode) setSearchAllFor(null);
+    },
+    [tagSearch],
+  );
+  const searchAllItems = useCallback(() => setSearchAllFor(filtersKey), [filtersKey]);
 
   const searchInputRef = useRef<{ focus: () => void; blur: () => void } | null>(null);
   const searchTags = useCallback(() => {
     setQuery(TAG_SEARCH_PREFIX);
     searchInputRef.current?.focus();
   }, [setQuery]);
+
+  return {
+    query,
+    setQuery,
+    search,
+    // A lone `#` with tag search off searches nothing yet.
+    hasQuery: search.tagMode || search.text !== "",
+    searchPending: searchedQuery !== query,
+    tagSearch,
+    setTagSearch,
+    searchAll: searchAllFor === filtersKey,
+    searchAllItems,
+    searchInputRef,
+    searchTags,
+  };
+}
+
+/** A filter narrows the search (a vault only counts with several), so "Search all" would widen it. */
+function canWidenSearch(
+  searchAll: boolean,
+  { categoryFilter, tagFilters, vaultFilter }: RecordFilters,
+  hasSeveralVaults: boolean,
+): boolean {
+  if (searchAll) return false;
+  return (
+    activeFilterCount(categoryFilter, tagFilters) > 0 || (vaultFilter !== "all" && hasSeveralVaults)
+  );
+}
+
+function useSearchMatches(
+  records: DecryptedRecord[],
+  searchScope: DecryptedRecord[],
+  search: ParsedSearch,
+  hasQuery: boolean,
+) {
+  const recordMatches = useMemo(
+    () => (hasQuery && !search.tagMode ? matchRecords(searchScope, search.text) : []),
+    [hasQuery, search, searchScope],
+  );
+  // Counted rather than hidden, so a match the filters keep out doesn't read as "not in the vault".
+  const outsideScope = useMemo(() => {
+    if (!hasQuery || search.tagMode || searchScope === records) return [];
+    const inScope = new Set(recordMatches.map(({ record }) => record.recordId));
+    return matchRecords(records, search.text)
+      .map(({ record }) => record)
+      .filter((record) => !inScope.has(record.recordId));
+  }, [recordMatches, hasQuery, search, searchScope, records]);
+  return { recordMatches, outsideScope };
+}
+
+/** The sort and "By vault", with this session's vault folds. */
+function useListLayout(vaultFilter: VaultFilter, hasSeveralVaults: boolean, hasQuery: boolean) {
+  const [groupByVault, setGroupByVault] = usePreference(PREF_KEYS.groupByVault, false, isBoolean);
+  const [foldedVaults, setFoldedVaults] = useState<ReadonlySet<string>>(() => new Set());
+  const [sort, setStoredSort] = useSortPreference();
+
+  const toggleVaultFold = useCallback(
+    (vaultId: string) =>
+      setFoldedVaults((folded) => {
+        const next = new Set(folded);
+        if (!next.delete(vaultId)) next.add(vaultId);
+        return next;
+      }),
+    [],
+  );
+  const handleSortChange = useCallback(
+    (value: string) => setStoredSort(value as SortOption),
+    [setStoredSort],
+  );
+
+  const canGroupByVault = vaultFilter === "all" && hasSeveralVaults;
+  return {
+    sort,
+    handleSortChange,
+    groupByVault,
+    setGroupByVault,
+    canGroupByVault,
+    groupedByVault: groupByVault && canGroupByVault && !hasQuery,
+    foldedVaults,
+    toggleVaultFold,
+  };
+}
+
+type ListView = {
+  hasQuery: boolean;
+  search: ParsedSearch;
+  searchScope: DecryptedRecord[];
+  recordMatches: RecordMatch[];
+  browsed: DecryptedRecord[];
+  sort: SortOption;
+  categoryFilter: CategoryFilter;
+  groupedByVault: boolean;
+  vaults: readonly VaultInfo[];
+  foldedVaults: ReadonlySet<string>;
+};
+
+function listGroups(view: ListView): RecordGroup[] {
+  const { search, browsed, sort } = view;
+  if (view.hasQuery) {
+    const records = search.tagMode
+      ? filterByTagText(view.searchScope, search.text)
+      : view.recordMatches.map(({ record }) => record);
+    return [{ label: null, records }];
+  }
+  return view.groupedByVault
+    ? groupRecordsByVault(sortRecords(browsed, sort), view.vaults, view.foldedVaults)
+    : groupRecords(sortRecords(browsed, sort), sort, view.categoryFilter);
+}
+
+/** The list's groups, and its records in the order shown. */
+function useListGroups(view: ListView) {
+  const {
+    hasQuery,
+    search,
+    searchScope,
+    recordMatches,
+    browsed,
+    sort,
+    categoryFilter,
+    groupedByVault,
+    vaults,
+    foldedVaults,
+  } = view;
+  const recordGroups = useMemo(
+    () =>
+      listGroups({
+        hasQuery,
+        search,
+        searchScope,
+        recordMatches,
+        browsed,
+        sort,
+        categoryFilter,
+        groupedByVault,
+        vaults,
+        foldedVaults,
+      }),
+    [
+      hasQuery,
+      search,
+      searchScope,
+      recordMatches,
+      browsed,
+      sort,
+      categoryFilter,
+      groupedByVault,
+      vaults,
+      foldedVaults,
+    ],
+  );
+  // In the order shown, so arrow keys walk the list as it reads.
+  const sortedRecords = useMemo(
+    () => recordGroups.flatMap((recordGroup) => (recordGroup.folded ? [] : recordGroup.records)),
+    [recordGroups],
+  );
+  return {
+    recordGroups,
+    sortedRecords,
+    hasGroupLabels: recordGroups.some((recordGroup) => recordGroup.label),
+  };
+}
+
+function useRecentRecords(vaultRecords: DecryptedRecord[]) {
+  const [recentIds, setRecentIds] = useState<string[]>([]);
+  const noteOpened = useCallback(
+    (recordId: string) =>
+      setRecentIds((ids) =>
+        ids[0] === recordId
+          ? ids
+          : [recordId, ...ids.filter((id) => id !== recordId)].slice(0, RECENT_LIMIT),
+      ),
+    [],
+  );
+  const recentRecords = useMemo(() => {
+    const byId = new Map(vaultRecords.map((record) => [record.recordId, record]));
+    return recentIds.flatMap((id) => byId.get(id) ?? []);
+  }, [recentIds, vaultRecords]);
+  return { recentRecords, noteOpened };
+}
+
+function useRecentSearches(
+  vaultTags: TagCount[],
+  vaultRecords: DecryptedRecord[],
+  categoryFilter: CategoryFilter,
+) {
+  const [storedSearches, setRecentSearches] = useState<RecentSearch[]>([]);
+  const noteSearched = useCallback(
+    (search: RecentSearch) => setRecentSearches((searches) => addRecentSearch(searches, search)),
+    [],
+  );
+  const forgetSearch = useCallback(
+    (search: RecentSearch) =>
+      setRecentSearches((searches) => searches.filter((own) => !sameSearch(own, search))),
+    [],
+  );
+  const clearRecentSearches = useCallback(() => setRecentSearches([]), []);
+  // One whose tag the vault in view doesn't have would run without it.
+  const recentSearches = useMemo(() => {
+    const known = new Set(vaultTags.map(({ tag }) => tagKey(tag)));
+    return storedSearches.filter(({ tags }) => tags.every((tag) => known.has(tagKey(tag))));
+  }, [storedSearches, vaultTags]);
+  const countSearch = useCallback(
+    ({ text, tags }: RecentSearch) => {
+      const scope = filterRecords(vaultRecords, { category: categoryFilter, tags });
+      return text.trim() ? matchRecords(scope, text.trim()).length : scope.length;
+    },
+    [vaultRecords, categoryFilter],
+  );
+  return { recentSearches, noteSearched, forgetSearch, clearRecentSearches, countSearch };
+}
+
+type SortedRecordsProviderProps = {
+  children: ReactNode;
+};
+
+export function SortedRecordsProvider({ children }: SortedRecordsProviderProps) {
+  const { records } = useGetRecords();
+  const { vaults, hasSeveralVaults } = useVaults();
+  const filters = useRecordFilters();
+  const {
+    categoryFilter,
+    setCategoryFilter,
+    vaultFilter,
+    setVaultFilter,
+    vaultTags,
+    tagFilters,
+    toggleTag,
+    removeTag,
+    setTags,
+    clearTags,
+    clearFilters,
+    revealRecord,
+  } = filters;
+  const { vaultRecords, browsed, categoryCounts, tags } = useBrowsedRecords(records, filters);
+  const {
+    query,
+    setQuery,
+    search,
+    hasQuery,
+    searchPending,
+    tagSearch,
+    setTagSearch,
+    searchAll,
+    searchAllItems,
+    searchInputRef,
+    searchTags,
+  } = useQueryState(filters.filtersKey);
+  const searchScope = searchAll ? records : browsed;
+  const { recordMatches, outsideScope } = useSearchMatches(records, searchScope, search, hasQuery);
+  const {
+    sort,
+    handleSortChange,
+    groupByVault,
+    setGroupByVault,
+    canGroupByVault,
+    groupedByVault,
+    foldedVaults,
+    toggleVaultFold,
+  } = useListLayout(vaultFilter, hasSeveralVaults, hasQuery);
+  const { recordGroups, sortedRecords, hasGroupLabels } = useListGroups({
+    hasQuery,
+    search,
+    searchScope,
+    recordMatches,
+    browsed,
+    sort,
+    categoryFilter,
+    groupedByVault,
+    vaults,
+    foldedVaults,
+  });
+  const { recentRecords, noteOpened } = useRecentRecords(vaultRecords);
+  const { recentSearches, noteSearched, forgetSearch, clearRecentSearches, countSearch } =
+    useRecentSearches(vaultTags, vaultRecords, categoryFilter);
+  const canSearchAll = canWidenSearch(searchAll, filters, hasSeveralVaults);
 
   // The vault and category may hide every record with the tag (its record was
   // opened from a search), which would drop the tag right away.
@@ -797,18 +975,13 @@ export function SortedRecordsProvider({ children }: SortedRecordsProviderProps) 
     [setQuery, setVaultFilter, setTags],
   );
 
-  const handleSortChange = useCallback(
-    (value: string) => setStoredSort(value as SortOption),
-    [setStoredSort],
-  );
-
   const value = useMemo(
     () => ({
       query,
       setQuery,
       search,
       searching: hasQuery,
-      searchPending: searchedQuery !== query,
+      searchPending,
       sort,
       handleSortChange,
       groupByVault,
@@ -855,7 +1028,7 @@ export function SortedRecordsProvider({ children }: SortedRecordsProviderProps) 
       setQuery,
       search,
       hasQuery,
-      searchedQuery,
+      searchPending,
       sort,
       handleSortChange,
       groupByVault,
@@ -864,6 +1037,7 @@ export function SortedRecordsProvider({ children }: SortedRecordsProviderProps) 
       toggleVaultFold,
       groupedByVault,
       categoryFilter,
+      setCategoryFilter,
       categoryCounts,
       vaultFilter,
       setVaultFilter,
@@ -874,6 +1048,7 @@ export function SortedRecordsProvider({ children }: SortedRecordsProviderProps) 
       setTags,
       clearFilters,
       revealRecord,
+      searchInputRef,
       searchTags,
       tagSearch,
       setTagSearch,

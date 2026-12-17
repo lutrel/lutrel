@@ -25,12 +25,18 @@ const V8_FRAME = /^\s*at (?:(.*?) \((.*)\)|(.*?))\s*$/;
 const GECKO_FRAME = /^([^@]*)@(.*?)\s*$/;
 const LOCATION = /^(.*):(\d{1,7}):(\d{1,7})$/;
 
+/** A stack line's function name and location, V8's form or Gecko's (Firefox, Safari). */
+function frameParts(line: string): { fn?: string; at?: string } {
+  const v8 = V8_FRAME.exec(line);
+  if (v8) return { fn: v8[1], at: v8[2] ?? v8[3] };
+  const gecko = GECKO_FRAME.exec(line);
+  return { fn: gecko?.[1], at: gecko?.[2] };
+}
+
 /** Rebuilt from its parts, so a URL's path, query or fragment never leaves the device. */
 function reportFrame(line: string): string | null {
-  const v8 = V8_FRAME.exec(line);
-  const gecko = v8 ? null : GECKO_FRAME.exec(line);
-  const fn = v8 ? v8[1] : gecko?.[1];
-  const location = LOCATION.exec((v8 ? (v8[2] ?? v8[3]) : gecko?.[2]) ?? "");
+  const { fn, at } = frameParts(line);
+  const location = LOCATION.exec(at ?? "");
   if (!location) return null;
   const [, url = "", row, column] = location;
   const base = url.split(/[?#]/)[0]?.split("/").pop() ?? "";

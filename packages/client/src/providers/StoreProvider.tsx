@@ -240,31 +240,35 @@ type StoreProviderProps = {
   children: ReactNode;
 };
 
-export function StoreProvider({
-  profiles,
-  syncEnabled = true,
-  onSignedOut,
-  biometricSupport = isPrfSupported,
-  children,
-}: StoreProviderProps) {
-  const { mode, networkOffline, detachServer } = useContext(SessionContext);
-  const lock = useLock();
-  const trpc = useTRPCClient();
-  const preferences = usePreferences();
-
-  const [entries, setEntries] = useState<ProfileEntry[]>([]);
-  const [loaded, setLoaded] = useState(false);
+/** The open profile, readable as of now (`current`) as well as of this render. */
+function useActiveProfile() {
   const [active, setActiveState] = useState<ActiveProfile | null>(null);
   const activeRef = useRef<ActiveProfile | null>(null);
-  // Bumped to re-read the (synchronous) preferences after a write.
-  const { bump: bumpPreferences } = useRevision();
-
   const setActive = useCallback((next: ActiveProfile | null) => {
     activeRef.current = next;
     setActiveState(next);
   }, []);
   const current = useCallback(() => activeRef.current, []);
+  return { active, activeRef, setActive, current };
+}
 
+type ActiveRef = ReturnType<typeof useActiveProfile>["activeRef"];
+
+/** This render's value, for callbacks that outlive the render. */
+function useLatest<T>(value: T) {
+  const ref = useRef(value);
+  ref.current = value;
+  return ref;
+}
+
+function useBiometricEnrollment(
+  active: ActiveProfile | null,
+  activeRef: ActiveRef,
+  biometricSupport: () => Promise<boolean>,
+  preferences: ReturnType<typeof usePreferences>,
+) {
+  // Bumped to re-read the (synchronous) preferences after a write.
+  const { bump: bumpPreferences } = useRevision();
   const [biometricSupported, setBiometricSupported] = useState(false);
   useEffect(() => {
     let cancelled = false;
@@ -280,8 +284,6 @@ export function StoreProvider({
     Number(preferences.get(biometricDismissedKey(profile.entry.profileId))) === 1;
   const needsBiometricEnrollFor = (profile: ActiveProfile) =>
     biometricSupported && !isDismissed(profile) && !biometricComplete(profile);
-  const biometricDismissed = active !== null && isDismissed(active);
-  const needsBiometricEnroll = active !== null && needsBiometricEnrollFor(active);
 
   function setBiometricDismissed(dismissed: boolean) {
     const profile = activeRef.current;
@@ -292,20 +294,20 @@ export function StoreProvider({
     bumpPreferences();
   }
 
-  // Session refused: expired goes offline (not locked), signed out elsewhere locks like a sign-out.
-  // See Session modes in docs/architecture/auth.md.
-  const detachRef = useRef(detachServer);
-  detachRef.current = detachServer;
-  const lockRef = useRef(lock);
-  lockRef.current = lock;
-  const onSignedOutRef = useRef(onSignedOut);
-  onSignedOutRef.current = onSignedOut;
-  const trpcRef = useRef(trpc);
-  trpcRef.current = trpc;
+  return {
+    biometricDismissed: active !== null && isDismissed(active),
+    needsBiometricEnroll: active !== null && needsBiometricEnrollFor(active),
+    needsBiometricEnrollFor,
+    setBiometricDismissed,
+  };
+}
 
-  /** Lock (keys wiped first), forget the persisted mobile login and autofill entries,
-   * then tell the app. */
-  const signedOut = useCallback(async () => {
+/** Lock (keys wiped first), forget the persisted mobile login and autofill entries,
+ * then tell the app. */
+function useSignedOut(activeRef: ActiveRef, onSignedOut: (() => void) | undefined) {
+  const lockRef = useLatest(useLock());
+  const onSignedOutRef = useLatest(onSignedOut);
+  return useCallback(async () => {
     const profileId = activeRef.current?.entry.profileId;
     lockRef.current();
     if (profileId) {
@@ -313,7 +315,17 @@ export function StoreProvider({
       await clearAutofillEntries(profileId).catch(logAutofillClearError);
     }
     onSignedOutRef.current?.();
-  }, []);
+  }, [activeRef, lockRef, onSignedOutRef]);
+}
+
+/** Opens what a profile's database holds for an unlock, with its sync and record access. */
+function useProfileLoader(activeRef: ActiveRef, signedOut: () => Promise<void>) {
+  const { detachServer } = useContext(SessionContext);
+  const trpc = useTRPCClient();
+  // Session refused: expired goes offline (not locked), signed out elsewhere locks like a sign-out.
+  // See Session modes in docs/architecture/auth.md.
+  const detachRef = useLatest(detachServer);
+  const trpcRef = useLatest(trpc);
 
   /** The sync and record access of one profile's vault. */
   const bind = useCallback(
@@ -377,11 +389,11 @@ export function StoreProvider({
       const records = new RecordRepository(vault, () => syncManager.requestSync());
       return { syncManager, records };
     },
-    [signedOut],
+    [signedOut, detachRef, activeRef, trpcRef],
   );
 
   /** Read what the profile's database holds for an unlock. */
-  const load = useCallback(
+  return useCallback(
     async (entry: ProfileEntry, vault: Vault): Promise<ActiveProfile> => {
       const [profile, accountKeyMaterial, biometricKeyMaterial, pendingRecovery] =
         await Promise.all([
@@ -402,7 +414,16 @@ export function StoreProvider({
     },
     [bind],
   );
+}
 
+/** The profile list, and making one the active one. */
+function useProfileSwitching(
+  profiles: ProfileStore,
+  { activeRef, setActive }: Pick<ReturnType<typeof useActiveProfile>, "activeRef" | "setActive">,
+  load: (entry: ProfileEntry, vault: Vault) => Promise<ActiveProfile>,
+) {
+  const [entries, setEntries] = useState<ProfileEntry[]>([]);
+  const [loaded, setLoaded] = useState(false);
   // Opening, adding and removing profiles run one at a time: two at once could
   // each close "the" active profile and leave the other's database open.
   const switchLock = useRef(createLock()).current;
@@ -414,7 +435,7 @@ export function StoreProvider({
     setActive(null);
     await previous.syncManager.dispose();
     await profiles.close(previous.entry.profileId);
-  }, [profiles, setActive]);
+  }, [profiles, setActive, activeRef]);
 
   const refreshEntries = useCallback(async () => {
     const list = await profiles.list();
@@ -436,7 +457,7 @@ export function StoreProvider({
       setActive(next);
       return next;
     },
-    [deactivate, profiles, refreshEntries, load, setActive],
+    [deactivate, profiles, refreshEntries, load, setActive, activeRef],
   );
 
   // On launch: list the profiles and open the last used one, so the unlock
@@ -458,12 +479,22 @@ export function StoreProvider({
     return () => {
       live = false;
     };
-  }, [refreshEntries, activate, switchLock]);
+  }, [refreshEntries, activate, switchLock, activeRef]);
 
+  return { entries, loaded, switchLock, deactivate, refreshEntries, activate };
+}
+
+/** The active profile's sync while online, with the live record stream. */
+function useLiveSync(
+  syncManager: SyncManager | null,
+  syncEnabled: boolean,
+  signedOut: () => Promise<void>,
+) {
+  const { mode, networkOffline } = useContext(SessionContext);
+  const trpc = useTRPCClient();
   // Only `online`, not right after the OPAQUE login: a sync before the unlock opened the account's
   // profile would write into another (docs/architecture/vaults-and-sync.md, Live updates).
   const online = mode === "online";
-  const syncManager = active?.syncManager ?? null;
   useEffect(() => {
     if (!syncManager || !online || networkOffline || !syncEnabled) return;
     syncManager.setEnabled(true);
@@ -556,6 +587,42 @@ export function StoreProvider({
       syncManager.setEnabled(false);
     };
   }, [online, networkOffline, syncEnabled, syncManager, trpc, signedOut]);
+}
+
+/** The active profile's parts, null without one. */
+function activeParts(active: ActiveProfile | null) {
+  if (!active)
+    return {
+      vault: null,
+      syncManager: null,
+      records: null,
+      profile: null,
+      accountKeyMaterial: null,
+      biometricKeyMaterial: null,
+    };
+  const { vault, syncManager, records, profile, accountKeyMaterial, biometricKeyMaterial } = active;
+  return { vault, syncManager, records, profile, accountKeyMaterial, biometricKeyMaterial };
+}
+
+export function StoreProvider({
+  profiles,
+  syncEnabled = true,
+  onSignedOut,
+  biometricSupport = isPrfSupported,
+  children,
+}: StoreProviderProps) {
+  const preferences = usePreferences();
+  const { active, activeRef, setActive, current } = useActiveProfile();
+  const biometric = useBiometricEnrollment(active, activeRef, biometricSupport, preferences);
+  const signedOut = useSignedOut(activeRef, onSignedOut);
+  const load = useProfileLoader(activeRef, signedOut);
+  const { entries, loaded, switchLock, deactivate, refreshEntries, activate } = useProfileSwitching(
+    profiles,
+    { activeRef, setActive },
+    load,
+  );
+  const parts = activeParts(active);
+  useLiveSync(parts.syncManager, syncEnabled, signedOut);
 
   async function selectProfile(profileId: string) {
     return await switchLock(async () => {
@@ -782,17 +849,8 @@ export function StoreProvider({
     loaded,
     active,
     current,
-
-    vault: active?.vault ?? null,
-    syncManager,
-    records: active?.records ?? null,
-    profile: active?.profile ?? null,
-    accountKeyMaterial: active?.accountKeyMaterial ?? null,
-    biometricKeyMaterial: active?.biometricKeyMaterial ?? null,
-    biometricDismissed,
-    needsBiometricEnroll,
-    needsBiometricEnrollFor,
-    setBiometricDismissed,
+    ...parts,
+    ...biometric,
 
     selectProfile,
     openAccountProfile,

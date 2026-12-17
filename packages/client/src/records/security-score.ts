@@ -68,32 +68,10 @@ export function securityScoreLevel(score: number): SecurityScoreLevel {
  * `undefined` while a check that counts is still running.
  */
 export function securityScore(input: SecurityScoreInput): SecurityScore | undefined {
-  const { monitored, weak, reused, old, insecure, missingTwoFactor, breach } = input;
-  const { breached } = breach;
-  if (!monitored || !reused || !old || !insecure) return undefined;
-  if (!weak && !input.weakFailed) return undefined;
-  if (!missingTwoFactor && !input.twoFactorFailed) return undefined;
-  if (breachPending(breach)) return undefined;
-
-  const penalties = new Map<string, number>(monitored.map(({ recordId }) => [recordId, 0]));
-  const add = (record: DecryptedRecord, penalty: number) => {
-    const current = penalties.get(record.recordId);
-    if (current !== undefined) penalties.set(record.recordId, current + penalty);
-  };
-
-  for (const { record, strength } of weak ?? []) {
-    add(record, strength.level === "weak" ? SCORE_PENALTY.weak : SCORE_PENALTY.fair);
-  }
-  for (const group of reused) for (const record of group.records) add(record, SCORE_PENALTY.reused);
-  for (const { record } of old) add(record, SCORE_PENALTY.old);
-  for (const { record } of insecure) add(record, SCORE_PENALTY.insecure);
-  for (const { record } of missingTwoFactor ?? []) add(record, SCORE_PENALTY.missingTwoFactor);
-  for (const { record } of breached ?? []) add(record, SCORE_PENALTY.breached);
-
-  const skipped: SkippedCheck[] = [];
-  if (!weak) skipped.push("weak");
-  if (!breached || breach.failed) skipped.push("breached");
-  if (!missingTwoFactor) skipped.push("missingTwoFactor");
+  if (!isReady(input)) return undefined;
+  const { breached } = input.breach;
+  const penalties = recordPenalties(input);
+  const skipped = skippedChecks(input);
 
   const checked = penalties.size;
   if (checked === 0) return { score: null, level: null, checked, atRisk: 0, skipped };
@@ -114,6 +92,67 @@ export function securityScore(input: SecurityScoreInput): SecurityScore | undefi
     atRisk,
     skipped,
   };
+}
+
+type ReadyInput = SecurityScoreInput & {
+  monitored: readonly DecryptedRecord[];
+  reused: MonitorGroup[];
+  old: OldPassword[];
+  insecure: InsecureWebsite[];
+};
+
+/** Every check that counts has finished (or failed, for those that can be skipped). */
+function isReady(input: SecurityScoreInput): input is ReadyInput {
+  const { monitored, weak, reused, old, insecure, missingTwoFactor, breach } = input;
+  if (!monitored || !reused || !old || !insecure) return false;
+  if (!weak && !input.weakFailed) return false;
+  if (!missingTwoFactor && !input.twoFactorFailed) return false;
+  return !breachPending(breach);
+}
+
+/** Each monitored password's summed penalties, by record id. */
+function recordPenalties(input: ReadyInput): Map<string, number> {
+  const { weak, reused, old, insecure, missingTwoFactor, breach } = input;
+  const found: [DecryptedRecord, number][] = [
+    ...(weak ?? []).map(({ record, strength }): [DecryptedRecord, number] => [
+      record,
+      strength.level === "weak" ? SCORE_PENALTY.weak : SCORE_PENALTY.fair,
+    ]),
+    ...reused.flatMap((group) => withPenalty(group.records, SCORE_PENALTY.reused)),
+    ...withPenalty(
+      old.map(({ record }) => record),
+      SCORE_PENALTY.old,
+    ),
+    ...withPenalty(
+      insecure.map(({ record }) => record),
+      SCORE_PENALTY.insecure,
+    ),
+    ...withPenalty(
+      (missingTwoFactor ?? []).map(({ record }) => record),
+      SCORE_PENALTY.missingTwoFactor,
+    ),
+    ...withPenalty(
+      (breach.breached ?? []).map(({ record }) => record),
+      SCORE_PENALTY.breached,
+    ),
+  ];
+  const penalties = new Map<string, number>(input.monitored.map(({ recordId }) => [recordId, 0]));
+  for (const [{ recordId }, penalty] of found) {
+    const current = penalties.get(recordId);
+    if (current !== undefined) penalties.set(recordId, current + penalty);
+  }
+  return penalties;
+}
+
+const withPenalty = (records: readonly DecryptedRecord[], penalty: number) =>
+  records.map((record): [DecryptedRecord, number] => [record, penalty]);
+
+function skippedChecks({ weak, missingTwoFactor, breach }: ReadyInput): SkippedCheck[] {
+  const skipped: SkippedCheck[] = [];
+  if (!weak) skipped.push("weak");
+  if (!breach.breached || breach.failed) skipped.push("breached");
+  if (!missingTwoFactor) skipped.push("missingTwoFactor");
+  return skipped;
 }
 
 // A run publishes results in batches, and an enabled check without results is about to start:

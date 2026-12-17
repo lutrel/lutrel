@@ -19,6 +19,7 @@ import {
   InvalidExportFileError,
   WrongExportPasswordError,
 } from "../src/export/export-file";
+import { parseCsv } from "../src/import/csv";
 
 const PERSONAL = "11111111-1111-4111-8111-111111111111";
 const NOW = new Date("2026-10-08T12:00:00.000Z");
@@ -57,35 +58,6 @@ const wifi: ExportRecord = {
 };
 
 const data = buildExportData(vaults, [login, wifi], NOW);
-
-/** Minimal RFC 4180 reader for the assertions. */
-function parseCsv(text: string): string[][] {
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let cell = "";
-  let quoted = false;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i]!;
-    if (quoted) {
-      if (c === '"' && text[i + 1] === '"') {
-        cell += '"';
-        i++;
-      } else if (c === '"') quoted = false;
-      else cell += c;
-    } else if (c === '"') quoted = true;
-    else if (c === ",") {
-      row.push(cell);
-      cell = "";
-    } else if (c === "\r" && text[i + 1] === "\n") {
-      row.push(cell);
-      rows.push(row);
-      row = [];
-      cell = "";
-      i++;
-    } else cell += c;
-  }
-  return rows;
-}
 
 describe("export JSON", () => {
   it("matches the export schema and keeps every field", () => {

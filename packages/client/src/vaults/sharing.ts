@@ -360,30 +360,41 @@ export async function rotateVault(
     };
     await store.setRekeyTarget(vaultId, next.keyVersion);
 
-    if (trpc) {
-      try {
-        await trpc.vault.rotateKey.mutate({
-          ...rotated,
-          previousKey,
-          senderKeyVersion: secretsStore.userKeyVersion,
-          memberKeys,
-        });
-      } catch (e) {
-        // Refused (not just unanswered): the vault stays at its key, so must its records.
-        if (isServerAnswer(e) && !isServerError(e) && !isRetryLater(e)) {
-          await store.clearRekeyTarget(vaultId, next.keyVersion);
-        }
-        if (isPreconditionFailed(e)) {
-          if (attempt === 0) continue;
-          throw new VaultMembersChangedError();
-        }
-        if (isConflict(e)) throw new VaultKeyRotatedElsewhereError();
-        throw e;
-      }
-    }
+    const request = {
+      ...rotated,
+      previousKey,
+      senderKeyVersion: secretsStore.userKeyVersion,
+      memberKeys,
+    };
+    if (trpc && !(await sendRotation({ vault: store, trpc }, next, request, attempt === 0)))
+      continue;
     // In place before the sync: its push re-encrypts the records under the new key.
     await store.saveVault(next);
     return next;
+  }
+}
+
+/** Resolves `false` when the member list moved on and the first try should be made again. */
+async function sendRotation(
+  { vault: store, trpc }: SharingDeps,
+  next: MemberVault,
+  request: Parameters<TrpcClient["vault"]["rotateKey"]["mutate"]>[0],
+  firstTry: boolean,
+): Promise<boolean> {
+  try {
+    await trpc.vault.rotateKey.mutate(request);
+    return true;
+  } catch (e) {
+    // Refused (not just unanswered): the vault stays at its key, so must its records.
+    if (isServerAnswer(e) && !isServerError(e) && !isRetryLater(e)) {
+      await store.clearRekeyTarget(next.vaultId, next.keyVersion);
+    }
+    if (isPreconditionFailed(e)) {
+      if (firstTry) return false;
+      throw new VaultMembersChangedError();
+    }
+    if (isConflict(e)) throw new VaultKeyRotatedElsewhereError();
+    throw e;
   }
 }
 
@@ -473,67 +484,100 @@ async function trustedSender(
  * session): the vault UI shows them as "rotation pending".
  */
 export async function runSharingTasks(
-  deps: SharingDeps & { reloadVaultKeys: (vaults: readonly MemberVault[]) => void },
+  deps: SharingTaskDeps,
   tasks: SharingTasks,
 ): Promise<SharingTasksResult> {
   const failed = failedTasksOf(deps.vault);
+  const accepted = await acceptKeyUpdates(deps, tasks.keyUpdates, failed);
+  const { changed, rotationsPending } = await runDueRotations(deps, tasks.rotationsDue, failed);
+  return { changed: accepted || changed, rotationsPending };
+}
+
+type SharingTaskDeps = SharingDeps & { reloadVaultKeys: (vaults: readonly MemberVault[]) => void };
+
+/** Resolves whether anything changed on the server. */
+async function acceptKeyUpdates(
+  deps: SharingDeps,
+  updates: readonly VaultKeyUpdate[],
+  failed: Set<string>,
+): Promise<boolean> {
   const members = new Map<string, VaultMember[]>();
-  const rotationsPending: string[] = [];
   let changed = false;
-  for (const update of tasks.keyUpdates) {
+  for (const update of updates) {
     const task = `${update.vaultId}/${update.keyVersion}`;
     if (failed.has(task)) continue;
-    try {
-      if (!(await trustedSender(deps, update, members))) throw new UntrustedKeySenderError();
-      const wrap = await secretsStore.openKeyUpdate(update);
-      await deps.trpc.vault.acceptKey.mutate(wrap);
-      changed = true;
-    } catch (error) {
-      if (isRequestFailure(error)) throw error;
-      // Resealed meanwhile: the next pull brings the newer key.
-      if (isConflict(error)) {
-        changed = true;
-        continue;
-      }
-      failed.add(task);
-      logError(`The new key of vault ${update.vaultId} can't be accepted`, error);
-    }
+    if (await acceptKeyUpdate(deps, update, members)) changed = true;
+    else failed.add(task);
   }
+  return changed;
+}
 
+/** Resolves whether anything changed on the server; `false` for a task that failed. */
+async function acceptKeyUpdate(
+  deps: SharingDeps,
+  update: VaultKeyUpdate,
+  members: Map<string, VaultMember[]>,
+): Promise<boolean> {
+  try {
+    if (!(await trustedSender(deps, update, members))) throw new UntrustedKeySenderError();
+    const wrap = await secretsStore.openKeyUpdate(update);
+    await deps.trpc.vault.acceptKey.mutate(wrap);
+    return true;
+  } catch (error) {
+    if (isRequestFailure(error)) throw error;
+    // Resealed meanwhile: the next pull brings the newer key.
+    if (isConflict(error)) return true;
+    logError(`The new key of vault ${update.vaultId} can't be accepted`, error);
+    return false;
+  }
+}
+
+async function runDueRotations(
+  deps: SharingTaskDeps,
+  vaultIds: readonly string[],
+  failed: Set<string>,
+): Promise<SharingTasksResult> {
   const vaults = new Map((await deps.vault.getVaults()).map((v) => [v.vaultId, v]));
-  for (const vaultId of tasks.rotationsDue) {
+  const rotationsPending: string[] = [];
+  let changed = false;
+  for (const vaultId of vaultIds) {
     const vault = vaults.get(vaultId);
-    if (!vault) continue;
-    const task = `${vaultId}/${vault.keyVersion}`;
-    // Refused below, not pending: nobody else holds the personal vault's key.
-    if (vault.kind === "personal") {
-      if (failed.has(task)) continue;
-      failed.add(task);
-      logWarning(`The server asked to rotate the personal vault ${vaultId}; refused`);
-      continue;
-    }
-    if (failed.has(task)) {
-      rotationsPending.push(vaultId);
-      continue;
-    }
-    try {
-      await rotateVault(deps, vaultId);
-      // The push of the next round re-encrypts the records under the new key.
-      deps.reloadVaultKeys(await deps.vault.getVaults());
-      changed = true;
-    } catch (error) {
-      // Another manager rotated first: nothing left to do.
-      if (error instanceof VaultKeyRotatedElsewhereError) {
-        changed = true;
-        continue;
-      }
-      if (isRequestFailure(error)) throw error;
-      failed.add(task);
-      rotationsPending.push(vaultId);
-      logError(`Vault ${vaultId} needs a key rotation, which failed`, error);
-    }
+    const outcome = vault && (await runDueRotation(deps, vault, failed));
+    if (outcome === "rotated") changed = true;
+    if (outcome === "pending") rotationsPending.push(vaultId);
   }
   return { changed, rotationsPending };
+}
+
+/** `pending`: the rotation didn't go through, now or earlier in this session. */
+async function runDueRotation(
+  deps: SharingTaskDeps,
+  vault: MemberVault,
+  failed: Set<string>,
+): Promise<"rotated" | "pending" | "refused"> {
+  const { vaultId } = vault;
+  const task = `${vaultId}/${vault.keyVersion}`;
+  // Refused, not pending: nobody else holds the personal vault's key.
+  if (vault.kind === "personal") {
+    if (!failed.has(task))
+      logWarning(`The server asked to rotate the personal vault ${vaultId}; refused`);
+    failed.add(task);
+    return "refused";
+  }
+  if (failed.has(task)) return "pending";
+  try {
+    await rotateVault(deps, vaultId);
+    // The push of the next round re-encrypts the records under the new key.
+    deps.reloadVaultKeys(await deps.vault.getVaults());
+    return "rotated";
+  } catch (error) {
+    // Another manager rotated first: nothing left to do.
+    if (error instanceof VaultKeyRotatedElsewhereError) return "rotated";
+    if (isRequestFailure(error)) throw error;
+    failed.add(task);
+    logError(`Vault ${vaultId} needs a key rotation, which failed`, error);
+    return "pending";
+  }
 }
 
 /** Forget the profile's failed tasks (e.g. after the user verified a changed key). */

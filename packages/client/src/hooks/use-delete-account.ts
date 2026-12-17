@@ -1,7 +1,7 @@
 import { secretsStore } from "@repo/store";
 import { logError } from "@repo/util";
 import { useCallback, useContext, useRef, useState } from "react";
-import { WrongPasswordError } from "../account/change-password";
+import { freshLoginError, WrongPasswordError } from "../account/change-password";
 import {
   AccountDeletionFailedError,
   AccountDeletionUnconfirmedError,
@@ -9,11 +9,6 @@ import {
   SoleVaultOwnerError,
 } from "../account/delete-account";
 import { removeProfile } from "../account/remove-profile";
-import {
-  LoginThrottledError,
-  SecondFactorCancelledError,
-  SecondFactorExpiredError,
-} from "../login";
 import { useSecondFactorPrompt } from "../providers/SecondFactorPromptProvider";
 import { SessionContext } from "../providers/SessionProvider";
 import { useStore } from "../providers/StoreProvider";
@@ -99,32 +94,37 @@ export function useDeleteAccount() {
     try {
       await deleteAccount(trpc, attachServer, profile, password, prompt);
     } catch (e) {
-      if (e instanceof WrongPasswordError) {
-        // A deleted account answers like a wrong password (no enumeration).
-        return unconfirmed.current ? "maybe_deleted" : "wrong_password";
-      }
-      if (e instanceof LoginThrottledError) return "throttled";
-      if (e instanceof SecondFactorCancelledError || e instanceof SecondFactorExpiredError)
-        return "second_factor";
-      if (e instanceof SoleVaultOwnerError) {
-        setSoleOwnedVaultIds(e.vaultIds);
-        return "sole_owner";
-      }
-      if (e instanceof AccountDeletionUnconfirmedError) {
-        unconfirmed.current = true;
-        return "unconfirmed";
-      }
-      if (!(e instanceof AccountDeletionFailedError)) logError("Account deletion failed", e);
-      return "failed";
+      return deletionError(e);
     }
 
+    await removeDeletedProfile(active.entry.profileId);
+    return undefined;
+  }
+
+  async function removeDeletedProfile(profileId: string) {
     try {
-      await removeProfile({ lock, store }, { profileId: active.entry.profileId });
+      await removeProfile({ lock, store }, { profileId });
     } catch (e) {
       // The account is gone either way; the profile can be removed from the list.
       logError("Removing the deleted account's profile failed", e);
     }
-    return undefined;
+  }
+
+  function deletionError(e: unknown): DeleteAccountError {
+    // A deleted account answers like a wrong password (no enumeration).
+    if (e instanceof WrongPasswordError && unconfirmed.current) return "maybe_deleted";
+    const loginError = freshLoginError(e);
+    if (loginError) return loginError;
+    if (e instanceof SoleVaultOwnerError) {
+      setSoleOwnedVaultIds(e.vaultIds);
+      return "sole_owner";
+    }
+    if (e instanceof AccountDeletionUnconfirmedError) {
+      unconfirmed.current = true;
+      return "unconfirmed";
+    }
+    if (!(e instanceof AccountDeletionFailedError)) logError("Account deletion failed", e);
+    return "failed";
   }
 
   const clearDeleteError = useCallback(() => setDeleteError(undefined), []);

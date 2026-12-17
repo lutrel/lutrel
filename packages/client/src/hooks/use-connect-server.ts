@@ -1,6 +1,6 @@
 import { deriveOpaquePassword, wipe } from "@repo/crypto";
 import type { AccountKeyMaterial, MemberVault, PendingRecovery } from "@repo/schema";
-import { sameVaults, secretsStore } from "@repo/store";
+import { type LocalProfile, sameVaults, secretsStore } from "@repo/store";
 import { logError } from "@repo/util";
 import { useContext, useRef } from "react";
 import { HeldSession } from "../account/held-session";
@@ -19,7 +19,7 @@ import {
 } from "../login";
 import { useSecondFactorPrompt } from "../providers/SecondFactorPromptProvider";
 import { SessionContext } from "../providers/SessionProvider";
-import { reloadVaultKeys, useStore } from "../providers/StoreProvider";
+import { type ActiveProfile, reloadVaultKeys, useStore } from "../providers/StoreProvider";
 import { finishPendingRecovery, parsePendingRecovery, RecoveryFailedError } from "../recover";
 import { persistSession } from "../util/persist-session";
 import { useTRPCClient } from "../util/trpc";
@@ -57,6 +57,16 @@ export type ServerLogin = (
   email: string,
   onSecondFactor: SecondFactorPrompt,
 ) => Promise<AccountLogin>;
+
+type AttachOutcome = { result: ConnectResult; profileId?: string; info?: AccountLogin };
+
+type LinkedProfile = Extract<LocalProfile, { mode: "linked" }>;
+
+type AttachTarget = { active: ActiveProfile; profile: LinkedProfile; stored: AccountKeyMaterial };
+
+type AttachAttempt = { session: HeldSession; epoch: number; password?: string };
+
+type CheckedKeys = { cachedVaults: MemberVault[]; material: AccountKeyMaterial };
 
 // One connect at a time, app-wide: the unlock and `useAutoReconnect` can both
 // try right after an unlock, and a second login would only race the first (and
@@ -151,7 +161,7 @@ export function useConnectServer(onSecondFactor?: SecondFactorPrompt) {
     login: ServerLogin,
     epoch: number,
     password?: string,
-  ): Promise<{ result: ConnectResult; profileId?: string; info?: AccountLogin }> {
+  ): Promise<AttachOutcome> {
     if (!stillUnlocked(epoch)) return { result: "cancelled" };
     if (secretsStore.hasServerSession) return { result: "online" };
     // The profile that is unlocked now: switching profiles locks first.
@@ -163,63 +173,97 @@ export function useConnectServer(onSecondFactor?: SecondFactorPrompt) {
       logError("The unlocked profile holds no key material to check the server's against");
       return { result: "unreachable" };
     }
-    const { profileId } = active.entry;
 
     // Hold the session back until it's checked. A session that is never
     // attached is never used, and dies via its TTL.
     const session = new HeldSession();
     try {
-      let info: AccountLogin;
-      try {
-        info = await login(session.hold, profile.email, prompt);
-      } catch (e) {
-        return { result: loginFailure(e) };
-      }
-      if (!session.isHeld) return { result: "unreachable" };
-
-      // The email now belongs to another account (e.g. re-registered after a
-      // server reset). Its keys and data must never meet this vault's.
-      if (info.userId !== profile.userId) {
-        logError("The server account no longer matches this device's vault");
-        return { result: "rejected" };
-      }
-      // Re-check: the vault may have been locked during the login.
-      if (!stillUnlocked(epoch)) return { result: "cancelled" };
-
-      let material: AccountKeyMaterial;
-      let cachedVaults: MemberVault[];
-      try {
-        cachedVaults = await active.vault.getVaults();
-        material = await checkedKeyMaterial(info, stored, password);
-      } catch (e) {
-        if (!stillUnlocked(epoch)) return { result: "cancelled" };
-        if (e instanceof ServerKeyringMismatchError) {
-          logError("The server's keys don't open this device's vault", e);
-          return { result: "rejected" };
-        }
-        logError("Checking the server's keys failed", e);
-        return { result: "unreachable" };
-      }
-      if (!stillUnlocked(epoch)) return { result: "cancelled" };
-
-      try {
-        await storeRef.current.saveAccount(profileId, material, info.vaultKeys, {
-          recoveryWrap: info.recoveryKeys,
-        });
-        if (!stillUnlocked(epoch)) return { result: "cancelled" };
-        if (!sameVaults(cachedVaults, info.vaultKeys)) reloadVaultKeys(info.vaultKeys);
-
-        await session.attach(attachServer);
-      } catch (e) {
-        logError("Connecting to the server failed", e);
-        return { result: "unreachable" };
-      }
-
-      await persistSession(profileId);
-      return { result: "online", profileId, info };
+      return await attachHeld({ active, profile, stored }, login, { session, epoch, password });
     } finally {
       session.release();
     }
+  }
+
+  async function attachHeld(
+    target: AttachTarget,
+    login: ServerLogin,
+    attempt: AttachAttempt,
+  ): Promise<AttachOutcome> {
+    const info = await checkedLogin(target.profile, login, attempt);
+    if (typeof info === "string") return { result: info };
+    const checked = await checkedServerKeys(target, info, attempt);
+    if (typeof checked === "string") return { result: checked };
+    if (!stillUnlocked(attempt.epoch)) return { result: "cancelled" };
+
+    const { profileId } = target.active.entry;
+    const result = await adoptSession(profileId, info, checked, attempt);
+    return result === "online" ? { result, profileId, info } : { result };
+  }
+
+  /** The login, once it is this vault's account and the vault is still unlocked. */
+  async function checkedLogin(
+    profile: LinkedProfile,
+    login: ServerLogin,
+    { session, epoch }: AttachAttempt,
+  ): Promise<AccountLogin | ConnectResult> {
+    let info: AccountLogin;
+    try {
+      info = await login(session.hold, profile.email, prompt);
+    } catch (e) {
+      return loginFailure(e);
+    }
+    if (!session.isHeld) return "unreachable";
+
+    // The email now belongs to another account (e.g. re-registered after a
+    // server reset). Its keys and data must never meet this vault's.
+    if (info.userId !== profile.userId) {
+      logError("The server account no longer matches this device's vault");
+      return "rejected";
+    }
+    // Re-check: the vault may have been locked during the login.
+    return stillUnlocked(epoch) ? info : "cancelled";
+  }
+
+  async function checkedServerKeys(
+    { active, stored }: AttachTarget,
+    info: AccountLogin,
+    { epoch, password }: AttachAttempt,
+  ): Promise<CheckedKeys | ConnectResult> {
+    try {
+      const cachedVaults = await active.vault.getVaults();
+      return { cachedVaults, material: await checkedKeyMaterial(info, stored, password) };
+    } catch (e) {
+      if (!stillUnlocked(epoch)) return "cancelled";
+      if (e instanceof ServerKeyringMismatchError) {
+        logError("The server's keys don't open this device's vault", e);
+        return "rejected";
+      }
+      logError("Checking the server's keys failed", e);
+      return "unreachable";
+    }
+  }
+
+  async function adoptSession(
+    profileId: string,
+    info: AccountLogin,
+    { cachedVaults, material }: CheckedKeys,
+    { session, epoch }: AttachAttempt,
+  ): Promise<ConnectResult> {
+    try {
+      await storeRef.current.saveAccount(profileId, material, info.vaultKeys, {
+        recoveryWrap: info.recoveryKeys,
+      });
+      if (!stillUnlocked(epoch)) return "cancelled";
+      if (!sameVaults(cachedVaults, info.vaultKeys)) reloadVaultKeys(info.vaultKeys);
+
+      await session.attach(attachServer);
+    } catch (e) {
+      logError("Connecting to the server failed", e);
+      return "unreachable";
+    }
+
+    await persistSession(profileId);
+    return "online";
   }
 
   async function checkedKeyMaterial(

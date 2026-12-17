@@ -1,11 +1,16 @@
-import { deriveOpaquePassword, normalizeEmail, wipe } from "@repo/crypto";
+import {
+  type BiometricKeyMaterial,
+  deriveOpaquePassword,
+  normalizeEmail,
+  wipe,
+} from "@repo/crypto";
 import type { AccountKeyMaterial, VaultUnlockInfo } from "@repo/schema";
-import { secretsStore } from "@repo/store";
+import { type LocalProfile, secretsStore } from "@repo/store";
 import { logError } from "@repo/util";
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { rekeyLocalIfBelowFloor } from "../account/rekey-password-keys";
 import { storeRekeyedWrap } from "../account/store-rekeyed-wrap";
-import type { SecondFactorPrompt } from "../login";
+import type { PendingDeviceLogin, SecondFactorPrompt } from "../login";
 import { staleDeviceCredentialKey } from "../preferences/preference-keys";
 import { usePreferences } from "../providers/PreferencesProvider";
 import { useSecondFactorPrompt } from "../providers/SecondFactorPromptProvider";
@@ -31,6 +36,12 @@ import { useLogin } from "./use-login";
  *   (adding an account needs the server)
  */
 export type UnlockError = "failed" | "wrong_account";
+
+type UnlockTarget = {
+  active: ActiveProfile;
+  profile: LocalProfile;
+  material: AccountKeyMaterial;
+};
 
 export function useUnlock() {
   const [unlockError, setUnlockError] = useState<UnlockError>();
@@ -115,48 +126,71 @@ export function useUnlock() {
   ): Promise<boolean> {
     setUnlockError(undefined);
     const active = store.current();
-    const profile = active?.profile;
-    const material = active?.accountKeyMaterial;
-    if (!active || !profile || !material) {
+    if (!active?.profile || !active.accountKeyMaterial) {
       setUnlockError("failed");
       return false;
     }
+    const target = { active, profile: active.profile, material: active.accountKeyMaterial };
 
-    // Kept by the unlock for the reconnect (`useAutoReconnect`) and the biometric enrollment.
-    const opaquePassword =
-      profile.mode === "linked" ? await deriveOpaquePassword(password, profile.email) : undefined;
+    const opaquePassword = await reconnectPassword(target.profile, password);
     if (await unlockWithPassword(active, password, opaquePassword)) {
-      await persistSession(active.entry.profileId);
-      if (profile.mode === "local") void rekeyLocal(active, password, material);
-      if (profile.mode === "linked" && !networkOffline)
-        void connect(password).then((result) => {
-          releaseIfDone(active)(result);
-          if (result === "online")
-            void removeStaleDeviceCredential(trpc, preferences, active.entry.profileId);
-        });
+      await afterPasswordUnlock(target, password);
       return true;
     }
     if (opaquePassword) wipe(opaquePassword);
 
-    // A reset made here waits for the server: the old password must not undo it.
-    if (profile.mode === "linked" && !networkOffline && !active.pendingRecovery) {
-      // A closed code prompt isn't a wrong password: no error for it.
-      let cancelled = false;
-      const ask = onSecondFactor ?? contextPrompt;
-      const tracked: SecondFactorPrompt = Object.assign(
-        async (state: { invalid: boolean }) => {
-          const code = await ask(state);
-          if (code === null) cancelled = true;
-          return code;
-        },
-        { cancelled: ask.cancelled, done: ask.done },
-      );
-      const info = await loginUser(profile.email, password, tracked);
-      if (info) return await unlock(info);
-      if (cancelled || ask.cancelled?.()) return false;
-    }
+    const unlocked = await unlockOnServer(target, password, onSecondFactor);
+    if (unlocked !== undefined) return unlocked;
     setUnlockError("failed");
     return false;
+  }
+
+  /** Kept by the unlock for the reconnect (`useAutoReconnect`) and the biometric enrollment. */
+  async function reconnectPassword(profile: LocalProfile, password: string) {
+    return profile.mode === "linked"
+      ? await deriveOpaquePassword(password, profile.email)
+      : undefined;
+  }
+
+  async function afterPasswordUnlock(
+    { active, profile, material }: UnlockTarget,
+    password: string,
+  ) {
+    await persistSession(active.entry.profileId);
+    if (profile.mode === "local") void rekeyLocal(active, password, material);
+    if (profile.mode === "linked" && !networkOffline)
+      void connect(password).then((result) => {
+        releaseIfDone(active)(result);
+        if (result === "online")
+          void removeStaleDeviceCredential(trpc, preferences, active.entry.profileId);
+      });
+  }
+
+  /**
+   * The password didn't open the local copy: online, the server login decides. Resolves
+   * `undefined` when it can't (offline, or a wrong password).
+   */
+  async function unlockOnServer(
+    { active, profile }: UnlockTarget,
+    password: string,
+    onSecondFactor?: SecondFactorPrompt,
+  ): Promise<boolean | undefined> {
+    // A reset made here waits for the server: the old password must not undo it.
+    if (profile.mode !== "linked" || networkOffline || active.pendingRecovery) return undefined;
+    // A closed code prompt isn't a wrong password: no error for it.
+    let cancelled = false;
+    const ask = onSecondFactor ?? contextPrompt;
+    const tracked: SecondFactorPrompt = Object.assign(
+      async (state: { invalid: boolean }) => {
+        const code = await ask(state);
+        if (code === null) cancelled = true;
+        return code;
+      },
+      { cancelled: ask.cancelled, done: ask.done },
+    );
+    const info = await loginUser(profile.email, password, tracked);
+    if (info) return await unlock(info);
+    return cancelled || ask.cancelled?.() ? false : undefined;
   }
 
   /**
@@ -264,29 +298,12 @@ export function useUnlock() {
     const { profile, accountKeyMaterial: material, biometricKeyMaterial } = active;
     if (!biometricKeyMaterial || !profile || !material) return;
 
-    const login =
-      profile.mode === "linked" && hasDeviceLogin(biometricKeyMaterial) && !networkOffline
-        ? await deviceLogin.take(biometricKeyMaterial.credentialId)
-        : undefined;
-    const { profileId } = active.entry;
-    let unlocked: Awaited<ReturnType<ReturnType<typeof biometricAuthenticator>["authenticate"]>>;
-    try {
-      unlocked = await biometricAuthenticator().authenticate(biometricKeyMaterial, {
-        profileId,
-        challenge: login?.challenge,
-      });
-    } catch (e) {
-      login?.discard();
-      // Offered again after the next password unlock.
-      if (e instanceof BiometricGoneError) {
-        // The material goes with the enrollment; the id is what the server still holds.
-        if (hasDeviceLogin(biometricKeyMaterial))
-          preferences.set(staleDeviceCredentialKey(profileId), biometricKeyMaterial.credentialId);
-        await store.forgetQuickUnlock(profileId, { keepSession: true });
-      }
-      throw e;
-    }
-    const { accountKey, assertion } = unlocked;
+    const login = await takeDeviceLogin(profile, biometricKeyMaterial);
+    const { accountKey, assertion } = await authenticateBiometric(
+      active.entry.profileId,
+      biometricKeyMaterial,
+      login,
+    );
     try {
       unlockWithAccountKey(
         profile.mode,
@@ -309,6 +326,35 @@ export function useUnlock() {
     void connectWithDevice((session, email, ask) =>
       login.finish(assertion, session, email, ask),
     ).then((result) => deviceLogin.settle(login, result));
+  }
+
+  async function takeDeviceLogin(profile: LocalProfile, material: BiometricKeyMaterial) {
+    return profile.mode === "linked" && hasDeviceLogin(material) && !networkOffline
+      ? await deviceLogin.take(material.credentialId)
+      : undefined;
+  }
+
+  async function authenticateBiometric(
+    profileId: string,
+    material: BiometricKeyMaterial,
+    login: PendingDeviceLogin | undefined,
+  ) {
+    try {
+      return await biometricAuthenticator().authenticate(material, {
+        profileId,
+        challenge: login?.challenge,
+      });
+    } catch (e) {
+      login?.discard();
+      // Offered again after the next password unlock.
+      if (e instanceof BiometricGoneError) {
+        // The material goes with the enrollment; the id is what the server still holds.
+        if (hasDeviceLogin(material))
+          preferences.set(staleDeviceCredentialKey(profileId), material.credentialId);
+        await store.forgetQuickUnlock(profileId, { keepSession: true });
+      }
+      throw e;
+    }
   }
 
   /** Start the biometric unlock's device login ahead of the click (see `useDeviceLogin`). */

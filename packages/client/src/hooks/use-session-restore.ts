@@ -15,6 +15,29 @@ import { isSignedOut, isUnauthorized } from "../util/trpc-errors";
 export type RestoreStatus = "restoring" | "restored" | "needs-login";
 type RestoreResult = Exclude<RestoreStatus, "restoring"> | "signed-out";
 
+/** The restored server session, if any, checked with a heartbeat. */
+async function checkRestoredSession(
+  trpc: ReturnType<typeof useTRPCClient>,
+  profileId: string,
+  { signedOut, detachServer }: { signedOut: () => Promise<void>; detachServer: () => void },
+): Promise<RestoreResult> {
+  if (!secretsStore.hasServerSession) return "restored";
+  try {
+    await trpc.user.heartbeat.query();
+  } catch (e) {
+    if (isSignedOut(e)) {
+      await signedOut();
+      return "signed-out";
+    }
+    // A network error leaves the session as it is: the next sync tries again.
+    if (isUnauthorized(e)) {
+      detachServer();
+      await persistSession(profileId);
+    }
+  }
+  return "restored";
+}
+
 /**
  * Restore the active profile's unlocked vault from OS secure storage (one
  * biometric prompt) instead of an Argon2 unlock (ADR 0001 D2). The vault keys
@@ -53,23 +76,7 @@ function useRestoreLogin() {
       }
 
       onUnlocked?.();
-
-      // A network error leaves the session as it is: the next sync tries again.
-      if (secretsStore.hasServerSession) {
-        try {
-          await trpc.user.heartbeat.query();
-        } catch (e) {
-          if (isSignedOut(e)) {
-            await signedOut();
-            return "signed-out";
-          }
-          if (isUnauthorized(e)) {
-            detachServer();
-            await persistSession(profileId);
-          }
-        }
-      }
-      return "restored";
+      return await checkRestoredSession(trpc, profileId, { signedOut, detachServer });
     },
     [restoreLogin, detachServer, lock, active, trpc, signedOut],
   );

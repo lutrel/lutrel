@@ -203,67 +203,97 @@ function unique<T>(values: T[]): T[] {
 
 const EMAIL_TITLE = /^e-?mail(\s+address)?$/i;
 
-/**
- * The record's payload, or why it can't be imported. A website that is no URL,
- * domain or app id is kept as a "Website" field, an empty title becomes the host,
- * the username (or email) or "Imported item"; a long one is cut.
- */
-export function finishRecord(record: ForeignRecord): RecordData | SkipReason {
-  const customFields: CustomField[] = (record.customFields ?? [])
+function foreignCustomFields(fields: ForeignField[]): CustomField[] {
+  return fields
     .filter((field) => field.value.trim() !== "")
     .map((field) => ({
       type: field.secret ? "secret" : "text",
       title: field.title.trim() || "Field",
       value: field.value,
     }));
+}
 
-  const websites: string[] = [];
-  for (const raw of record.websites ?? []) {
-    if (raw.trim() === "") continue;
-    if (parseWebsite(raw)) websites.push(normalizeWebsite(raw));
-    else customFields.push({ type: "text", title: "Website", value: raw.trim() });
-  }
+/** The websites that are one, normalized; the rest as "Website" fields. */
+function splitWebsites(raw: string[]): { websites: string[]; others: CustomField[] } {
+  const given = raw.filter((value) => value.trim() !== "");
+  return {
+    websites: given.filter((value) => parseWebsite(value)).map((value) => normalizeWebsite(value)),
+    others: given
+      .filter((value) => !parseWebsite(value))
+      .map((value): CustomField => ({ type: "text", title: "Website", value: value.trim() })),
+  };
+}
 
-  const fields = Object.fromEntries(
-    Object.entries(record.fields ?? {}).filter(([, value]) => value !== undefined && value !== ""),
+/** Takes the value out of an email custom field, for a login without an email. */
+function takeEmailField(customFields: CustomField[]): string | undefined {
+  const index = customFields.findIndex(
+    (f) => f.type === "text" && EMAIL_TITLE.test(f.title) && f.value.length <= MAX_FIELD_LENGTH,
   );
-  if (record.type === "login" && fields.email === undefined) {
-    const index = customFields.findIndex(
-      (f) => f.type === "text" && EMAIL_TITLE.test(f.title) && f.value.length <= MAX_FIELD_LENGTH,
-    );
-    if (index >= 0) fields.email = customFields.splice(index, 1)[0]!.value;
-  }
-  const account = [fields.username, fields.email].find((v) => typeof v === "string");
-  const title = (
-    record.title?.trim() ||
+  return index >= 0 ? customFields.splice(index, 1)[0]!.value : undefined;
+}
+
+function recordTitle(
+  title: string | undefined,
+  websites: string[],
+  account: string | undefined,
+): string {
+  return (
+    title?.trim() ||
     websites.map((value) => websiteHost(value)).find(Boolean) ||
     account ||
     "Imported item"
   ).slice(0, MAX_TITLE_LENGTH);
-  const tags = normalizeTags((record.tags ?? []).map(sanitizeTag)).slice(0, MAX_TAGS);
-  const hasPassword = typeof fields.password === "string";
+}
 
-  const candidate = {
-    type: record.type,
-    title,
-    ...fields,
-    ...(record.type === "login" && websites.length > 0
-      ? { websites: unique(websites).map((value) => ({ value })) }
-      : {}),
-    ...(hasPassword && record.passwordChangedAt
-      ? { passwordChangedAt: record.passwordChangedAt }
-      : {}),
-    ...(record.note?.trim() ? { note: record.note } : {}),
-    ...(record.favorite ? { favorite: true } : {}),
-    ...(tags.length > 0 ? { tags } : {}),
-    ...(customFields.length > 0 ? { customFields } : {}),
+/** Note, favourite and tags, each only when set. */
+function recordExtras({ note, favorite, tags = [] }: ForeignRecord) {
+  const cleanTags = normalizeTags(tags.map(sanitizeTag)).slice(0, MAX_TAGS);
+  return {
+    ...(note?.trim() ? { note } : {}),
+    ...(favorite ? { favorite: true } : {}),
+    ...(cleanTags.length > 0 ? { tags: cleanTags } : {}),
   };
+}
+
+function validRecord(candidate: unknown): RecordData | SkipReason {
   const result = recordDataSchema.safeParse(candidate);
   if (!result.success) {
     return result.error.issues.some((issue) => issue.code === "too_big") ? "too_large" : "invalid";
   }
   const bytes = recordPayloadBytes(recordPayloadJson(result.data));
   return bytes > MAX_RECORD_PAYLOAD_BYTES ? "too_large" : result.data;
+}
+
+/**
+ * The record's payload, or why it can't be imported. A website that is no URL,
+ * domain or app id is kept as a "Website" field, an empty title becomes the host,
+ * the username (or email) or "Imported item"; a long one is cut.
+ */
+export function finishRecord(record: ForeignRecord): RecordData | SkipReason {
+  const { websites, others } = splitWebsites(record.websites ?? []);
+  const customFields = [...foreignCustomFields(record.customFields ?? []), ...others];
+  const fields = Object.fromEntries(
+    Object.entries(record.fields ?? {}).filter(([, value]) => value !== undefined && value !== ""),
+  );
+  if (record.type === "login" && fields.email === undefined) {
+    const email = takeEmailField(customFields);
+    if (email !== undefined) fields.email = email;
+  }
+  const account = [fields.username, fields.email].find((v) => typeof v === "string");
+
+  return validRecord({
+    type: record.type,
+    title: recordTitle(record.title, websites, account),
+    ...fields,
+    ...(record.type === "login" && websites.length > 0
+      ? { websites: unique(websites).map((value) => ({ value })) }
+      : {}),
+    ...(typeof fields.password === "string" && record.passwordChangedAt
+      ? { passwordChangedAt: record.passwordChangedAt }
+      : {}),
+    ...recordExtras(record),
+    ...(customFields.length > 0 ? { customFields } : {}),
+  });
 }
 
 export class ForeignImportBuilder {

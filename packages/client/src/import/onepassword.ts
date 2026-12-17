@@ -82,56 +82,65 @@ const seconds = (value: number | undefined) => (value ? isoDate(value * 1000) : 
 /** Every section field as text; `secret` for concealed ones. Files have no text. */
 type Field = { id: string; title: string; value: string; secret: boolean; raw: FieldValue };
 
-function fieldText(value: FieldValue): string | undefined {
-  if (value.string !== undefined) return value.string;
-  if (value.concealed !== undefined) return value.concealed;
-  if (value.totp !== undefined) return value.totp;
-  if (value.url !== undefined) return value.url;
-  if (value.email !== undefined)
-    return typeof value.email === "string" ? value.email : value.email.email_address;
-  if (value.phone !== undefined) return value.phone;
-  if (value.creditCardNumber !== undefined) return value.creditCardNumber;
-  if (value.creditCardType !== undefined) return value.creditCardType;
-  if (value.menu !== undefined) return value.menu;
-  if (value.gender !== undefined) return value.gender;
-  if (value.date !== undefined) return seconds(value.date)?.slice(0, 10);
-  if (value.monthYear !== undefined) {
-    const text = String(value.monthYear);
+const asText = (value: string) => value;
+
+/** How each kind of value reads as text, in the order a value with several is read. */
+const FIELD_TEXT: {
+  [K in Exclude<keyof FieldValue, "file">]-?: (
+    value: NonNullable<FieldValue[K]>,
+  ) => string | undefined;
+} = {
+  string: asText,
+  concealed: asText,
+  totp: asText,
+  url: asText,
+  email: (email) => (typeof email === "string" ? email : email.email_address),
+  phone: asText,
+  creditCardNumber: asText,
+  creditCardType: asText,
+  menu: asText,
+  gender: asText,
+  date: (date) => seconds(date)?.slice(0, 10),
+  monthYear: (monthYear) => {
+    const text = String(monthYear);
     return `${text.slice(4, 6)}/${text.slice(2, 4)}`;
-  }
-  if (value.address !== undefined) {
-    const a = value.address;
-    return [a.street, [a.zip, a.city].filter(Boolean).join(" "), a.state, a.country]
+  },
+  address: (a) =>
+    [a.street, [a.zip, a.city].filter(Boolean).join(" "), a.state, a.country]
       .filter(Boolean)
-      .join("\n");
-  }
-  if (value.sshKey !== undefined)
-    return typeof value.sshKey === "string" ? value.sshKey : value.sshKey.privateKey;
-  return undefined;
+      .join("\n"),
+  sshKey: (key) => (typeof key === "string" ? key : key.privateKey),
+};
+
+type TextKind = keyof typeof FIELD_TEXT;
+
+function fieldText(value: FieldValue): string | undefined {
+  const kind = (Object.keys(FIELD_TEXT) as TextKind[]).find((k) => value[k] !== undefined);
+  // TypeScript can't tie a looked-up kind to its reader's parameter type.
+  const read = kind && (FIELD_TEXT[kind] as (value: unknown) => string | undefined);
+  return kind && read ? read(value[kind]) : undefined;
+}
+
+function sectionField(field: SectionField): Field | undefined {
+  const raw = field.value ?? {};
+  if (raw.file !== undefined) return undefined;
+  const value = fieldText(raw);
+  if (value === undefined) return undefined;
+  return {
+    id: field.id ?? "",
+    title: field.title || field.id || "",
+    value,
+    secret: raw.concealed !== undefined,
+    raw,
+  };
 }
 
 function sectionFields(item: OnePasswordItem): { fields: Field[]; files: number } {
-  const fields: Field[] = [];
-  let files = 0;
-  for (const section of item.details?.sections ?? []) {
-    for (const field of section.fields ?? []) {
-      const raw = field.value ?? {};
-      if (raw.file !== undefined) {
-        files++;
-        continue;
-      }
-      const value = fieldText(raw);
-      if (value === undefined) continue;
-      fields.push({
-        id: field.id ?? "",
-        title: field.title || field.id || "",
-        value,
-        secret: raw.concealed !== undefined,
-        raw,
-      });
-    }
-  }
-  return { fields, files };
+  const all = (item.details?.sections ?? []).flatMap((section) => section.fields ?? []);
+  return {
+    fields: all.map(sectionField).filter((field) => field !== undefined),
+    files: all.filter((field) => field.value?.file !== undefined).length,
+  };
 }
 
 /** Takes fields out of `fields` as they are used; what's left becomes custom fields. */
@@ -158,99 +167,105 @@ class FieldPool {
   }
 }
 
-function typed(
-  item: OnePasswordItem,
-  pool: FieldPool,
-): Omit<ForeignRecord, "title" | "note" | "favorite" | "tags"> {
+type TypedRecord = Omit<ForeignRecord, "title" | "note" | "favorite" | "tags">;
+
+function loginRecord(item: OnePasswordItem, pool: FieldPool): TypedRecord {
   const details = item.details ?? {};
   const loginField = (designation: string) =>
     details.loginFields?.find((f) => f.designation === designation)?.value;
-  const totp = () => pool.take((f) => f.raw.totp !== undefined)?.value;
-  const websites = [
-    ...(item.overview?.urls ?? []).map((u) => u.url ?? ""),
-    item.overview?.url ?? "",
-  ];
+  return {
+    type: "login",
+    fields: {
+      username: loginField("username"),
+      email: pool.take((f) => f.raw.email !== undefined)?.value,
+      password: loginField("password") ?? details.password,
+      totp: pool.take((f) => f.raw.totp !== undefined)?.value,
+    },
+    websites: [...(item.overview?.urls ?? []).map((u) => u.url ?? ""), item.overview?.url ?? ""],
+  };
+}
 
-  switch (item.categoryUuid) {
-    case CATEGORY.login:
-    case CATEGORY.password:
-      return {
-        type: "login",
-        fields: {
-          username: loginField("username"),
-          email: pool.take((f) => f.raw.email !== undefined)?.value,
-          password: loginField("password") ?? details.password,
-          totp: totp(),
-        },
-        websites,
-      };
-    case CATEGORY.card:
-      return {
-        type: "card",
-        fields: {
-          cardholderName: pool.byId("cardholder"),
-          number: pool.byId("ccnum"),
-          expiry: pool.byId("expiry"),
-          securityCode: pool.byId("cvv"),
-          pin: pool.byId("pin"),
-        },
-      };
-    case CATEGORY.identity: {
-      const address = pool.take((f) => f.id === "address")?.raw.address;
-      return {
-        type: "identity",
-        fields: {
-          firstName: pool.byId("firstname"),
-          lastName: pool.byId("lastname"),
-          birthDate: pool.byId("birthdate"),
-          email: pool.byId("email"),
-          phone: pool.byId("defphone", "cellphone", "homephone", "busphone"),
-          street: address?.street,
-          postalCode: address?.zip,
-          city: address?.city,
-          country: address?.country,
-        },
-        customFields: address?.state ? [{ title: "State", value: address.state }] : [],
-      };
-    }
-    case CATEGORY.note:
-      return { type: "note" };
-    case CATEGORY.wifi: {
-      const security = pool.byId("wireless_security");
-      const mapped = security ? WIFI_SECURITY[security] : undefined;
-      return {
-        type: "wifi",
-        fields: {
-          ssid: pool.byId("network_name"),
-          password: pool.byId("wireless_password") ?? details.password,
-          security: mapped,
-        },
-        customFields: security && !mapped ? [{ title: "Security", value: security }] : [],
-      };
-    }
-    case CATEGORY.apiKey:
-      return {
-        type: "api_key",
-        fields: {
-          keyId: pool.byId("username"),
-          secret: pool.byId("credential"),
-          host: pool.byId("hostname"),
-        },
-      };
-    case CATEGORY.sshKey: {
-      const key = pool.take((f) => f.raw.sshKey !== undefined)?.raw.sshKey;
-      return {
-        type: "ssh_key",
-        fields:
-          typeof key === "object"
-            ? { privateKey: key.privateKey, publicKey: key.metadata?.publicKey }
-            : { privateKey: key },
-      };
-    }
-    default:
-      // A category with no type here (bank account, passport, …): a note, its fields as custom fields.
-      return { type: "note" };
-  }
+function identityRecord(_: OnePasswordItem, pool: FieldPool): TypedRecord {
+  const address = pool.take((f) => f.id === "address")?.raw.address;
+  return {
+    type: "identity",
+    fields: {
+      firstName: pool.byId("firstname"),
+      lastName: pool.byId("lastname"),
+      birthDate: pool.byId("birthdate"),
+      email: pool.byId("email"),
+      phone: pool.byId("defphone", "cellphone", "homephone", "busphone"),
+      street: address?.street,
+      postalCode: address?.zip,
+      city: address?.city,
+      country: address?.country,
+    },
+    customFields: address?.state ? [{ title: "State", value: address.state }] : [],
+  };
+}
+
+function wifiRecord(item: OnePasswordItem, pool: FieldPool): TypedRecord {
+  const security = pool.byId("wireless_security");
+  const mapped = security ? WIFI_SECURITY[security] : undefined;
+  return {
+    type: "wifi",
+    fields: {
+      ssid: pool.byId("network_name"),
+      password: pool.byId("wireless_password") ?? item.details?.password,
+      security: mapped,
+    },
+    customFields: security && !mapped ? [{ title: "Security", value: security }] : [],
+  };
+}
+
+function sshKeyRecord(_: OnePasswordItem, pool: FieldPool): TypedRecord {
+  const key = pool.take((f) => f.raw.sshKey !== undefined)?.raw.sshKey;
+  return {
+    type: "ssh_key",
+    fields:
+      typeof key === "object"
+        ? { privateKey: key.privateKey, publicKey: key.metadata?.publicKey }
+        : { privateKey: key },
+  };
+}
+
+const TYPED = new Map<string, (item: OnePasswordItem, pool: FieldPool) => TypedRecord>([
+  [CATEGORY.login, loginRecord],
+  [CATEGORY.password, loginRecord],
+  [
+    CATEGORY.card,
+    (_, pool) => ({
+      type: "card",
+      fields: {
+        cardholderName: pool.byId("cardholder"),
+        number: pool.byId("ccnum"),
+        expiry: pool.byId("expiry"),
+        securityCode: pool.byId("cvv"),
+        pin: pool.byId("pin"),
+      },
+    }),
+  ],
+  [CATEGORY.identity, identityRecord],
+  [CATEGORY.note, () => ({ type: "note" })],
+  [CATEGORY.wifi, wifiRecord],
+  [
+    CATEGORY.apiKey,
+    (_, pool) => ({
+      type: "api_key",
+      fields: {
+        keyId: pool.byId("username"),
+        secret: pool.byId("credential"),
+        host: pool.byId("hostname"),
+      },
+    }),
+  ],
+  [CATEGORY.sshKey, sshKeyRecord],
+]);
+
+function typed(item: OnePasswordItem, pool: FieldPool): TypedRecord {
+  const build = TYPED.get(item.categoryUuid ?? "");
+  // A category with no type here (bank account, passport, …): a note, its fields as custom fields.
+  return build ? build(item, pool) : { type: "note" };
 }
 
 /** Larger is a zip bomb, not an export: the records alone, files aside, are a few MB. */
@@ -277,36 +292,41 @@ export function importOnePassword(file: OnePasswordExport): ForeignImport {
     const vaultTag = vaults.length > 1 ? vault.attrs?.name : undefined;
     for (const item of vault.items ?? []) {
       const title = item.overview?.title ?? "";
-      const { fields, files } = sectionFields(item);
-      if (item.categoryUuid === CATEGORY.document || item.details?.documentAttributes) {
+      if (item.categoryUuid === CATEGORY.document || item.details?.documentAttributes)
         builder.skip(title || "Untitled", "unsupported_type");
-        continue;
-      }
-      const pool = new FieldPool(fields);
-      const record = typed(item, pool);
-      const history = item.details?.passwordHistory ?? [];
-      builder.add({
-        ...record,
-        title,
-        note: item.details?.notesPlain,
-        favorite: (item.favIndex ?? 0) > 0,
-        tags: [
-          ...(vaultTag ? [vaultTag] : []),
-          ...(item.overview?.tags ?? []),
-          ...(item.state === "archived" ? ["Archived"] : []),
-        ],
-        customFields: [...(record.customFields ?? []), ...pool.rest()],
-        createdAt: seconds(item.createdAt),
-        passwordChangedAt: latestDate(history.map((h) => seconds(h.time))),
-        leftBehind: {
-          previousPasswords: history.length,
-          attachments: files,
-          passkeys: item.details?.passkey ? 1 : 0,
-        },
-      });
+      else builder.add({ ...itemRecord(item), title, tags: itemTags(item, vaultTag) });
     }
   }
   return builder.build();
+}
+
+function itemTags(item: OnePasswordItem, vaultTag: string | undefined): string[] {
+  return [
+    ...(vaultTag ? [vaultTag] : []),
+    ...(item.overview?.tags ?? []),
+    ...(item.state === "archived" ? ["Archived"] : []),
+  ];
+}
+
+function itemRecord(item: OnePasswordItem): Omit<ForeignRecord, "title" | "tags"> {
+  const { fields, files } = sectionFields(item);
+  const pool = new FieldPool(fields);
+  const record = typed(item, pool);
+  const details = item.details ?? {};
+  const history = details.passwordHistory ?? [];
+  return {
+    ...record,
+    note: details.notesPlain,
+    favorite: (item.favIndex ?? 0) > 0,
+    customFields: [...(record.customFields ?? []), ...pool.rest()],
+    createdAt: seconds(item.createdAt),
+    passwordChangedAt: latestDate(history.map((h) => seconds(h.time))),
+    leftBehind: {
+      previousPasswords: history.length,
+      attachments: files,
+      passkeys: details.passkey ? 1 : 0,
+    },
+  };
 }
 
 /**

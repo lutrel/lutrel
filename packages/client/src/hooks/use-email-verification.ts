@@ -30,6 +30,37 @@ export const EMAIL_VERIFICATION_ERROR_MESSAGES: Record<EmailVerificationError, s
   failed: "That didn't work. Try again.",
 };
 
+/** Whether the server has the email verified; a sync the verification paused resumes once it has. */
+function useEmailVerified(queryKey: unknown[], enabled: boolean, paused: boolean) {
+  const { syncManager } = useStore();
+  const trpc = useTRPCClient();
+  const { data } = useQuery({
+    queryKey,
+    enabled,
+    queryFn: async (): Promise<EmailVerificationStatus> =>
+      await trpc.user.emailVerificationStatus.query(),
+  });
+  const verified = data?.verified;
+
+  useEffect(() => {
+    if (verified && paused) void syncManager?.sync();
+  }, [verified, paused, syncManager]);
+  return verified;
+}
+
+function verificationState(
+  checked: boolean,
+  verified: boolean | undefined,
+  paused: boolean,
+): {
+  /** The account's email still needs verifying. */
+  required: boolean;
+  verified: boolean | undefined;
+} {
+  if (!checked) return { required: false, verified: undefined };
+  return { required: verified === undefined ? paused : !verified, verified };
+}
+
 /**
  * Until the email is verified the server neither syncs nor shares (`SyncStatus.paused`); see
  * docs/architecture/auth.md (Email verification).
@@ -46,17 +77,8 @@ export function useEmailVerification() {
 
   const online = mode === "online" && profile?.mode === "linked";
   const queryKey = [EMAIL_VERIFICATION_KEY, profile?.userId];
-  const { data } = useQuery({
-    queryKey,
-    enabled: online && emailVerification,
-    queryFn: async (): Promise<EmailVerificationStatus> =>
-      await trpc.user.emailVerificationStatus.query(),
-  });
-  const verified = data?.verified;
-
-  useEffect(() => {
-    if (verified && paused) void syncManager?.sync();
-  }, [verified, paused, syncManager]);
+  const checked = online && emailVerification;
+  const verified = useEmailVerified(queryKey, checked, paused);
 
   async function run(kind: "verify" | "resend", action: () => Promise<unknown>): Promise<boolean> {
     setError(undefined);
@@ -91,9 +113,7 @@ export function useEmailVerification() {
   const clearError = useCallback(() => setError(undefined), []);
 
   return {
-    /** The account's email still needs verifying. */
-    required: emailVerification && online && (verified === undefined ? paused : !verified),
-    verified: emailVerification && online ? verified : undefined,
+    ...verificationState(checked, verified, paused),
     email: profile?.mode === "linked" ? profile.email : undefined,
     verify,
     resend,

@@ -88,72 +88,74 @@ const IDENTITY_EXTRAS: [key: string, title: string, secret?: boolean][] = [
   ["licenseNumber", "License number", true],
 ];
 
-function typed(
-  item: BitwardenItem,
-): Omit<ForeignRecord, "title" | "note" | "favorite" | "tags"> | undefined {
-  const fields = customFields(item);
-  switch (item.type) {
-    case LOGIN: {
-      const login = item.login ?? {};
-      return {
-        type: "login",
-        fields: { username: s(login.username), password: s(login.password), totp: s(login.totp) },
-        websites: (login.uris ?? []).map((u) => u.uri ?? ""),
-        customFields: fields,
-        passwordChangedAt: latestDate([
-          isoDate(login.passwordRevisionDate),
-          ...(item.passwordHistory ?? []).map((h) => isoDate(h.lastUsedDate)),
-        ]),
-      };
-    }
-    case SECURE_NOTE:
-      return { type: "note", customFields: fields };
-    case CARD: {
-      const card = item.card ?? {};
-      return {
-        type: "card",
-        fields: {
-          cardholderName: s(card.cardholderName),
-          number: s(card.number),
-          expiry: cardExpiry(card.expMonth, card.expYear),
-          securityCode: s(card.code),
-        },
-        customFields: [{ title: "Brand", value: card.brand ?? "" }, ...fields],
-      };
-    }
-    case IDENTITY: {
-      const id = item.identity ?? {};
-      return {
-        type: "identity",
-        fields: {
-          firstName: s(id.firstName),
-          lastName: s(id.lastName),
-          email: s(id.email),
-          phone: s(id.phone),
-          street: [id.address1, id.address2, id.address3].filter(Boolean).join("\n"),
-          postalCode: s(id.postalCode),
-          city: s(id.city),
-          country: s(id.country),
-        },
-        customFields: [
-          ...IDENTITY_EXTRAS.map(([key, title, secret]) => ({
-            title,
-            value: id[key] ?? "",
-            secret,
-          })),
-          ...fields,
-        ],
-      };
-    }
-    case SSH_KEY:
-      return {
-        type: "ssh_key",
-        fields: { privateKey: s(item.sshKey?.privateKey), publicKey: s(item.sshKey?.publicKey) },
-        customFields: fields,
-      };
-    default:
-      return undefined;
-  }
+type TypedRecord = Omit<ForeignRecord, "title" | "note" | "favorite" | "tags">;
+
+function loginRecord(item: BitwardenItem, fields: ForeignField[]): TypedRecord {
+  const login = item.login ?? {};
+  return {
+    type: "login",
+    fields: { username: s(login.username), password: s(login.password), totp: s(login.totp) },
+    websites: (login.uris ?? []).map((u) => u.uri ?? ""),
+    customFields: fields,
+    passwordChangedAt: latestDate([
+      isoDate(login.passwordRevisionDate),
+      ...(item.passwordHistory ?? []).map((h) => isoDate(h.lastUsedDate)),
+    ]),
+  };
+}
+
+function cardRecord(item: BitwardenItem, fields: ForeignField[]): TypedRecord {
+  const card = item.card ?? {};
+  return {
+    type: "card",
+    fields: {
+      cardholderName: s(card.cardholderName),
+      number: s(card.number),
+      expiry: cardExpiry(card.expMonth, card.expYear),
+      securityCode: s(card.code),
+    },
+    customFields: [{ title: "Brand", value: card.brand ?? "" }, ...fields],
+  };
+}
+
+function identityRecord(item: BitwardenItem, fields: ForeignField[]): TypedRecord {
+  const id = item.identity ?? {};
+  return {
+    type: "identity",
+    fields: {
+      firstName: s(id.firstName),
+      lastName: s(id.lastName),
+      email: s(id.email),
+      phone: s(id.phone),
+      street: [id.address1, id.address2, id.address3].filter(Boolean).join("\n"),
+      postalCode: s(id.postalCode),
+      city: s(id.city),
+      country: s(id.country),
+    },
+    customFields: [
+      ...IDENTITY_EXTRAS.map(([key, title, secret]) => ({ title, value: id[key] ?? "", secret })),
+      ...fields,
+    ],
+  };
+}
+
+const TYPED = new Map<number, (item: BitwardenItem, fields: ForeignField[]) => TypedRecord>([
+  [LOGIN, loginRecord],
+  [SECURE_NOTE, (_, fields) => ({ type: "note", customFields: fields })],
+  [CARD, cardRecord],
+  [IDENTITY, identityRecord],
+  [
+    SSH_KEY,
+    (item, fields) => ({
+      type: "ssh_key",
+      fields: { privateKey: s(item.sshKey?.privateKey), publicKey: s(item.sshKey?.publicKey) },
+      customFields: fields,
+    }),
+  ],
+]);
+
+function typed(item: BitwardenItem): TypedRecord | undefined {
+  return TYPED.get(item.type)?.(item, customFields(item));
 }
 
 /** Folders and collections become tags; earlier passwords and passkeys are left behind. */

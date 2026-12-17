@@ -62,70 +62,86 @@ class FakeServer {
     this.beforeNextPush = undefined;
     await before?.();
 
-    const results: PushResult[] = [];
-    for (const recordId of new Set(changes.map((c) => c.recordId))) {
-      const chain = changes.filter((c) => c.recordId === recordId);
-      const staged: ServerRow[] = [];
-      const answers: PushResult[] = [];
-      let head = this.head(recordId);
-      let failure: Failure | null = null;
-
-      for (const change of chain) {
-        const { clientChangeId } = change;
-        const stored = this.rows.find(
-          (r) => r.recordId === recordId && r.clientChangeId === clientChangeId,
-        );
-        if (stored) {
-          answers.push({ clientChangeId, status: "applied", record: stored });
-        } else if (change.keyVersion !== this.keyVersion(change.vaultId)) {
-          failure ??= { clientChangeId, status: "rejected", reason: "key_version" };
-          answers.push({ ...failure, clientChangeId });
-        } else if (failure || (head?.version ?? 0) !== change.baseVersion) {
-          failure ??= {
-            clientChangeId,
-            status: "stale",
-            headVersion: this.head(recordId)?.version ?? 0,
-          };
-          answers.push({ ...failure, clientChangeId });
-        } else {
-          const now = new Date().toISOString();
-          const row: ServerRow = {
-            recordId,
-            vaultId: change.vaultId,
-            encryptedData: change.encryptedData,
-            encryptionNonce: change.encryptionNonce,
-            cryptoVersion: change.cryptoVersion,
-            keyVersion: change.keyVersion,
-            tombstoneKind: change.op === "delete" ? (change.tombstoneKind ?? null) : null,
-            version: (head?.version ?? 0) + 1,
-            clientUpdatedAt: change.clientUpdatedAt,
-            clientChangeId,
-            created_at: now,
-            updated_at: now,
-            deleted_at: change.op === "delete" ? now : null,
-          };
-          staged.push(row);
-          head = row;
-          answers.push({ clientChangeId, status: "applied", record: row });
-        }
-      }
-
-      if (failure) {
-        const first = failure;
-        results.push(
-          ...answers.map((a) =>
-            a.status === "applied" && !staged.includes(a.record as ServerRow)
-              ? a
-              : { ...first, clientChangeId: a.clientChangeId },
-          ),
-        );
-      } else {
-        this.rows.push(...staged);
-        results.push(...answers);
-      }
-    }
+    const results = [...new Set(changes.map((c) => c.recordId))].flatMap((recordId) =>
+      this.applyChain(
+        recordId,
+        changes.filter((c) => c.recordId === recordId),
+      ),
+    );
     // In the order of the changes.
     return changes.map((c) => results.find((r) => r.clientChangeId === c.clientChangeId)!);
+  };
+
+  /** A record's changes, all or nothing. */
+  private applyChain(recordId: string, chain: PushChange[]): PushResult[] {
+    const staged: ServerRow[] = [];
+    const answers: PushResult[] = [];
+    let head = this.head(recordId);
+    let failure: Failure | null = null;
+
+    for (const change of chain) {
+      const { clientChangeId } = change;
+      const stored = this.rows.find(
+        (r) => r.recordId === recordId && r.clientChangeId === clientChangeId,
+      );
+      if (stored) {
+        answers.push({ clientChangeId, status: "applied", record: stored });
+        continue;
+      }
+      failure ??= this.refusal(change, head);
+      if (failure) {
+        answers.push({ ...failure, clientChangeId });
+        continue;
+      }
+      head = stagedRow(change, head);
+      staged.push(head);
+      answers.push({ clientChangeId, status: "applied", record: head });
+    }
+
+    if (!failure) {
+      this.rows.push(...staged);
+      return answers;
+    }
+    const first = failure;
+    return answers.map((a) =>
+      a.status === "applied" && !staged.includes(a.record as ServerRow)
+        ? a
+        : { ...first, clientChangeId: a.clientChangeId },
+    );
+  }
+
+  private refusal(change: PushChange, head: ServerRow | undefined): Failure | null {
+    const { clientChangeId } = change;
+    if (change.keyVersion !== this.keyVersion(change.vaultId))
+      return { clientChangeId, status: "rejected", reason: "key_version" };
+    if ((head?.version ?? 0) !== change.baseVersion)
+      return {
+        clientChangeId,
+        status: "stale",
+        headVersion: this.head(change.recordId)?.version ?? 0,
+      };
+    return null;
+  }
+}
+
+/** The server's row for an applied change on top of `head`. */
+function stagedRow(change: PushChange, head: ServerRow | undefined): ServerRow {
+  const now = new Date().toISOString();
+  const deleted = change.op === "delete";
+  return {
+    recordId: change.recordId,
+    vaultId: change.vaultId,
+    encryptedData: change.encryptedData,
+    encryptionNonce: change.encryptionNonce,
+    cryptoVersion: change.cryptoVersion,
+    keyVersion: change.keyVersion,
+    tombstoneKind: deleted ? (change.tombstoneKind ?? null) : null,
+    version: (head?.version ?? 0) + 1,
+    clientUpdatedAt: change.clientUpdatedAt,
+    clientChangeId: change.clientChangeId,
+    created_at: now,
+    updated_at: now,
+    deleted_at: deleted ? now : null,
   };
 }
 

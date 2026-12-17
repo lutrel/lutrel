@@ -51,7 +51,14 @@ export function summarizeSync(
       detail:
         "This vault has no account, so nothing syncs. Create an online account to back it up and use it on other devices.",
     };
+  // Online but the manager not enabled yet (sign-in, unlock): about to sync, not offline.
+  const offline =
+    networkOffline || mode === "offline" || (status.phase === "offline" && status.enabled);
+  return stuckSummary(status) ?? roundSummary(status, { offline, networkOffline, pendingRecovery });
+}
 
+/** What stops changes from syncing until someone acts. */
+function stuckSummary(status: SyncStatus): SyncSummary | undefined {
   if (status.vaultsMissing.length > 0)
     return {
       state: "error",
@@ -80,10 +87,13 @@ export function summarizeSync(
       title: "Some changes didn't sync",
       detail: `${changes(status.parked)} couldn't be uploaded. They stay on this device until you retry.`,
     };
+  return undefined;
+}
 
-  // Online but the manager not enabled yet (sign-in, unlock): about to sync, not offline.
-  const offline =
-    networkOffline || mode === "offline" || (status.phase === "offline" && status.enabled);
+type Connection = { offline: boolean; networkOffline: boolean; pendingRecovery: boolean };
+
+function roundSummary(status: SyncStatus, connection: Connection): SyncSummary {
+  const { offline, networkOffline } = connection;
   if (status.phase === "error" && !offline)
     return {
       state: "error",
@@ -102,25 +112,7 @@ export function summarizeSync(
         "Verify your email address to start syncing: enter the code we sent you under Settings → Account. Everything you do is saved on this device meanwhile.",
     };
 
-  if (offline && pendingRecovery)
-    return {
-      state: "offline",
-      title: "Password reset waiting",
-      detail:
-        "Your new password works on this device. Your account switches to it once the server is reachable; until then nothing syncs.",
-    };
-
-  if (offline) {
-    const waiting =
-      status.pending > 0
-        ? `${changes(status.pending)} saved on this device. `
-        : "Everything you do is saved on this device. ";
-    return {
-      state: "offline",
-      title: networkOffline ? "Offline" : "Not connected",
-      detail: `${waiting}${networkOffline ? "It syncs once you're back online." : "It syncs once the server is reachable again."}`,
-    };
-  }
+  if (offline) return offlineSummary(status, connection);
 
   if (status.pending > 0)
     return {
@@ -130,6 +122,28 @@ export function summarizeSync(
     };
 
   return { state: "synced", title: "Synced", detail: "Your account has every change." };
+}
+
+function offlineSummary(
+  status: SyncStatus,
+  { networkOffline, pendingRecovery }: Connection,
+): SyncSummary {
+  if (pendingRecovery)
+    return {
+      state: "offline",
+      title: "Password reset waiting",
+      detail:
+        "Your new password works on this device. Your account switches to it once the server is reachable; until then nothing syncs.",
+    };
+  const waiting =
+    status.pending > 0
+      ? `${changes(status.pending)} saved on this device. `
+      : "Everything you do is saved on this device. ";
+  return {
+    state: "offline",
+    title: networkOffline ? "Offline" : "Not connected",
+    detail: `${waiting}${networkOffline ? "It syncs once you're back online." : "It syncs once the server is reachable again."}`,
+  };
 }
 
 // Not Intl.RelativeTimeFormat: Hermes (React Native) doesn't implement it.

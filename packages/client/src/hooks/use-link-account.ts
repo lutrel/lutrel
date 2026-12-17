@@ -1,4 +1,5 @@
 import { normalizeEmail } from "@repo/crypto";
+import type { AccountKeyMaterial } from "@repo/schema";
 import { type LocalProfile, secretsStore } from "@repo/store";
 import { logError } from "@repo/util";
 import { useCallback, useContext, useState } from "react";
@@ -13,7 +14,7 @@ import {
 } from "../account/link-local-vault";
 import { LoginThrottledError } from "../login";
 import { SessionContext } from "../providers/SessionProvider";
-import { useStore } from "../providers/StoreProvider";
+import { type ActiveProfile, useStore } from "../providers/StoreProvider";
 import { RegistrationFinishFailedError, RegistrationStartFailedError } from "../register";
 import { endServerSession } from "../util/end-server-session";
 import { persistSession } from "../util/persist-session";
@@ -84,25 +85,14 @@ export function useLinkAccount() {
     invite: string | undefined,
   ): Promise<LinkAccountError | undefined> {
     const epoch = secretsStore.lockEpoch;
-    const active = store.current();
-    const material = active?.accountKeyMaterial;
-    if (!secretsStore.isVaultUnlocked || active?.profile?.mode !== "local" || !material)
-      return "failed";
-    if (active.entry.demo) return "demo";
-    const { profileId } = active.entry;
+    const target = linkTarget(store.current());
+    if (typeof target === "string") return target;
+    const { active, material } = target;
 
     // ADR 0001 D9: the password is verified locally first.
     if (!(await opensPasswordWrap(password, material))) return "wrong_password";
-
-    let keyring: ReturnType<typeof localVaultKeyring>;
-    try {
-      const recovery = await active.vault.getRecoveryKeyMaterial();
-      if (!recovery) return "failed";
-      keyring = localVaultKeyring(material, recovery, await active.vault.getVaults());
-    } catch (e) {
-      logError("Reading the local vault's keys failed", e);
-      return "failed";
-    }
+    const keyring = await readKeyring(active, material);
+    if (!keyring) return "failed";
 
     let linked: LinkedAccount;
     try {
@@ -112,43 +102,65 @@ export function useLinkAccount() {
       return linkFailure(e);
     }
 
-    const { info } = linked;
     const session = HeldSession.of(linked.session);
     try {
-      // Locked or switched meanwhile: the account exists, linking again finishes it.
-      if (secretsStore.lockEpoch !== epoch || store.current()?.entry.profileId !== profileId)
-        return "failed";
-      // Another profile on this device is that account already: the registry holds it once.
-      if (store.profiles.some((p) => p.userId === info.userId && p.profileId !== profileId)) {
-        logError("This device has a profile for the account already");
-        return "failed";
-      }
-
-      const profile: LocalProfile = { profileId, mode: "linked", email, userId: info.userId };
-      try {
-        // The server's copy of the keyring this vault just uploaded: the same wraps.
-        await store.saveAccount(
-          profileId,
-          { ...info.userPasswordKeys, userKeyPair: info.userKeyPair },
-          info.vaultKeys,
-          { profile, recoveryWrap: info.recoveryKeys },
-        );
-      } catch (e) {
-        logError("Linking the local vault failed", e);
-        return "failed";
-      }
-      try {
-        // Online from here on: the sync uploads the outbox.
-        await session.attach(linkServer);
-      } catch (e) {
-        // Linked all the same: `offline` until the next sign-in, which uploads it then.
-        logError("Attaching the new account's session failed", e);
-      }
-      await persistSession(profileId);
-      return undefined;
+      return await adoptAccount(
+        { profileId: active.entry.profileId, epoch, email },
+        linked.info,
+        session,
+      );
     } finally {
       session.release();
     }
+  }
+
+  async function readKeyring(active: ActiveProfile, material: AccountKeyMaterial) {
+    try {
+      const recovery = await active.vault.getRecoveryKeyMaterial();
+      return recovery && localVaultKeyring(material, recovery, await active.vault.getVaults());
+    } catch (e) {
+      logError("Reading the local vault's keys failed", e);
+      return null;
+    }
+  }
+
+  /** Makes the profile the new account's, unless the vault was locked or switched meanwhile. */
+  async function adoptAccount(
+    { profileId, epoch, email }: { profileId: string; epoch: number; email: string },
+    info: LinkedAccount["info"],
+    session: HeldSession,
+  ): Promise<LinkAccountError | undefined> {
+    // Locked or switched meanwhile: the account exists, linking again finishes it.
+    if (secretsStore.lockEpoch !== epoch || store.current()?.entry.profileId !== profileId)
+      return "failed";
+    // Another profile on this device is that account already: the registry holds it once.
+    if (store.profiles.some((p) => p.userId === info.userId && p.profileId !== profileId)) {
+      logError("This device has a profile for the account already");
+      return "failed";
+    }
+
+    const profile: LocalProfile = { profileId, mode: "linked", email, userId: info.userId };
+    try {
+      // The server's copy of the keyring this vault just uploaded: the same wraps.
+      await store.saveAccount(
+        profileId,
+        { ...info.userPasswordKeys, userKeyPair: info.userKeyPair },
+        info.vaultKeys,
+        { profile, recoveryWrap: info.recoveryKeys },
+      );
+    } catch (e) {
+      logError("Linking the local vault failed", e);
+      return "failed";
+    }
+    try {
+      // Online from here on: the sync uploads the outbox.
+      await session.attach(linkServer);
+    } catch (e) {
+      // Linked all the same: `offline` until the next sign-in, which uploads it then.
+      logError("Attaching the new account's session failed", e);
+    }
+    await persistSession(profileId);
+    return undefined;
   }
 
   /**
@@ -178,6 +190,16 @@ export function useLinkAccount() {
   const clearLinkError = useCallback(() => setLinkError(undefined), []);
 
   return { linkAccount, linkError, clearLinkError, linking };
+}
+
+/** The unlocked local profile to link, with its key material. */
+function linkTarget(
+  active: ActiveProfile | null,
+): { active: ActiveProfile; material: AccountKeyMaterial } | LinkAccountError {
+  const material = active?.accountKeyMaterial;
+  if (!secretsStore.isVaultUnlocked || active?.profile?.mode !== "local" || !material)
+    return "failed";
+  return active.entry.demo ? "demo" : { active, material };
 }
 
 function linkFailure(e: unknown): LinkAccountError {
