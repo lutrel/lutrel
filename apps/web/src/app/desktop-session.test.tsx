@@ -125,8 +125,13 @@ describe("desktop app session (keychain)", () => {
   // One lock per test: the lock's in-flight guard is module state, and only the reload resets it.
   it("a lock from the shell (screen lock, sleep, close) drops the keychain session, so the next open asks to unlock", async () => {
     await persistLoginBundle(ALICE.profileId, await unlockedBeforeQuit());
+    const listen = vi.spyOn(window, "addEventListener");
     const app = openApp();
     await screen.findByText("unlocked");
+    // The lock listener is a passive effect: under load it attaches after "unlocked" renders.
+    await vi.waitFor(() =>
+      expect(listen).toHaveBeenCalledWith(DESKTOP_LOCK_EVENT, expect.any(Function)),
+    );
     // A 401 during the logout detaches the server and saves the session again.
     vi.spyOn(secretsStore, "hasServerSession", "get").mockReturnValue(true);
     trpcClient.login.logout.mutate.mockImplementationOnce(async () => {

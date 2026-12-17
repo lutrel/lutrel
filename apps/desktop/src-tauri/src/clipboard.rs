@@ -266,14 +266,20 @@ mod tests {
         assert_eq!(board.text.borrow().as_deref(), Some("second"));
     }
 
+    // The app uses AppKit only on the main thread; tests run on parallel threads, and two pasteboards read at once
+    // crashed in `stringForType` (SIGSEGV, PB-204). The guard keeps the real-pasteboard tests one at a time.
+    #[cfg(target_os = "macos")]
+    static APPKIT: Mutex<()> = Mutex::new(());
+
     // A private pasteboard, so the tests never touch the developer's clipboard; the commands and the sleep wipe
     // run the same AppKitPasteboard on the general one (manual check: apps/desktop/CLAUDE.md, Window, tray and lock).
     #[cfg(target_os = "macos")]
-    fn private_board(text: &str) -> appkit::AppKitPasteboard {
+    fn private_board(text: &str) -> (std::sync::MutexGuard<'static, ()>, appkit::AppKitPasteboard) {
+        let guard = APPKIT.lock().unwrap_or_else(|e| e.into_inner());
         let board =
             appkit::AppKitPasteboard(objc2_app_kit::NSPasteboard::pasteboardWithUniqueName());
         write_text(&board, text);
-        board
+        (guard, board)
     }
 
     /// A copy as an app makes it; returns the change count after it.
@@ -297,7 +303,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn the_real_nspasteboard_is_empty_after_clearing() {
-        let board = private_board("secret");
+        let (_one_at_a_time, board) = private_board("secret");
         assert!(holds_text(&board));
         board.clear();
         assert!(!holds_text(&board));
@@ -307,7 +313,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn the_real_nspasteboard_keeps_a_newer_copy() {
-        let board = private_board("secret");
+        let (_one_at_a_time, board) = private_board("secret");
         let copied = board.change_count();
         let newer = write_text(&board, "newer");
         assert_ne!(newer, copied);

@@ -12,7 +12,7 @@ import { toBase64 } from "@repo/util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import QuickAccess from "@/features/quick-access";
 import { createFakeStore, profileEntry } from "@/test/fake-store";
-import { renderWithProviders, screen } from "@/test/render";
+import { renderWithProviders, screen, waitFor } from "@/test/render";
 import { SessionRestore } from "./SessionRestore";
 
 // The quick access window's page as QuickAccessApp composes it: the real session and restore, the main
@@ -96,7 +96,9 @@ describe("quick access window", () => {
 
     openPanel();
 
-    expect(await screen.findByRole("combobox", { name: "Search logins" })).toHaveFocus();
+    const search = await screen.findByRole("combobox", { name: "Search logins" });
+    // The focus is a passive effect: under load it runs after the field is in the DOM.
+    await waitFor(() => expect(search).toHaveFocus());
     expect(secretsStore.isVaultUnlocked).toBe(true);
     expect(screen.queryByText("quick unlock")).not.toBeInTheDocument();
   });
