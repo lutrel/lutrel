@@ -47,9 +47,37 @@ if [ -n "$(compose ps -q postgres)" ]; then
   ls -1t backups/pre-*.sql.gz | tail -n +11 | xargs -r rm --
 fi
 
+refuse_empty_database() {
+  echo "Refusing to deploy ${IMAGE_TAG}: ${previous_tag} was deployed here, but $1." >&2
+  echo "A new data volume (Postgres major upgrade) needs the restore in docs/ops/deploy.md first." >&2
+  echo "Stopped before migrate: the server and web of ${previous_tag} keep running" >&2
+  exit 1
+}
+
+# A host with an earlier release must not come up on an empty database. Looked at in a one-off
+# container: compose up would replace the running database before we could check.
+if [ -n "$previous_tag" ]; then
+  # shellcheck disable=SC2016 # expands inside the postgres container
+  cluster=$(compose run --rm --no-deps -T --user postgres --entrypoint sh postgres \
+    -c 'if [ -s "$PGDATA/PG_VERSION" ]; then echo yes; fi' </dev/null)
+  if ! grep -qx yes <<<"$cluster"; then
+    refuse_empty_database "the Postgres data volume holds no database"
+  fi
+fi
+
 # Migrations as the owner role, before anything runs the new server. A failure here leaves the old
 # release running untouched.
 compose up -d --wait --wait-timeout 180 postgres
+if [ -n "$previous_tag" ]; then
+  # shellcheck disable=SC2016 # expands inside the postgres container
+  tables=$(compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At' <<'SQL'
+select count(*) from pg_tables where schemaname = 'public';
+SQL
+  )
+  if [ "$tables" = 0 ]; then
+    refuse_empty_database "its database holds no tables"
+  fi
+fi
 if ! compose run --rm migrate </dev/null; then
   echo "Migrations for ${IMAGE_TAG} failed; ${previous_tag:-the previous release} keeps running" >&2
   exit 1

@@ -65,10 +65,14 @@ CI (`.github/workflows/release.yml`) pipes `infra/deploy/remote-deploy.sh` over 
 In order:
 
 1. Pulls the images, then takes a `pg_dump` of the running database (see [Backups](#backups)).
-2. Runs the migrations (`migrate` service). A failure here stops the deploy and leaves the old release running untouched.
-3. Rolls out the new images and waits for the stack to become healthy. On success it records the release in
+2. If `.deployed-tag` names an earlier release, checks that the Postgres data volume holds a database (in a one-off
+   container, before `postgres` is recreated) and, once `postgres` is up, that it has tables. If not, for example a
+   new volume whose [upgrade](#upgrading-postgres-to-a-new-major-version) hasn't run, the deploy stops and leaves the
+   old release running. A first deploy (no `.deployed-tag`) starts on the empty database.
+3. Runs the migrations (`migrate` service). A failure here stops the deploy and leaves the old release running untouched.
+4. Rolls out the new images and waits for the stack to become healthy. On success it records the release in
    `.deployed-tag` and `.deployed-digests`.
-4. If the stack doesn't become healthy, it prints the server's last log lines and rolls back to the previously
+5. If the stack doesn't become healthy, it prints the server's last log lines and rolls back to the previously
    deployed images (by digest, or by tag for a release deployed before digests were recorded). The deploy still fails.
 
 The rollback restores the old images only, not the database. If the failed release applied a migration the old server
@@ -86,10 +90,11 @@ Since 18 the image keeps its data in `/var/lib/postgresql` (versioned subdirecto
 volume there (`postgres_data_19`) and leaves the old one (`postgres_data`, Postgres 17) untouched.
 
 > **Do the upgrade before the release that ships `postgres:19-alpine`.** The release workflow copies
-> `docker-compose.prod.yml` to the host and `infra/deploy/remote-deploy.sh` then recreates `postgres` on the empty
-> `postgres_data_19` volume and migrates an empty database: production comes up empty. Don't tag a release with the
-> Postgres 19 compose file until step 9 below has passed. The script's pre-deploy `pg_dump` is also skipped whenever
-> `postgres` isn't running, so don't count on it as the backup for this.
+> `docker-compose.prod.yml` to the host; `infra/deploy/remote-deploy.sh` finds the `postgres_data_19` volume empty and
+> stops (step 2 in [Releases and rollback](#releases-and-rollback)), so the release fails and the old one keeps
+> running, now next to the new compose file. Don't tag a release with the Postgres 19 compose file until step 9 below
+> has passed. The script's pre-deploy `pg_dump` is also skipped whenever `postgres` isn't running, so don't count on
+> it as the backup for this.
 
 Rehearse first: restore a copy of a dump into a throwaway `docker run postgres:19-alpine` mounted at
 `/var/lib/postgresql` and check the row counts as in step 7.
