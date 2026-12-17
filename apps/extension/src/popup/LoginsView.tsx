@@ -150,33 +150,20 @@ function LoginRow({
   );
 }
 
-export function LoginsView({
-  status,
-  send,
-  onGenerate,
-  onAppearance,
-  onBiometric,
-  onDesktop,
-}: {
-  status: VaultStatus;
-  send: Send;
-  onGenerate: () => void;
-  onAppearance: () => void;
-  onBiometric: () => void;
-  onDesktop: () => void;
-}) {
-  // undefined while the tab is read; null for a page that can't be filled.
-  const [page, setPage] = useState<Page | null>();
-  const [query, setQuery] = useState("");
+type RowProps = Omit<Parameters<typeof LoginRow>[0], "login">;
+
+function fillFailure(kind: FillKind, outcome: Exclude<FillOutcome, "filled">): string {
+  return kind === "code" && outcome === "no_form" ? NO_CODE_FIELD : FILL_FAILED[outcome];
+}
+
+function emptyText(syncing: boolean, searching: boolean): string {
+  if (syncing) return "Syncing…";
+  return searching ? "No logins match." : "No logins yet.";
+}
+
+/** The host's logins for the query and page; asked again while the list says "syncing". */
+function useLoginList(send: Send, page: Page | null | undefined, query: string) {
   const [list, setList] = useState<LoginList | null>(null);
-  const [notice, setNotice] = useState<Notice | null>(null);
-  const [needsAccess, setNeedsAccess] = useState(false);
-  const [confirming, setConfirming] = useState<{ login: LoginItem; kind: FillKind } | null>(null);
-
-  useEffect(() => {
-    currentPage().then(setPage, () => setPage(null));
-  }, []);
-
   const syncing = list?.syncing === true;
   const ask = useCallback(
     (isStale: () => boolean) =>
@@ -207,6 +194,121 @@ export function LoginsView({
     };
   }, [page, syncing, ask]);
 
+  return { list, syncing };
+}
+
+function LoginsHeader({
+  query,
+  setQuery,
+  send,
+  onGenerate,
+  onAppearance,
+  onBiometric,
+  onDesktop,
+}: {
+  query: string;
+  setQuery: (query: string) => void;
+  send: Send;
+  onGenerate: () => void;
+  onAppearance: () => void;
+  onBiometric: () => void;
+  onDesktop: () => void;
+}) {
+  return (
+    <header className="flex items-center gap-2">
+      <Input
+        type="search"
+        aria-label="Search logins"
+        placeholder="Search logins"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        autoFocus
+      />
+      <IconButton label="Generate" icon={<WandSparklesIcon />} onClick={onGenerate} />
+      <IconButton label="Appearance" icon={<PaletteIcon />} onClick={onAppearance} />
+      {relyingParty() && (
+        <IconButton label="Touch ID" icon={<FingerprintPatternIcon />} onClick={onBiometric} />
+      )}
+      <IconButton label="Desktop app" icon={<LaptopIcon />} onClick={onDesktop} />
+      <IconButton label="Lock" icon={<LockIcon />} onClick={() => void send({ type: "lock" })} />
+    </header>
+  );
+}
+
+function ConfirmFill({
+  login,
+  page,
+  onCancel,
+  onConfirm,
+}: {
+  login: LoginItem;
+  page: Page;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <div
+      role="alertdialog"
+      aria-label="Fill on this page?"
+      className="flex flex-col gap-2 rounded-xl border border-destructive/30 p-3 text-sm"
+    >
+      <p>{mismatch(login, page)} Fill it anyway?</p>
+      <div className="flex justify-end gap-2">
+        <Button type="button" variant="outline" size="sm" onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button type="button" variant="destructive" size="sm" onClick={onConfirm}>
+          Fill anyway
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function NoticeLine({ notice }: { notice: Notice }) {
+  if (notice.alert) return <FieldError variant="box">{notice.text}</FieldError>;
+  return (
+    <div role="status" className="flex items-center gap-2 text-muted-foreground text-sm">
+      {notice.code && <CodeRing {...notice.code} />}
+      <p>{notice.text}</p>
+    </div>
+  );
+}
+
+function LoginSection({
+  label,
+  logins,
+  rowProps,
+  empty,
+}: {
+  label: string;
+  logins: LoginItem[];
+  rowProps: RowProps;
+  empty?: { syncing: boolean; text: string };
+}) {
+  return (
+    <section aria-label={label}>
+      <h2 className="mb-1 font-semibold text-muted-foreground text-xs uppercase">{label}</h2>
+      {logins.length === 0 && empty ? (
+        <Empty className="p-4">
+          <EmptyDescription className="flex items-center justify-center gap-2">
+            {empty.syncing && <Spinner />}
+            {empty.text}
+          </EmptyDescription>
+        </Empty>
+      ) : (
+        <ul>
+          {logins.map((login) => (
+            <LoginRow key={login.recordId} login={login} {...rowProps} />
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+/** The host's credentials and codes of a login, and their copy to the clipboard; failures go to `setNotice`. */
+function useSecrets(send: Send, setNotice: (notice: Notice) => void) {
   async function credentialsOf(login: LoginItem, purpose: CredentialsPurpose) {
     const reply = await send({ type: "credentials", recordId: login.recordId, purpose });
     if (!reply?.credentials && reply?.status.unlocked)
@@ -253,25 +355,38 @@ export function LoginsView({
     });
   }
 
+  return { credentialsOf, codeOf, copy, copyCode };
+}
+
+/** Fills on the page, after the user's confirm where the login doesn't fit it, and asks for site access. */
+function useFill(
+  page: Page | null | undefined,
+  { credentialsOf, codeOf }: ReturnType<typeof useSecrets>,
+  setNotice: (notice: Notice | null) => void,
+) {
+  const [needsAccess, setNeedsAccess] = useState(false);
+  const [confirming, setConfirming] = useState<{ login: LoginItem; kind: FillKind } | null>(null);
+
+  /** Puts the login or its code on the page; undefined when the host had none to give. */
+  async function fillOnPage(target: Page, login: LoginItem, kind: FillKind) {
+    if (kind === "code") {
+      const totp = await codeOf(login, "fill");
+      return totp && (await fillCodeOnPage(target, totp.code));
+    }
+    const credentials = await credentialsOf(login, "fill");
+    return credentials && (await fillPage(target, credentials));
+  }
+
   /** Fills on a fitting website only; anything else needs the user's deliberate confirm. */
   async function fill(login: LoginItem, kind: FillKind, confirmed = false) {
     if (!page) return;
     if (!login.fitsPage && !confirmed) return setConfirming({ login, kind });
     setConfirming(null);
     if (!(await canFill(page))) return setNeedsAccess(true);
-    let outcome: FillOutcome;
-    if (kind === "code") {
-      const totp = await codeOf(login, "fill");
-      if (!totp) return;
-      outcome = await fillCodeOnPage(page, totp.code);
-    } else {
-      const credentials = await credentialsOf(login, "fill");
-      if (!credentials) return;
-      outcome = await fillPage(page, credentials);
-    }
+    const outcome = await fillOnPage(page, login, kind);
+    if (!outcome) return;
     if (outcome === "filled") return window.close();
-    const text = kind === "code" && outcome === "no_form" ? NO_CODE_FIELD : FILL_FAILED[outcome];
-    setNotice({ text, alert: true });
+    setNotice({ text: fillFailure(kind, outcome), alert: true });
   }
 
   function allowAccess() {
@@ -286,34 +401,94 @@ export function LoginsView({
     );
   }
 
+  return { fill, confirming, setConfirming, needsAccess, allowAccess };
+}
+
+/** The open tab's page; undefined while the tab is read, null for a page that can't be filled. */
+function useCurrentPage() {
+  const [page, setPage] = useState<Page | null>();
+  useEffect(() => {
+    currentPage().then(setPage, () => setPage(null));
+  }, []);
+  return page;
+}
+
+/** The logins suggested for the page (none while searching), then all logins or the results. */
+function LoginLists({
+  list,
+  page,
+  searching,
+  syncing,
+  rowProps,
+}: {
+  list: LoginList;
+  page: Page | null | undefined;
+  searching: boolean;
+  syncing: boolean;
+  rowProps: RowProps;
+}) {
+  const suggested = searching ? [] : list.suggested;
+  return (
+    <>
+      {suggested.length > 0 && page && (
+        <LoginSection label={`Suggested for ${page.host}`} logins={suggested} rowProps={rowProps} />
+      )}
+      <LoginSection
+        label={searching ? "Results" : "All logins"}
+        logins={list.results}
+        rowProps={rowProps}
+        empty={{ syncing, text: emptyText(syncing, searching) }}
+      />
+    </>
+  );
+}
+
+export function LoginsView({
+  status,
+  send,
+  onGenerate,
+  onAppearance,
+  onBiometric,
+  onDesktop,
+}: {
+  status: VaultStatus;
+  send: Send;
+  onGenerate: () => void;
+  onAppearance: () => void;
+  onBiometric: () => void;
+  onDesktop: () => void;
+}) {
+  const page = useCurrentPage();
+  const [query, setQuery] = useState("");
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const { list, syncing } = useLoginList(send, page, query);
+  const secrets = useSecrets(send, setNotice);
+  const { fill, confirming, setConfirming, needsAccess, allowAccess } = useFill(
+    page,
+    secrets,
+    setNotice,
+  );
+
   const active = status.profiles.find((profile) => profile.profileId === status.activeProfileId);
-  const suggested = !query.trim() ? (list?.suggested ?? []) : [];
-  const rowProps = {
+  const searching = query.trim() !== "";
+  const rowProps: RowProps = {
     page: page ?? null,
-    onFill: (login: LoginItem, kind: FillKind) => void fill(login, kind),
-    onCopy: (login: LoginItem, field: "username" | "password") => void copy(login, field),
-    onCopyCode: (login: LoginItem) => void copyCode(login),
+    onFill: (login, kind) => void fill(login, kind),
+    onCopy: (login, field) => void secrets.copy(login, field),
+    onCopyCode: (login) => void secrets.copyCode(login),
   };
 
   return (
     <main className="flex flex-col gap-3 p-3">
-      <header className="flex items-center gap-2">
-        <Input
-          type="search"
-          aria-label="Search logins"
-          placeholder="Search logins"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          autoFocus
-        />
-        <IconButton label="Generate" icon={<WandSparklesIcon />} onClick={onGenerate} />
-        <IconButton label="Appearance" icon={<PaletteIcon />} onClick={onAppearance} />
-        {relyingParty() && (
-          <IconButton label="Touch ID" icon={<FingerprintPatternIcon />} onClick={onBiometric} />
-        )}
-        <IconButton label="Desktop app" icon={<LaptopIcon />} onClick={onDesktop} />
-        <IconButton label="Lock" icon={<LockIcon />} onClick={() => void send({ type: "lock" })} />
-      </header>
+      <LoginsHeader
+        query={query}
+        setQuery={setQuery}
+        send={send}
+        onGenerate={onGenerate}
+        onAppearance={onAppearance}
+        onBiometric={onBiometric}
+        onDesktop={onDesktop}
+      />
       <PendingLogin send={send} />
       {needsAccess && page && (
         <div role="alert" className="flex items-center justify-between gap-2 text-sm">
@@ -324,68 +499,22 @@ export function LoginsView({
         </div>
       )}
       {confirming && page && (
-        <div
-          role="alertdialog"
-          aria-label="Fill on this page?"
-          className="flex flex-col gap-2 rounded-xl border border-destructive/30 p-3 text-sm"
-        >
-          <p>{mismatch(confirming.login, page)} Fill it anyway?</p>
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="outline" size="sm" onClick={() => setConfirming(null)}>
-              Cancel
-            </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              size="sm"
-              onClick={() => void fill(confirming.login, confirming.kind, true)}
-            >
-              Fill anyway
-            </Button>
-          </div>
-        </div>
+        <ConfirmFill
+          login={confirming.login}
+          page={page}
+          onCancel={() => setConfirming(null)}
+          onConfirm={() => void fill(confirming.login, confirming.kind, true)}
+        />
       )}
-      {notice &&
-        (notice.alert ? (
-          <FieldError variant="box">{notice.text}</FieldError>
-        ) : (
-          <div role="status" className="flex items-center gap-2 text-muted-foreground text-sm">
-            {notice.code && <CodeRing {...notice.code} />}
-            <p>{notice.text}</p>
-          </div>
-        ))}
-      {suggested.length > 0 && page && (
-        <section aria-label={`Suggested for ${page.host}`}>
-          <h2 className="mb-1 font-semibold text-muted-foreground text-xs uppercase">
-            Suggested for {page.host}
-          </h2>
-          <ul>
-            {suggested.map((login) => (
-              <LoginRow key={login.recordId} login={login} {...rowProps} />
-            ))}
-          </ul>
-        </section>
-      )}
+      {notice && <NoticeLine notice={notice} />}
       {list && (
-        <section aria-label={query.trim() ? "Results" : "All logins"}>
-          <h2 className="mb-1 font-semibold text-muted-foreground text-xs uppercase">
-            {query.trim() ? "Results" : "All logins"}
-          </h2>
-          {list.results.length === 0 ? (
-            <Empty className="p-4">
-              <EmptyDescription className="flex items-center justify-center gap-2">
-                {syncing && <Spinner />}
-                {syncing ? "Syncing…" : query.trim() ? "No logins match." : "No logins yet."}
-              </EmptyDescription>
-            </Empty>
-          ) : (
-            <ul>
-              {list.results.map((login) => (
-                <LoginRow key={login.recordId} login={login} {...rowProps} />
-              ))}
-            </ul>
-          )}
-        </section>
+        <LoginLists
+          list={list}
+          page={page}
+          searching={searching}
+          syncing={syncing}
+          rowProps={rowProps}
+        />
       )}
       <footer className="text-muted-foreground text-xs">{active?.label}</footer>
     </main>

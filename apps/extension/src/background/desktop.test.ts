@@ -87,6 +87,47 @@ function fakeApp() {
       queueMicrotask(() => {
         if (connected) for (const listener of listeners) listener({ ...message, id: request.id });
       });
+    function confirm(request: Message) {
+      if (!pairing || request.pairing !== "p-1") return answer(request, { type: "error" });
+      const key = fromBase64(pairing.key);
+      const extensionNonce = fromBase64(request.nonce as string);
+      const commitment = fromBase64(pairing.commitment);
+      const transcript = concatBytes(
+        text(NATIVE_PAIR_CONTEXT),
+        key,
+        commitment,
+        pairing.nonce,
+        extensionNonce,
+      );
+      const valid =
+        toBase64(sha256(extensionNonce)) === pairing.commitment &&
+        ed25519.verify(fromBase64(request.signature as string), transcript, key);
+      if (!valid) return answer(request, { type: "pair", status: "bad_signature" });
+      app.code = nativePairingCode(key, pairing.nonce, extensionNonce);
+      const keyB64 = pairing.key;
+      app.decide = (status) => {
+        if (status === "ok") app.paired.set(keyB64, 0);
+        answer(request, { type: "pair", status });
+      };
+    }
+    function unlock(request: Message) {
+      const key = request.key as string;
+      const counter = request.counter as number;
+      if (!app.paired.has(key)) return answer(request, { type: "unlock", status: "not_paired" });
+      const signed = ed25519.verify(
+        fromBase64(request.signature as string),
+        nativeUnlockMessage(fromBase64(key), counter),
+        fromBase64(key),
+      );
+      if (!signed) return answer(request, { type: "unlock", status: "bad_signature" });
+      if (counter <= (app.paired.get(key) ?? 0))
+        return answer(request, { type: "unlock", status: "replay" });
+      app.paired.set(key, counter);
+      if (app.vault !== "open") return answer(request, { type: "unlock", status: "locked" });
+      const bundle = seal(fromBase64(key), counter, text(app.bundle));
+      if (app.tamper) bundle.ciphertext = toBase64(randomBytes(64));
+      return answer(request, { type: "unlock", status: "ok", bundle });
+    }
     return {
       onMessage: (listener) => listeners.push(listener),
       onDisconnect: (listener) => disconnects.push(listener),
@@ -114,49 +155,10 @@ function fakeApp() {
               nonce: toBase64(nonce),
             });
           }
-          case "pair_confirm": {
-            if (!pairing || request.pairing !== "p-1") return answer(request, { type: "error" });
-            const key = fromBase64(pairing.key);
-            const extensionNonce = fromBase64(request.nonce as string);
-            const commitment = fromBase64(pairing.commitment);
-            const transcript = concatBytes(
-              text(NATIVE_PAIR_CONTEXT),
-              key,
-              commitment,
-              pairing.nonce,
-              extensionNonce,
-            );
-            const valid =
-              toBase64(sha256(extensionNonce)) === pairing.commitment &&
-              ed25519.verify(fromBase64(request.signature as string), transcript, key);
-            if (!valid) return answer(request, { type: "pair", status: "bad_signature" });
-            app.code = nativePairingCode(key, pairing.nonce, extensionNonce);
-            const keyB64 = pairing.key;
-            app.decide = (status) => {
-              if (status === "ok") app.paired.set(keyB64, 0);
-              answer(request, { type: "pair", status });
-            };
-            return;
-          }
-          case "unlock": {
-            const key = request.key as string;
-            const counter = request.counter as number;
-            if (!app.paired.has(key))
-              return answer(request, { type: "unlock", status: "not_paired" });
-            const signed = ed25519.verify(
-              fromBase64(request.signature as string),
-              nativeUnlockMessage(fromBase64(key), counter),
-              fromBase64(key),
-            );
-            if (!signed) return answer(request, { type: "unlock", status: "bad_signature" });
-            if (counter <= (app.paired.get(key) ?? 0))
-              return answer(request, { type: "unlock", status: "replay" });
-            app.paired.set(key, counter);
-            if (app.vault !== "open") return answer(request, { type: "unlock", status: "locked" });
-            const bundle = seal(fromBase64(key), counter, text(app.bundle));
-            if (app.tamper) bundle.ciphertext = toBase64(randomBytes(64));
-            return answer(request, { type: "unlock", status: "ok", bundle });
-          }
+          case "pair_confirm":
+            return confirm(request);
+          case "unlock":
+            return unlock(request);
           default:
             return answer(request, { type: "error", error: "unknown_type" });
         }

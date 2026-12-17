@@ -87,76 +87,79 @@ function step(request: PopupRequest): string {
   return request.type;
 }
 
+/** A code check as the background answers it: the code, or why the login was cancelled. */
+function codeError(code: string | undefined): PopupReply["error"] {
+  return code ? "second_factor_invalid" : "second_factor_required";
+}
+
+/** A desktop app reply that shows the link and changes it to `next`. */
+function desktopReply(next: DesktopStatus): PopupReply {
+  desktop = next;
+  return { status, desktop };
+}
+
+type Answers = {
+  [T in PopupRequest["type"]]?: (request: Extract<PopupRequest, { type: T }>) => PopupReply;
+};
+
+// The requests the fake background answers beyond the status; any other gets the status only.
+const ANSWERS: Answers = {
+  logins: () => ({ status, logins: { suggested: [MAIL], results: [LOOKALIKE, MAIL] } }),
+  credentials: () => ({ status, credentials: { username: "me", password: "s3cret" } }),
+  totp: () => ({ status, totp: { code: "123456", expiresIn: 20 } }),
+  pendingLogin: () => ({ status, ...(pending && { pendingLogin: pending }) }),
+  savePending: () => ({ status, saved: true }),
+  biometricPrompt: () => ({
+    status,
+    biometricPrompt: {
+      credentialId: "Y3JlZA==",
+      prfSalt: "c2FsdA==",
+      ...(deviceLogin && { challenge: deviceLogin.challenge }),
+    },
+  }),
+  biometricUnlock: (request) => {
+    if (deviceLogin?.twoFactor && request.secondFactorCode !== "123456")
+      return { status, error: codeError(request.secondFactorCode) };
+    status = { ...open, mode: deviceLogin ? "online" : "offline", biometric: true };
+    return { status };
+  },
+  enrollBiometric: () => {
+    status = { ...status, biometric: true };
+    return { status };
+  },
+  removeBiometric: () => {
+    const { biometric: _, ...rest } = status;
+    status = rest;
+    return { status };
+  },
+  desktopStatus: () => {
+    const reply = { status, desktop };
+    const { outcome: _, ...rest } = desktop;
+    desktop = rest;
+    return reply;
+  },
+  desktopPair: () => desktopReply({ ...desktop, code: "042137" }),
+  desktopPairCancel: () => desktopReply({ available: desktop.available, paired: false }),
+  desktopForget: () => desktopReply({ ...desktop, paired: false }),
+  desktopUnlock: () => {
+    if (!desktopUnlock) {
+      status = open;
+      return { status, desktop };
+    }
+    if (desktopUnlock === "not_paired") desktop = { ...desktop, paired: false };
+    return { status, desktop, desktopError: desktopUnlock };
+  },
+  unlock: (request) => {
+    if (request.secondFactorCode !== "123456")
+      return { status, error: codeError(request.secondFactorCode) };
+    status = open;
+    return { status };
+  },
+};
+
 function answer(request: PopupRequest): PopupReply {
-  switch (request.type) {
-    case "logins":
-      return { status, logins: { suggested: [MAIL], results: [LOOKALIKE, MAIL] } };
-    case "credentials":
-      return { status, credentials: { username: "me", password: "s3cret" } };
-    case "totp":
-      return { status, totp: { code: "123456", expiresIn: 20 } };
-    case "pendingLogin":
-      return { status, ...(pending && { pendingLogin: pending }) };
-    case "savePending":
-      return { status, saved: true };
-    case "biometricPrompt":
-      return {
-        status,
-        biometricPrompt: {
-          credentialId: "Y3JlZA==",
-          prfSalt: "c2FsdA==",
-          ...(deviceLogin && { challenge: deviceLogin.challenge }),
-        },
-      };
-    case "biometricUnlock":
-      if (deviceLogin?.twoFactor && request.secondFactorCode !== "123456")
-        return {
-          status,
-          error: request.secondFactorCode ? "second_factor_invalid" : "second_factor_required",
-        };
-      status = { ...open, mode: deviceLogin ? "online" : "offline", biometric: true };
-      return { status };
-    case "enrollBiometric":
-      status = { ...status, biometric: true };
-      return { status };
-    case "removeBiometric": {
-      const { biometric: _, ...rest } = status;
-      status = rest;
-      return { status };
-    }
-    case "desktopStatus": {
-      const reply = { status, desktop };
-      const { outcome: _, ...rest } = desktop;
-      desktop = rest;
-      return reply;
-    }
-    case "desktopPair":
-      desktop = { ...desktop, code: "042137" };
-      return { status, desktop };
-    case "desktopPairCancel":
-      desktop = { available: desktop.available, paired: false };
-      return { status, desktop };
-    case "desktopForget":
-      desktop = { ...desktop, paired: false };
-      return { status, desktop };
-    case "desktopUnlock":
-      if (desktopUnlock) {
-        if (desktopUnlock === "not_paired") desktop = { ...desktop, paired: false };
-        return { status, desktop, desktopError: desktopUnlock };
-      }
-      status = open;
-      return { status, desktop };
-    case "unlock":
-      if (request.secondFactorCode !== "123456")
-        return {
-          status,
-          error: request.secondFactorCode ? "second_factor_invalid" : "second_factor_required",
-        };
-      status = open;
-      return { status };
-    default:
-      return { status };
-  }
+  const reply = ANSWERS[request.type] as ((request: PopupRequest) => PopupReply) | undefined;
+  return reply ? reply(request) : { status };
 }
 
 beforeEach(() => {

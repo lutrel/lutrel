@@ -94,28 +94,45 @@ const passkeys = startPasskeyBridge(window, {
     askForPasskey({ target: "background", passkeyGet: request } satisfies PasskeyGetMessage),
 });
 
-chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (isFrameShownMessage(message)) {
-    if (!isExtensionPage(sender, extension.id, extension.origin)) return false;
+type Sender = chrome.runtime.MessageSender;
+type SendResponse = (response?: unknown) => void;
+
+/** A message only the extension's own pages send: true once it was of that kind, from them or not. */
+function fromExtension<M>(
+  is: (message: unknown) => message is M,
+  run: (message: M, sendResponse: SendResponse) => void,
+) {
+  return (message: unknown, sender: Sender, sendResponse: SendResponse) => {
+    if (!is(message)) return false;
+    if (isExtensionPage(sender, extension.id, extension.origin)) run(message, sendResponse);
+    return true;
+  };
+}
+
+const extensionMessages = [
+  fromExtension(isFrameShownMessage, (message, sendResponse) => {
     const { page, frameId } = message.frameShown;
     const prompts = { menu, save: savePrompt, passkey: passkeyPrompt };
-    const shown = prompts[page]?.shown();
-    sendResponse(answerFrameShown(shown, frameId, frameIdOf));
-    return false;
-  }
-  if (isPasskeyResultMessage(message)) {
-    if (isExtensionPage(sender, extension.id, extension.origin)) {
-      const { token, result } = message.passkeyResult;
-      passkeys.deliver(token, result);
-    }
-    return false;
-  }
-  if (isSavePromptMessage(message)) {
-    if (savePrompt && isExtensionPage(sender, extension.id, extension.origin)) checkSavePrompt();
-    return false;
-  }
+    sendResponse(answerFrameShown(prompts[page]?.shown(), frameId, frameIdOf));
+  }),
+  fromExtension(isPasskeyResultMessage, (message) => {
+    const { token, result } = message.passkeyResult;
+    passkeys.deliver(token, result);
+  }),
+  fromExtension(isSavePromptMessage, () => {
+    if (savePrompt) checkSavePrompt();
+  }),
+];
+
+/** The one login (or code) the popup or the menu chose, filled into this frame. */
+function fill(message: unknown, sender: Sender, sendResponse: SendResponse) {
   const reply = handleFill(message, sender, extension, document, menu.anchor());
   if (reply) sendResponse(reply);
   if (reply?.filled) menu.close();
+}
+
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  const handled = extensionMessages.some((handle) => handle(message, sender, sendResponse));
+  if (!handled) fill(message, sender, sendResponse);
   return false;
 });

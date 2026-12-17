@@ -94,6 +94,11 @@ function codePrompt(code: string | undefined) {
   return { prompt, error };
 }
 
+/** One handler per request type, each given its own request. */
+type HostHandlers = {
+  [T in HostRequest["type"]]: (request: Extract<HostRequest, { type: T }>) => Promise<HostReply>;
+};
+
 /** Handles the background's requests on top of `deps`. */
 export function createHostApi(deps: HostDeps) {
   async function reply(error?: SignInError): Promise<HostReply> {
@@ -204,138 +209,157 @@ export function createHostApi(deps: HostDeps) {
     }
   }
 
+  async function biometricUnlock(
+    request: Extract<HostRequest, { type: "biometricUnlock" }>,
+  ): Promise<HostReply> {
+    if (deps.exportUnlocked()) await deps.lock();
+    const code = codePrompt(request.secondFactorCode);
+    let result: BiometricUnlockResult = { opened: false };
+    try {
+      result = await deps.biometricUnlock(request.profileId, fromBase64(request.prfOutput), {
+        ...(request.assertion && { assertion: request.assertion }),
+        prompt: code.prompt,
+      });
+    } catch (e) {
+      logError("Extension biometric unlock failed", e);
+    }
+    if (!result.opened) return await reply("failed");
+    // As for a password unlock: the account asks for a code, and none or a wrong one cancels it.
+    if (result.connect === "second_factor") {
+      await deps.lock();
+      return await reply(code.error() ?? "second_factor_expired");
+    }
+    return await reply();
+  }
+
+  async function enrollBiometric(
+    request: Extract<HostRequest, { type: "enrollBiometric" }>,
+  ): Promise<HostReply> {
+    let enrolled = false;
+    try {
+      if (deps.exportUnlocked())
+        enrolled = await deps.enrollBiometric({
+          credentialId: request.credentialId,
+          prfSalt: request.prfSalt,
+          prfOutput: fromBase64(request.prfOutput),
+          ...(request.publicKey !== undefined &&
+            request.algorithm !== undefined && {
+              devicePublicKey: { publicKey: request.publicKey, algorithm: request.algorithm },
+            }),
+        });
+    } catch (e) {
+      logError("Extension biometric enrollment failed", e);
+    }
+    return await reply(enrolled ? undefined : "failed");
+  }
+
+  async function restore(unlocked: UnlockedState): Promise<HostReply> {
+    if (!deps.exportUnlocked()) {
+      try {
+        await deps.restore(unlocked);
+      } catch (e) {
+        logError("Restoring the unlocked vault failed", e);
+      }
+    }
+    return await reply();
+  }
+
+  /** The records while unlocked; undefined while locked. */
+  async function unlockedRecords() {
+    return deps.exportUnlocked() !== null ? await deps.records() : undefined;
+  }
+
+  // The background answers these itself; the host only reports its state.
+  const statusOnly = async () => await reply();
+
+  const handlers: HostHandlers = {
+    status: statusOnly,
+    signIn: (request) =>
+      open(
+        (prompt) => deps.signIn(request.email, request.password, prompt),
+        request.secondFactorCode,
+      ),
+    unlock: (request) =>
+      open(
+        (prompt) => deps.unlock(request.profileId, request.password, prompt),
+        request.secondFactorCode,
+      ),
+    restore: (request) => restore(request.unlocked),
+    lock: async () => {
+      await deps.lock();
+      return await reply();
+    },
+    logins: async (request) => {
+      const list = listLogins(await deps.records(), request.query, request.pageUrl);
+      const logins = (await deps.syncing()) ? { ...list, syncing: true as const } : list;
+      return { ...(await reply()), logins };
+    },
+    credentials: async (request) => {
+      const credentials = loginCredentials(await deps.records(), request.recordId);
+      return { ...(await reply()), ...(credentials && { credentials }) };
+    },
+    totp: async (request) => {
+      const totp = await loginTotp(await deps.records(), request.recordId);
+      return { ...(await reply()), ...(totp && { totp }) };
+    },
+    armClipboardClear: statusOnly,
+    clearClipboard: async () => {
+      deps.clearClipboard();
+      return await reply();
+    },
+    saveOffer: async (request) => {
+      const offer = await offerFor(request.login);
+      return { ...(await reply()), ...(offer && { saveOffer: offer }) };
+    },
+    saveLogin: async (request) => {
+      const saved = await saveLogin(request.login, request.recordId);
+      return { ...(await reply()), saved };
+    },
+    passkeyOffer: async (request) => {
+      const records = await unlockedRecords();
+      const exists = !!records && holdsExcluded(records, request.rpId, request.excludeCredentials);
+      return { ...(await reply()), ...(exists && { passkeyExists: true as const }) };
+    },
+    createPasskey: async (request) => {
+      const made = await newPasskey(request);
+      if (made === "exists") return { ...(await reply()), passkeyExists: true };
+      return { ...(await reply()), ...(made && { passkey: made }) };
+    },
+    passkeyAccounts: async (request) => {
+      const records = await unlockedRecords();
+      const accounts =
+        records && passkeysFor(records, request.rpId, request.allowCredentials).map(passkeyAccount);
+      return { ...(await reply()), ...(accounts && { passkeyAccounts: accounts }) };
+    },
+    signPasskey: async (request) => {
+      const assertion = await signIn(request);
+      return { ...(await reply()), ...(assertion && { assertion }) };
+    },
+    pendingLogin: statusOnly,
+    savePending: statusOnly,
+    dismissPending: statusOnly,
+    desktopStatus: statusOnly,
+    desktopPair: statusOnly,
+    desktopPairCancel: statusOnly,
+    desktopUnlock: statusOnly,
+    desktopForget: statusOnly,
+    biometricPrompt: async (request) => {
+      // Picking a profile needs a locked vault; an open one has nothing to prompt for.
+      const prompt = deps.exportUnlocked() ? null : await deps.biometricPrompt(request.profileId);
+      return { ...(await reply()), ...(prompt && { biometricPrompt: prompt }) };
+    },
+    biometricUnlock,
+    enrollBiometric,
+    removeBiometric: async () => {
+      if (deps.exportUnlocked()) await deps.removeBiometric();
+      return await reply();
+    },
+  };
+
   return async function handle(request: HostRequest): Promise<HostReply> {
     await deps.ready();
-    switch (request.type) {
-      case "status":
-        return await reply();
-      case "signIn":
-        return await open(
-          (prompt) => deps.signIn(request.email, request.password, prompt),
-          request.secondFactorCode,
-        );
-      case "unlock":
-        return await open(
-          (prompt) => deps.unlock(request.profileId, request.password, prompt),
-          request.secondFactorCode,
-        );
-      case "restore":
-        if (!deps.exportUnlocked()) {
-          try {
-            await deps.restore(request.unlocked);
-          } catch (e) {
-            logError("Restoring the unlocked vault failed", e);
-          }
-        }
-        return await reply();
-      case "lock":
-        await deps.lock();
-        return await reply();
-      case "logins": {
-        const list = listLogins(await deps.records(), request.query, request.pageUrl);
-        const logins = (await deps.syncing()) ? { ...list, syncing: true as const } : list;
-        return { ...(await reply()), logins };
-      }
-      case "credentials": {
-        const credentials = loginCredentials(await deps.records(), request.recordId);
-        return { ...(await reply()), ...(credentials && { credentials }) };
-      }
-      case "totp": {
-        const totp = await loginTotp(await deps.records(), request.recordId);
-        return { ...(await reply()), ...(totp && { totp }) };
-      }
-      case "armClipboardClear":
-        return await reply();
-      case "clearClipboard":
-        deps.clearClipboard();
-        return await reply();
-      case "saveOffer": {
-        const offer = await offerFor(request.login);
-        return { ...(await reply()), ...(offer && { saveOffer: offer }) };
-      }
-      case "saveLogin": {
-        const saved = await saveLogin(request.login, request.recordId);
-        return { ...(await reply()), saved };
-      }
-      case "passkeyOffer": {
-        const exists =
-          deps.exportUnlocked() !== null &&
-          holdsExcluded(await deps.records(), request.rpId, request.excludeCredentials);
-        return { ...(await reply()), ...(exists && { passkeyExists: true as const }) };
-      }
-      case "createPasskey": {
-        const made = await newPasskey(request);
-        if (made === "exists") return { ...(await reply()), passkeyExists: true };
-        return { ...(await reply()), ...(made && { passkey: made }) };
-      }
-      case "passkeyAccounts": {
-        const accounts =
-          deps.exportUnlocked() !== null
-            ? passkeysFor(await deps.records(), request.rpId, request.allowCredentials).map(
-                passkeyAccount,
-              )
-            : undefined;
-        return { ...(await reply()), ...(accounts && { passkeyAccounts: accounts }) };
-      }
-      case "signPasskey": {
-        const assertion = await signIn(request);
-        return { ...(await reply()), ...(assertion && { assertion }) };
-      }
-      case "pendingLogin":
-      case "savePending":
-      case "dismissPending":
-      case "desktopStatus":
-      case "desktopPair":
-      case "desktopPairCancel":
-      case "desktopUnlock":
-      case "desktopForget":
-        return await reply();
-      case "biometricPrompt": {
-        // Picking a profile needs a locked vault; an open one has nothing to prompt for.
-        const prompt = deps.exportUnlocked() ? null : await deps.biometricPrompt(request.profileId);
-        return { ...(await reply()), ...(prompt && { biometricPrompt: prompt }) };
-      }
-      case "biometricUnlock": {
-        if (deps.exportUnlocked()) await deps.lock();
-        const code = codePrompt(request.secondFactorCode);
-        let result: BiometricUnlockResult = { opened: false };
-        try {
-          result = await deps.biometricUnlock(request.profileId, fromBase64(request.prfOutput), {
-            ...(request.assertion && { assertion: request.assertion }),
-            prompt: code.prompt,
-          });
-        } catch (e) {
-          logError("Extension biometric unlock failed", e);
-        }
-        if (!result.opened) return await reply("failed");
-        // As for a password unlock: the account asks for a code, and none or a wrong one cancels it.
-        if (result.connect === "second_factor") {
-          await deps.lock();
-          return await reply(code.error() ?? "second_factor_expired");
-        }
-        return await reply();
-      }
-      case "enrollBiometric": {
-        let enrolled = false;
-        try {
-          if (deps.exportUnlocked())
-            enrolled = await deps.enrollBiometric({
-              credentialId: request.credentialId,
-              prfSalt: request.prfSalt,
-              prfOutput: fromBase64(request.prfOutput),
-              ...(request.publicKey !== undefined &&
-                request.algorithm !== undefined && {
-                  devicePublicKey: { publicKey: request.publicKey, algorithm: request.algorithm },
-                }),
-            });
-        } catch (e) {
-          logError("Extension biometric enrollment failed", e);
-        }
-        return await reply(enrolled ? undefined : "failed");
-      }
-      case "removeBiometric":
-        if (deps.exportUnlocked()) await deps.removeBiometric();
-        return await reply();
-    }
+    // TypeScript can't tie the handler's request type to request.type: the table's type does.
+    const run = handlers[request.type] as (request: HostRequest) => Promise<HostReply>;
+    return await run(request);
   };
 }

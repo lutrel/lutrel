@@ -18,7 +18,6 @@
     "apps/server/src/vault/sharing.ts:444-448|apps/server/src/vault/sharing.ts:499-505",
     "packages/ui-native/src/components/forms/Field.tsx:47-74|packages/ui/src/components/Field.tsx:47-74",
     "apps/web/e2e/profiles.e2e.ts:60-70|apps/web/e2e/profiles.e2e.ts:91-97",
-    "apps/extension/src/passkey/PasskeyPrompt.tsx:103-110|apps/extension/src/passkey/PasskeyPrompt.tsx:92-99",
     "apps/mobile/src/features/settings/components/CreateAccountSheet.tsx:31-37|apps/web/src/features/settings/CreateAccountDialog.tsx:46-51",
     "apps/web/e2e/import.e2e.ts:29-34|apps/web/e2e/import.e2e.ts:61-66",
     "apps/web/e2e/global-setup.ts:8-12|apps/web/e2e/global-teardown.ts:5-9",
@@ -35,8 +34,7 @@
     "apps/mobile/src/features/records/components/ExtraFormFields.tsx:82-97|apps/mobile/src/features/records/components/WebsiteFormFields.tsx:64-75",
     "apps/server/src/vault/sharing.ts:63-70|apps/server/src/vault/sharing.ts:73-80",
     "apps/mobile/src/features/auth/components/CreateLocalVaultSheet.tsx:47-54|apps/mobile/src/features/auth/components/SignUpSheet.tsx:47-54",
-    "packages/store/src/drivers/ipc.ts:92-97|packages/store/src/drivers/native.ts:57-62",
-    "apps/extension/src/host/logins.ts:18-22|apps/extension/src/host/save-login.ts:5-9"
+    "packages/store/src/drivers/ipc.ts:92-97|packages/store/src/drivers/native.ts:57-62"
   ],
   "clone_fingerprints": [
     "dup:a043fcce:2",
@@ -56,7 +54,6 @@
     "dup:9b12b8b5:2",
     "dup:92ea9d21:2",
     "dup:facf7e9d:2",
-    "dup:19d3e6ff:2",
     "dup:7db31711:2",
     "dup:5a93bf78:2",
     "dup:fb9a69bc:2",
@@ -73,8 +70,7 @@
     "dup:d0753170:2",
     "dup:26f798e3:2",
     "dup:b38b3066:2",
-    "dup:58ac9ada:2",
-    "dup:e85a41eb:2"
+    "dup:58ac9ada:2"
   ],
   "normalized_clone_fingerprints": [
     "dup:c88085f0:2",
@@ -94,7 +90,6 @@
     "dup:895f5dcf:2",
     "dup:c59c21b0:2",
     "dup:2a01b06b:2",
-    "dup:f4713d1d:2",
     "dup:041516c2:2",
     "dup:761d7ddc:2",
     "dup:a8f8636c:2",
@@ -111,7 +106,6 @@
     "dup:997b95b3:2",
     "dup:4077237b:2",
     "dup:e11d51d4:2",
-    "dup:c66d01b7:2",
-    "dup:dd4d10b6:2"
+    "dup:c66d01b7:2"
   ]
 }

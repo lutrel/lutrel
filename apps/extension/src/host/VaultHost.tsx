@@ -43,12 +43,12 @@ import {
   useState,
 } from "react";
 import { preferences } from "../shared/preferences";
-import type { UnlockedState } from "../shared/protocol";
+import type { BiometricPrompt, UnlockedState, VaultStatus } from "../shared/protocol";
 import { passwordWrapChanged, type SeenWrap } from "./biometric";
 import { clearClipboard } from "./clipboard";
 import { createDeviceLogins } from "./device-login";
 import { isFirstSyncPending } from "./first-sync";
-import type { HostDeps } from "./host-api";
+import type { BiometricEnrollment, BiometricUnlockResult, HostDeps } from "./host-api";
 import { createUnlockedReporter, trackServerSession } from "./unlocked-report";
 
 const DEVICE_NAME = `${deviceNameFromUserAgent(navigator.userAgent)} (extension)`;
@@ -63,8 +63,8 @@ type BridgeProps = {
   onUnlockedChange: (unlocked: UnlockedState | null, seq: number) => void;
 };
 
-/** The client hooks behind `HostDeps`; renders nothing. */
-function HostBridge({ onDeps, onUnlockedChange }: BridgeProps) {
+/** The client hooks the bridge reads, kept current on every render. */
+function useClientHooks() {
   const store = useStore();
   const session = useContext(SessionContext);
   const { unlock, unlockLocal, unlockByEmail, unlockError } = useUnlock();
@@ -74,42 +74,39 @@ function HostBridge({ onDeps, onUnlockedChange }: BridgeProps) {
   const records = useRecordsContext();
   const sync = useSyncStatus();
   const { connectWithDevice } = useConnectServer();
-  useAutoReconnect();
-  // A password session renews the credential's device logins (SESSION_MAX_AGE_MS since then).
-  useLinkDeviceCredential();
-
-  const latest = useRef({
+  const hooks = {
     store,
     session,
     unlock,
     unlockLocal,
     unlockByEmail,
     unlockError,
+    loginUser,
+    loginError,
+    lock,
+    trpc,
     records,
     sync,
-  });
-  latest.current = {
-    store,
-    session,
-    unlock,
-    unlockLocal,
-    unlockByEmail,
-    unlockError,
-    records,
-    sync,
+    connectWithDevice,
   };
-  const login = useRef({ loginUser, loginError, lock, trpc, connectWithDevice });
-  login.current = { loginUser, loginError, lock, trpc, connectWithDevice };
-  const [deviceLogins] = useState(() =>
-    createDeviceLogins({
-      start: (credentialId) => startDeviceLogin(login.current.trpc, credentialId),
-      connect: (serverLogin) => login.current.connectWithDevice(serverLogin),
-      forget: (profileId) =>
-        latest.current.store.forgetQuickUnlock(profileId, { keepSession: true }),
-    }),
-  );
+  const latest = useRef(hooks);
+  latest.current = hooks;
+  return latest;
+}
 
-  // Resolved after each commit: the hooks' state (unlocked, errors) is read once React has it.
+type ClientHooks = ReturnType<typeof useClientHooks>["current"];
+type When = (ready: () => boolean, forceRender: boolean) => Promise<void>;
+
+/** What the `HostDeps` functions work on: the current hooks and the bridge's own state. */
+type Bridge = {
+  hooks: { current: ClientHooks };
+  deviceLogins: ReturnType<typeof createDeviceLogins>;
+  when: When;
+  reportSeq: { current: number };
+};
+
+/** Resolved after each commit: the hooks' state (unlocked, errors) is read once React has it. */
+function useCommitWaiters(): When {
   const [, setRevision] = useState(0);
   const waiters = useRef<{ ready: () => boolean; resolve: () => void }[]>([]);
   useEffect(() => {
@@ -119,14 +116,20 @@ function HostBridge({ onDeps, onUnlockedChange }: BridgeProps) {
       return false;
     });
   });
-  function when(ready: () => boolean, forceRender: boolean): Promise<void> {
+  return (ready, forceRender) => {
     if (!forceRender && ready()) return Promise.resolve();
     return new Promise((resolve) => {
       waiters.current.push({ ready, resolve });
       if (forceRender) setRevision((n) => n + 1);
     });
-  }
+  };
+}
 
+/** Reports the unlocked state when it changes; returns how many reports were sent. */
+function useUnlockedReport(
+  hooks: { current: ClientHooks },
+  onUnlockedChange: BridgeProps["onUnlockedChange"],
+) {
   // Re-renders this bridge when the server session is swapped without a mode change.
   useContext(ServerSessionRevision);
   const onUnlockedChangeRef = useRef(onUnlockedChange);
@@ -138,6 +141,7 @@ function HostBridge({ onDeps, onUnlockedChange }: BridgeProps) {
       onUnlockedChangeRef.current(state, reportSeq.current);
     }),
   );
+  const { store, session } = hooks.current;
   const snapshot = {
     unlocked: session.vaultUnlocked,
     profileId: store.current()?.entry.profileId,
@@ -146,12 +150,21 @@ function HostBridge({ onDeps, onUnlockedChange }: BridgeProps) {
   // A new or dropped server session changes what a restart restores; a lock (here or signed out
   // elsewhere) drops it.
   useEffect(() => reportUnlocked(snapshot));
+  return reportSeq;
+}
 
-  const seenWrap = useRef<SeenWrap | null>(null);
+/** The open profile's password wrap, to tell a password change (`passwordWrapChanged`). */
+function wrapOf(store: ClientHooks["store"]): SeenWrap | null {
   const wrap = store.accountKeyMaterial?.encryptedAccountKey;
   const profileId = store.active?.entry.profileId;
+  return profileId && wrap ? { profileId, wrap } : null;
+}
+
+/** A password change elsewhere drops the biometric unlock: its wrap opens the old key only. */
+function useDropBiometricOnPasswordChange(store: ClientHooks["store"]) {
+  const seenWrap = useRef<SeenWrap | null>(null);
   useEffect(() => {
-    const now = profileId && wrap ? { profileId, wrap } : null;
+    const now = wrapOf(store);
     const changed = passwordWrapChanged(seenWrap.current, now);
     seenWrap.current = now;
     if (!changed || !now || !store.biometricKeyMaterial) return;
@@ -159,192 +172,287 @@ function HostBridge({ onDeps, onUnlockedChange }: BridgeProps) {
       logError("Dropping the biometric unlock after a password change failed", e);
     });
   });
+}
+
+function hostStatus({ store, session }: ClientHooks): VaultStatus {
+  return {
+    unlocked: session.vaultUnlocked,
+    mode: session.mode,
+    activeProfileId: store.current()?.entry.profileId ?? null,
+    ...(store.biometricKeyMaterial && { biometric: true as const }),
+    ...(hasDeviceLogin(store.biometricKeyMaterial) && { biometricLogin: true as const }),
+    profiles: store.profiles.map((entry) => ({
+      profileId: entry.profileId,
+      mode: entry.mode,
+      email: entry.email,
+      label: profileLabel(entry),
+    })),
+  };
+}
+
+async function restoreVault({ store, session }: ClientHooks, { profileId, bundle }: UnlockedState) {
+  const { profile, accountKeyMaterial, vault } = await store.selectProfile(profileId);
+  if (!profile || !accountKeyMaterial) return false;
+  try {
+    // An expired or revoked session is handled by the first sync (detached / signed out).
+    session.restoreLogin(
+      profile.mode,
+      bundle,
+      await vault.getVaults(),
+      accountKeyMaterial.userKeyPair,
+    );
+    return true;
+  } catch (e) {
+    logError("Restoring the unlocked vault failed", e);
+    session.lock();
+    return false;
+  }
+}
+
+async function firstSyncPending({ session, sync, store }: ClientHooks) {
+  if (!session.vaultUnlocked || !store.vault) return false;
+  return isFirstSyncPending({
+    mode: session.mode,
+    status: sync,
+    cursors: await store.vault.getSyncCursors(),
+  });
+}
+
+async function biometricPromptOf(
+  { hooks, deviceLogins }: Bridge,
+  profileId: string,
+): Promise<BiometricPrompt | null> {
+  deviceLogins.drop();
+  const { profile, biometricKeyMaterial } = await hooks.current.store.selectProfile(profileId);
+  if (!biometricKeyMaterial) return null;
+  const { credentialId, prfSalt } = biometricKeyMaterial;
+  const challenge = await deviceChallenge(deviceLogins, profileId, {
+    linked: profile?.mode === "linked",
+    material: biometricKeyMaterial,
+  });
+  return { credentialId, prfSalt, ...(challenge && { challenge }) };
+}
+
+/** The challenge (base64) of the device login a linked profile's prompt signs; none without one. */
+async function deviceChallenge(
+  deviceLogins: Bridge["deviceLogins"],
+  profileId: string,
+  { linked, material }: { linked: boolean; material: BiometricKeyMaterial },
+) {
+  if (!linked || !hasDeviceLogin(material)) return undefined;
+  const challenge = await deviceLogins.begin(profileId, material.credentialId);
+  return challenge && toBase64(challenge);
+}
+
+/** Runs `run`; on a failure the started device login is dropped (and `undo` runs) before it throws. */
+async function dropOnFailure<T>(
+  deviceLogins: Bridge["deviceLogins"],
+  run: () => Promise<T>,
+  undo?: () => void,
+): Promise<T> {
+  try {
+    return await run();
+  } catch (e) {
+    deviceLogins.drop();
+    undo?.();
+    throw e;
+  }
+}
+
+/** Opens the profile with the account key the PRF output unwraps; null without an enrollment. */
+async function openWithPrf(
+  { hooks, deviceLogins }: Bridge,
+  profileId: string,
+  prfOutput: Uint8Array,
+) {
+  const { store, session } = hooks.current;
+  const { profile, accountKeyMaterial, biometricKeyMaterial, vault } =
+    await store.selectProfile(profileId);
+  if (!profile || !accountKeyMaterial || !biometricKeyMaterial) {
+    wipe(prfOutput);
+    deviceLogins.drop();
+    return null;
+  }
+  const accountKey = await dropOnFailure(deviceLogins, () =>
+    unwrapAccountKeyWithPrf(biometricKeyMaterial, prfOutput),
+  );
+  // Offline until the device login (if any) attaches a session: see device-login.ts.
+  await dropOnFailure(
+    deviceLogins,
+    async () =>
+      session.unlockWithAccountKey(
+        profile.mode,
+        accountKey,
+        await vault.getVaults(),
+        accountKeyMaterial.userKeyPair,
+      ),
+    () => session.lock(),
+  );
+  return { credentialId: biometricKeyMaterial.credentialId };
+}
+
+async function biometricUnlockOf(
+  bridge: Bridge,
+  profileId: string,
+  prfOutput: Uint8Array,
+  { assertion, prompt }: Parameters<HostDeps["biometricUnlock"]>[2],
+): Promise<BiometricUnlockResult> {
+  const opened = await openWithPrf(bridge, profileId, prfOutput);
+  if (!opened) return { opened: false };
+  const connect = await bridge.deviceLogins.finish(
+    profileId,
+    opened.credentialId,
+    assertion,
+    prompt,
+  );
+  return { opened: true, ...(connect && { connect }) };
+}
+
+/** The open vault's account key wrapped with the PRF output (wiped); null while locked. */
+async function wrapOpenAccountKey(
+  enrollment: Omit<BiometricEnrollment, "devicePublicKey">,
+): Promise<BiometricKeyMaterial | null> {
+  if (!secretsStore.isVaultUnlocked) {
+    wipe(enrollment.prfOutput);
+    return null;
+  }
+  const accountKey = secretsStore.exportAccountKey();
+  try {
+    return await wrapAccountKeyWithPrf(accountKey, enrollment);
+  } finally {
+    wipe(accountKey);
+  }
+}
+
+const isLinkedProfile = (store: ClientHooks["store"]) =>
+  store.current()?.profile?.mode === "linked";
+
+/** Registers the device credential; needs a fresh password login, without one Touch ID only unlocks. */
+async function withDeviceLogin(
+  trpc: ClientHooks["trpc"],
+  material: BiometricKeyMaterial,
+  devicePublicKey: NonNullable<BiometricEnrollment["devicePublicKey"]>,
+): Promise<BiometricKeyMaterial> {
+  try {
+    await trpc.user.registerDeviceCredential.mutate({
+      credentialId: material.credentialId,
+      ...devicePublicKey,
+    });
+    return { ...material, biometricDeviceLogin: "1" };
+  } catch (e) {
+    logError("Registering the extension's device credential failed", e);
+    return material;
+  }
+}
+
+async function enrollBiometricOf(
+  { hooks }: Bridge,
+  { devicePublicKey, ...enrollment }: BiometricEnrollment,
+) {
+  const material = await wrapOpenAccountKey(enrollment);
+  if (!material) return false;
+  const { store, trpc } = hooks.current;
+  const saved =
+    devicePublicKey && isLinkedProfile(store)
+      ? await withDeviceLogin(trpc, material, devicePublicKey)
+      : material;
+  await store.saveBiometricKeyMaterial(saved);
+  return true;
+}
+
+async function removeBiometricOf({ hooks }: Bridge) {
+  const { store, trpc } = hooks.current;
+  const material = store.biometricKeyMaterial;
+  // Best-effort, as a sign-out on web: the server forgets the credential's device login too.
+  if (hasDeviceLogin(material) && secretsStore.hasServerSession)
+    await trpc.user.removeDeviceCredential
+      .mutate({ credentialId: material.credentialId })
+      .catch((e: unknown) => logError("Removing the device credential failed", e));
+  const profileId = store.current()?.entry.profileId;
+  if (profileId) await store.forgetQuickUnlock(profileId, { keepSession: true });
+}
+
+async function lockHost({ hooks, deviceLogins }: Bridge) {
+  deviceLogins.drop();
+  // Its keys go with the lock: nothing could use the session after it.
+  if (secretsStore.hasServerSession) await endServerSession(hooks.current.trpc);
+  hooks.current.lock();
+}
+
+/** Right after an unlock the records are still being decrypted: waits for them. */
+async function decryptedRecords({ hooks, when }: Bridge) {
+  await when(() => !hooks.current.session.vaultUnlocked || hooks.current.records.ready, false);
+  return hooks.current.records.records;
+}
+
+function hostDeps(bridge: Bridge): HostDeps {
+  const { hooks, when } = bridge;
+  const current = () => hooks.current;
+  return {
+    ready: () => when(() => current().store.loaded, false),
+    settled: () => when(() => true, true),
+    status: () => hostStatus(current()),
+    exportUnlocked: () => exportUnlocked(current().store.current()?.entry.profileId),
+    signIn: (email, password, prompt) => {
+      const { store, unlockByEmail, unlock, loginUser } = current();
+      return signInToAccount(
+        { profiles: store.profiles, unlockByEmail, loginUser, unlock },
+        email,
+        password,
+        prompt,
+      );
+    },
+    unlock: async (profileId, password, prompt) => {
+      await current().store.selectProfile(profileId);
+      return await current().unlockLocal(password, prompt);
+    },
+    failure: () => ({ loginError: current().loginError, unlockError: current().unlockError }),
+    restore: (unlocked) => restoreVault(current(), unlocked),
+    lock: () => lockHost(bridge),
+    reportSeq: () => bridge.reportSeq.current,
+    records: () => decryptedRecords(bridge),
+    syncing: () => firstSyncPending(current()),
+    clearClipboard: () => {
+      if (!clearClipboard()) logError("Clearing the clipboard failed");
+    },
+    canWrite: (vaultId) => vaultLookups(current().records.vaults).canWrite(vaultId),
+    createRecord: async (data) => {
+      const created = await requireActive(current().store).records.create(data);
+      await current().records.refreshRecord(created.recordId);
+    },
+    updateRecord: async (record, data) => {
+      const updated = await requireActive(current().store).records.update(record, data);
+      await current().records.refreshRecord(updated.recordId);
+    },
+    biometricPrompt: (profileId) => biometricPromptOf(bridge, profileId),
+    biometricUnlock: (profileId, prfOutput, login) =>
+      biometricUnlockOf(bridge, profileId, prfOutput, login),
+    enrollBiometric: (enrollment) => enrollBiometricOf(bridge, enrollment),
+    removeBiometric: () => removeBiometricOf(bridge),
+  };
+}
+
+/** The client hooks behind `HostDeps`; renders nothing. */
+function HostBridge({ onDeps, onUnlockedChange }: BridgeProps) {
+  const hooks = useClientHooks();
+  useAutoReconnect();
+  // A password session renews the credential's device logins (SESSION_MAX_AGE_MS since then).
+  useLinkDeviceCredential();
+  const [deviceLogins] = useState(() =>
+    createDeviceLogins({
+      start: (credentialId) => startDeviceLogin(hooks.current.trpc, credentialId),
+      connect: (serverLogin) => hooks.current.connectWithDevice(serverLogin),
+      forget: (profileId) =>
+        hooks.current.store.forgetQuickUnlock(profileId, { keepSession: true }),
+    }),
+  );
+  const when = useCommitWaiters();
+  const reportSeq = useUnlockedReport(hooks, onUnlockedChange);
+  useDropBiometricOnPasswordChange(hooks.current.store);
 
   const onDepsRef = useRef(onDeps);
   useEffect(() => {
-    onDepsRef.current({
-      ready: () => when(() => latest.current.store.loaded, false),
-      settled: () => when(() => true, true),
-      status: () => {
-        const { store, session } = latest.current;
-        return {
-          unlocked: session.vaultUnlocked,
-          mode: session.mode,
-          activeProfileId: store.current()?.entry.profileId ?? null,
-          ...(store.biometricKeyMaterial && { biometric: true as const }),
-          ...(hasDeviceLogin(store.biometricKeyMaterial) && { biometricLogin: true as const }),
-          profiles: store.profiles.map((entry) => ({
-            profileId: entry.profileId,
-            mode: entry.mode,
-            email: entry.email,
-            label: profileLabel(entry),
-          })),
-        };
-      },
-      exportUnlocked: () => exportUnlocked(latest.current.store.current()?.entry.profileId),
-      signIn: (email, password, prompt) => {
-        const { store, unlockByEmail, unlock } = latest.current;
-        return signInToAccount(
-          { profiles: store.profiles, unlockByEmail, loginUser: login.current.loginUser, unlock },
-          email,
-          password,
-          prompt,
-        );
-      },
-      unlock: async (profileId, password, prompt) => {
-        await latest.current.store.selectProfile(profileId);
-        return await latest.current.unlockLocal(password, prompt);
-      },
-      failure: () => ({
-        loginError: login.current.loginError,
-        unlockError: latest.current.unlockError,
-      }),
-      restore: async ({ profileId, bundle }) => {
-        const { store, session } = latest.current;
-        const { profile, accountKeyMaterial, vault } = await store.selectProfile(profileId);
-        if (!profile || !accountKeyMaterial) return false;
-        try {
-          // An expired or revoked session is handled by the first sync (detached / signed out).
-          session.restoreLogin(
-            profile.mode,
-            bundle,
-            await vault.getVaults(),
-            accountKeyMaterial.userKeyPair,
-          );
-          return true;
-        } catch (e) {
-          logError("Restoring the unlocked vault failed", e);
-          session.lock();
-          return false;
-        }
-      },
-      lock: async () => {
-        deviceLogins.drop();
-        // Its keys go with the lock: nothing could use the session after it.
-        if (secretsStore.hasServerSession) await endServerSession(login.current.trpc);
-        login.current.lock();
-      },
-      reportSeq: () => reportSeq.current,
-      records: async () => {
-        // Right after an unlock the records are still being decrypted.
-        await when(
-          () => !latest.current.session.vaultUnlocked || latest.current.records.ready,
-          false,
-        );
-        return latest.current.records.records;
-      },
-      syncing: async () => {
-        const { session, sync, store } = latest.current;
-        if (!session.vaultUnlocked || !store.vault) return false;
-        return isFirstSyncPending({
-          mode: session.mode,
-          status: sync,
-          cursors: await store.vault.getSyncCursors(),
-        });
-      },
-      clearClipboard: () => {
-        if (!clearClipboard()) logError("Clearing the clipboard failed");
-      },
-      canWrite: (vaultId) => vaultLookups(latest.current.records.vaults).canWrite(vaultId),
-      createRecord: async (data) => {
-        const { store, records } = latest.current;
-        const created = await requireActive(store).records.create(data);
-        await records.refreshRecord(created.recordId);
-      },
-      updateRecord: async (record, data) => {
-        const { store, records } = latest.current;
-        const updated = await requireActive(store).records.update(record, data);
-        await records.refreshRecord(updated.recordId);
-      },
-      biometricPrompt: async (profileId) => {
-        deviceLogins.drop();
-        const { profile, biometricKeyMaterial } =
-          await latest.current.store.selectProfile(profileId);
-        if (!biometricKeyMaterial) return null;
-        const { credentialId, prfSalt } = biometricKeyMaterial;
-        const challenge =
-          profile?.mode === "linked" && hasDeviceLogin(biometricKeyMaterial)
-            ? await deviceLogins.begin(profileId, credentialId)
-            : undefined;
-        return { credentialId, prfSalt, ...(challenge && { challenge: toBase64(challenge) }) };
-      },
-      biometricUnlock: async (profileId, prfOutput, { assertion, prompt }) => {
-        const { store, session } = latest.current;
-        const { profile, accountKeyMaterial, biometricKeyMaterial, vault } =
-          await store.selectProfile(profileId);
-        if (!profile || !accountKeyMaterial || !biometricKeyMaterial) {
-          wipe(prfOutput);
-          deviceLogins.drop();
-          return { opened: false };
-        }
-        let accountKey: Uint8Array;
-        try {
-          accountKey = await unwrapAccountKeyWithPrf(biometricKeyMaterial, prfOutput);
-        } catch (e) {
-          deviceLogins.drop();
-          throw e;
-        }
-        try {
-          // Offline until the device login (if any) attaches a session: see device-login.ts.
-          session.unlockWithAccountKey(
-            profile.mode,
-            accountKey,
-            await vault.getVaults(),
-            accountKeyMaterial.userKeyPair,
-          );
-        } catch (e) {
-          deviceLogins.drop();
-          session.lock();
-          throw e;
-        }
-        const connect = await deviceLogins.finish(
-          profileId,
-          biometricKeyMaterial.credentialId,
-          assertion,
-          prompt,
-        );
-        return { opened: true, ...(connect && { connect }) };
-      },
-      enrollBiometric: async ({ devicePublicKey, ...enrollment }) => {
-        if (!secretsStore.isVaultUnlocked) {
-          wipe(enrollment.prfOutput);
-          return false;
-        }
-        const accountKey = secretsStore.exportAccountKey();
-        let material: BiometricKeyMaterial;
-        try {
-          material = await wrapAccountKeyWithPrf(accountKey, enrollment);
-        } finally {
-          wipe(accountKey);
-        }
-        const { store } = latest.current;
-        if (store.current()?.profile?.mode === "linked" && devicePublicKey) {
-          // Needs a fresh password login (freshAuthProcedure); without one Touch ID only unlocks.
-          try {
-            await login.current.trpc.user.registerDeviceCredential.mutate({
-              credentialId: material.credentialId,
-              ...devicePublicKey,
-            });
-            material = { ...material, biometricDeviceLogin: "1" };
-          } catch (e) {
-            logError("Registering the extension's device credential failed", e);
-          }
-        }
-        await store.saveBiometricKeyMaterial(material);
-        return true;
-      },
-      removeBiometric: async () => {
-        const { store } = latest.current;
-        const material = store.biometricKeyMaterial;
-        // Best-effort, as a sign-out on web: the server forgets the credential's device login too.
-        if (hasDeviceLogin(material) && secretsStore.hasServerSession)
-          await login.current.trpc.user.removeDeviceCredential
-            .mutate({ credentialId: material.credentialId })
-            .catch((e: unknown) => logError("Removing the device credential failed", e));
-        const profileId = store.current()?.entry.profileId;
-        if (profileId) await store.forgetQuickUnlock(profileId, { keepSession: true });
-      },
-    });
+    onDepsRef.current(hostDeps({ hooks, deviceLogins, when, reportSeq }));
   }, []);
 
   return null;

@@ -140,6 +140,66 @@ function fakeHost() {
     seq: state.seq,
     ...(error && { error }),
   });
+  const openWith = (request: { password: string }) => {
+    if (request.password !== "right") return reply("failed");
+    state.unlocked = UNLOCKED;
+    return reply();
+  };
+  // The requests this fake answers beyond its status; any other gets the status only.
+  const answers: {
+    [T in HostRequest["type"]]?: (request: Extract<HostRequest, { type: T }>) => HostReply;
+  } = {
+    unlock: openWith,
+    signIn: openWith,
+    restore: (request) => {
+      state.unlocked = request.unlocked;
+      return reply();
+    },
+    lock: () => {
+      state.unlocked = null;
+      return reply();
+    },
+    logins: (request) => ({
+      ...reply(),
+      logins: {
+        suggested: request.pageUrl && state.unlocked ? PAGE_LOGINS : [],
+        results: [{ recordId: "r1", title: "Mail" }],
+      },
+    }),
+    credentials: () => ({ ...reply(), credentials: { username: "me", password: "pw" } }),
+    totp: () => ({ ...reply(), totp: { code: "123456", expiresIn: 12 } }),
+    saveOffer: () => ({
+      ...reply(),
+      ...(state.unlocked && state.offer && { saveOffer: state.offer }),
+    }),
+    saveLogin: () => ({ ...reply(), saved: state.unlocked !== null && state.saves }),
+    passkeyOffer: () => ({
+      ...reply(),
+      ...(state.passkeyExists && { passkeyExists: true as const }),
+    }),
+    createPasskey: () => {
+      if (!state.unlocked) return reply();
+      if (state.passkeyExists) return { ...reply(), passkeyExists: true };
+      return { ...reply(), passkey: PASSKEY_CREDENTIAL };
+    },
+    passkeyAccounts: () => ({
+      ...reply(),
+      ...(state.unlocked && { passkeyAccounts: state.passkeyAccounts }),
+    }),
+    signPasskey: (request) => {
+      if (!state.unlocked || request.credentialId !== PASSKEY_ACCOUNT.credentialId) return reply();
+      return { ...reply(), assertion: PASSKEY_ASSERTION };
+    },
+    biometricPrompt: () => ({
+      ...reply(),
+      biometricPrompt: { credentialId: "Y3JlZA==", prfSalt: "c2FsdA==" },
+    }),
+    biometricUnlock: (request) => {
+      if (request.prfOutput !== "cHJm") return reply("failed");
+      state.unlocked = { profileId: request.profileId, bundle: { accountKeyB64: "a2V5" } };
+      return reply();
+    },
+  };
   const link: HostLink = {
     running: async () => state.running,
     start: async () => {
@@ -149,58 +209,8 @@ function fakeHost() {
     },
     call: async (request) => {
       calls.push(request);
-      switch (request.type) {
-        case "unlock":
-        case "signIn":
-          if (request.password !== "right") return reply("failed");
-          state.unlocked = UNLOCKED;
-          return reply();
-        case "restore":
-          state.unlocked = request.unlocked;
-          return reply();
-        case "lock":
-          state.unlocked = null;
-          return reply();
-        case "logins":
-          return {
-            ...reply(),
-            logins: {
-              suggested: request.pageUrl && state.unlocked ? PAGE_LOGINS : [],
-              results: [{ recordId: "r1", title: "Mail" }],
-            },
-          };
-        case "credentials":
-          return { ...reply(), credentials: { username: "me", password: "pw" } };
-        case "totp":
-          return { ...reply(), totp: { code: "123456", expiresIn: 12 } };
-        case "saveOffer":
-          return {
-            ...reply(),
-            ...(state.unlocked && state.offer && { saveOffer: state.offer }),
-          };
-        case "saveLogin":
-          return { ...reply(), saved: state.unlocked !== null && state.saves };
-        case "passkeyOffer":
-          return { ...reply(), ...(state.passkeyExists && { passkeyExists: true as const }) };
-        case "createPasskey":
-          if (!state.unlocked) return reply();
-          if (state.passkeyExists) return { ...reply(), passkeyExists: true };
-          return { ...reply(), passkey: PASSKEY_CREDENTIAL };
-        case "passkeyAccounts":
-          return { ...reply(), ...(state.unlocked && { passkeyAccounts: state.passkeyAccounts }) };
-        case "signPasskey":
-          if (!state.unlocked || request.credentialId !== PASSKEY_ACCOUNT.credentialId)
-            return reply();
-          return { ...reply(), assertion: PASSKEY_ASSERTION };
-        case "biometricPrompt":
-          return { ...reply(), biometricPrompt: { credentialId: "Y3JlZA==", prfSalt: "c2FsdA==" } };
-        case "biometricUnlock":
-          if (request.prfOutput !== "cHJm") return reply("failed");
-          state.unlocked = { profileId: request.profileId, bundle: { accountKeyB64: "a2V5" } };
-          return reply();
-        default:
-          return reply();
-      }
+      const answer = answers[request.type] as ((request: HostRequest) => HostReply) | undefined;
+      return answer ? answer(request) : reply();
     },
   };
   return { link, state, calls };

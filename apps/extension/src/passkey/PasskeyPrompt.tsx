@@ -41,27 +41,23 @@ function question(state: "open" | "locked" | "exists", passkey: PasskeyView): st
   return `Save a passkey for ${passkey.rpId}${who ? ` as ${who}` : ""} in Lutrel?`;
 }
 
-/**
- * The passkey prompt, framed into the frame whose page asked to create a passkey (see
- * apps/extension/CLAUDE.md, Passkeys): saved on a click, or the browser's own passkey dialog.
- */
-export function PasskeyPrompt({
-  token,
-  send,
-  isRealClick = realClick,
-  visibility = browserVisibility,
-}: {
-  token: string;
-  send: Send;
-  isRealClick?: (event: MouseEvent) => boolean;
-  visibility?: VisibilityDeps;
-}) {
+type SignInReply = Extract<PasskeyReply, { state: "choose" | "signInLocked" | "failed" }>;
+type End = (event: MouseEvent, type: "native" | "cancel") => void;
+
+const isLocked = (reply: PasskeyReply | null) =>
+  reply?.state === "locked" || reply?.state === "signInLocked";
+
+/** A sign-in's views: its passkeys, locked, or a sign-in that failed. */
+function isSignInReply(reply: PasskeyReply, signingIn: boolean): reply is SignInReply {
+  if (reply.state === "choose" || reply.state === "signInLocked") return true;
+  return signingIn && reply.state === "failed";
+}
+
+/** The offer, asked again every `LOCKED_POLL_MS` while locked; none or `gone` closes the prompt. */
+function useOffer(send: Send, token: string) {
   const [reply, setReply] = useState<PasskeyReply | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
   const [signingIn, setSigningIn] = useState(false);
-  const shownLongEnough = useVisibleClick(reply?.state, visibility);
-  const locked = reply?.state === "locked" || reply?.state === "signInLocked";
+  const locked = isLocked(reply);
 
   useEffect(() => {
     let stale = false;
@@ -85,22 +81,159 @@ export function PasskeyPrompt({
     };
   }, [send, token, locked]);
 
-  async function create(event: MouseEvent) {
-    if (!isRealClick(event) || !shownLongEnough()) return;
-    setBusy(true);
-    setNotice(null);
-    const answer = await send({ type: "create", token }).catch(() => undefined);
-    setBusy(false);
-    if (answer?.state === "gone") return closePrompt();
-    if (answer?.state === "hidden") return setNotice(HIDDEN);
-    setReply(answer ?? { state: "failed" });
-  }
+  return { reply, setReply, signingIn };
+}
 
-  async function sign(event: MouseEvent, credentialId: string) {
+function BrowserButton({ onEnd }: { onEnd: End }) {
+  return (
+    <Button
+      type="button"
+      variant="link"
+      size="sm"
+      className="px-0"
+      onClick={(event) => onEnd(event, "native")}
+    >
+      Use browser passkey instead
+    </Button>
+  );
+}
+
+function CancelButton({ label, onEnd }: { label: string; onEnd: End }) {
+  return (
+    <Button type="button" variant="outline" size="sm" onClick={(event) => onEnd(event, "cancel")}>
+      {label}
+    </Button>
+  );
+}
+
+function NoticeLine({ notice }: { notice: string | null }) {
+  return (
+    notice && (
+      <p role="alert" className="text-destructive">
+        {notice}
+      </p>
+    )
+  );
+}
+
+function SignInView({
+  reply,
+  busy,
+  notice,
+  onSign,
+  onEnd,
+}: {
+  reply: SignInReply;
+  busy: boolean;
+  notice: string | null;
+  onSign: (event: MouseEvent, credentialId: string) => void;
+  onEnd: End;
+}) {
+  return (
+    <main className="flex h-full flex-col gap-2 p-3 text-sm">
+      <NoticeLine notice={notice} />
+      {reply.state === "choose" ? (
+        <>
+          <p className="break-words">Sign in to {reply.rpId} with a passkey from Lutrel?</p>
+          <ul className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto">
+            {reply.accounts.map((passkey) => (
+              <li key={passkey.credentialId}>
+                <Button
+                  type="button"
+                  size="sm"
+                  className="w-full justify-start"
+                  disabled={busy}
+                  onClick={(event) => onSign(event, passkey.credentialId)}
+                >
+                  <span className="truncate">Sign in as {accountLabel(passkey)}</span>
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : (
+        <p className="break-words" role="alert">
+          {reply.state === "signInLocked"
+            ? `Lutrel is locked. Unlock it from the toolbar button to sign in to ${reply.rpId} with a passkey.`
+            : SIGN_FAILED}
+        </p>
+      )}
+      <div className="flex items-center justify-between gap-2">
+        <BrowserButton onEnd={onEnd} />
+        <CancelButton label="Cancel" onEnd={onEnd} />
+      </div>
+    </main>
+  );
+}
+
+function CreateView({
+  reply,
+  busy,
+  notice,
+  onCreate,
+  onEnd,
+}: {
+  reply: PasskeyReply;
+  busy: boolean;
+  notice: string | null;
+  onCreate: (event: MouseEvent) => void;
+  onEnd: End;
+}) {
+  const state =
+    reply.state === "open" || reply.state === "exists" || reply.state === "locked"
+      ? reply.state
+      : null;
+  return (
+    <main className="flex flex-col gap-2 p-3 text-sm">
+      <NoticeLine notice={notice} />
+      {state && "passkey" in reply ? (
+        <p className="break-words" role={state === "open" ? undefined : "alert"}>
+          {question(state, reply.passkey)}
+        </p>
+      ) : (
+        <p role="alert">{FAILED}</p>
+      )}
+      <div className="flex items-center justify-between gap-2">
+        <BrowserButton onEnd={onEnd} />
+        <div className="flex gap-2">
+          <CancelButton label={state === "exists" ? "Close" : "Cancel"} onEnd={onEnd} />
+          {state === "open" && (
+            <Button type="button" size="sm" disabled={busy} onClick={onCreate}>
+              Save passkey
+            </Button>
+          )}
+        </div>
+      </div>
+    </main>
+  );
+}
+
+/**
+ * The passkey prompt, framed into the frame whose page asked to create a passkey (see
+ * apps/extension/CLAUDE.md, Passkeys): saved on a click, or the browser's own passkey dialog.
+ */
+export function PasskeyPrompt({
+  token,
+  send,
+  isRealClick = realClick,
+  visibility = browserVisibility,
+}: {
+  token: string;
+  send: Send;
+  isRealClick?: (event: MouseEvent) => boolean;
+  visibility?: VisibilityDeps;
+}) {
+  const { reply, setReply, signingIn } = useOffer(send, token);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const shownLongEnough = useVisibleClick(reply?.state, visibility);
+
+  /** A save or a sign-in: only on a real click in a prompt shown long enough. */
+  async function act(event: MouseEvent, request: PasskeyRequest) {
     if (!isRealClick(event) || !shownLongEnough()) return;
     setBusy(true);
     setNotice(null);
-    const answer = await send({ type: "sign", token, credentialId }).catch(() => undefined);
+    const answer = await send(request).catch(() => undefined);
     setBusy(false);
     if (answer?.state === "gone") return closePrompt();
     if (answer?.state === "hidden") return setNotice(HIDDEN);
@@ -113,6 +246,7 @@ export function PasskeyPrompt({
     // The background has the content script close it; without an answer it closes itself.
     closePrompt();
   }
+  const onEnd: End = (event, type) => void end(event, type);
 
   if (!reply)
     return (
@@ -126,109 +260,23 @@ export function PasskeyPrompt({
         <p role="status">{reply.state === "created" ? "Passkey saved." : "Signed in."}</p>
       </main>
     );
-
-  const browserButton = (
-    <Button
-      type="button"
-      variant="link"
-      size="sm"
-      className="px-0"
-      onClick={(event) => void end(event, "native")}
-    >
-      Use browser passkey instead
-    </Button>
-  );
-  const cancelButton = (label: string) => (
-    <Button
-      type="button"
-      variant="outline"
-      size="sm"
-      onClick={(event) => void end(event, "cancel")}
-    >
-      {label}
-    </Button>
-  );
-  const noticeLine = notice && (
-    <p role="alert" className="text-destructive">
-      {notice}
-    </p>
-  );
-
-  if (
-    reply.state === "choose" ||
-    reply.state === "signInLocked" ||
-    (signingIn && reply.state === "failed")
-  )
+  if (isSignInReply(reply, signingIn))
     return (
-      <main className="flex h-full flex-col gap-2 p-3 text-sm">
-        {noticeLine}
-        {reply.state === "choose" ? (
-          <>
-            <p className="break-words">Sign in to {reply.rpId} with a passkey from Lutrel?</p>
-            <ul className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto">
-              {reply.accounts.map((passkey) => (
-                <li key={passkey.credentialId}>
-                  <Button
-                    type="button"
-                    size="sm"
-                    className="w-full justify-start"
-                    disabled={busy}
-                    onClick={(event) => void sign(event, passkey.credentialId)}
-                  >
-                    <span className="truncate">Sign in as {accountLabel(passkey)}</span>
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          </>
-        ) : (
-          <p className="break-words" role="alert">
-            {reply.state === "signInLocked"
-              ? `Lutrel is locked. Unlock it from the toolbar button to sign in to ${reply.rpId} with a passkey.`
-              : SIGN_FAILED}
-          </p>
-        )}
-        <div className="flex items-center justify-between gap-2">
-          {browserButton}
-          {cancelButton("Cancel")}
-        </div>
-      </main>
+      <SignInView
+        reply={reply}
+        busy={busy}
+        notice={notice}
+        onSign={(event, credentialId) => void act(event, { type: "sign", token, credentialId })}
+        onEnd={onEnd}
+      />
     );
-
-  const state = reply.state === "open" || reply.state === "exists" || locked ? reply.state : null;
-
   return (
-    <main className="flex flex-col gap-2 p-3 text-sm">
-      {notice && (
-        <p role="alert" className="text-destructive">
-          {notice}
-        </p>
-      )}
-      {state && "passkey" in reply ? (
-        <p className="break-words" role={state === "open" ? undefined : "alert"}>
-          {question(state, reply.passkey)}
-        </p>
-      ) : (
-        <p role="alert">{FAILED}</p>
-      )}
-      <div className="flex items-center justify-between gap-2">
-        {browserButton}
-        <div className="flex gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={(event) => void end(event, "cancel")}
-          >
-            {state === "exists" ? "Close" : "Cancel"}
-          </Button>
-          {state === "open" && (
-            <Button type="button" size="sm" disabled={busy} onClick={(event) => void create(event)}>
-              Save passkey
-            </Button>
-          )}
-        </div>
-      </div>
-    </main>
+    <CreateView
+      reply={reply}
+      busy={busy}
+      notice={notice}
+      onCreate={(event) => void act(event, { type: "create", token })}
+      onEnd={onEnd}
+    />
   );
 }

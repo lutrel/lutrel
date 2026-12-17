@@ -117,6 +117,44 @@ const encoded = (value: unknown) => {
 
 const optionalString = (value: unknown) => (typeof value === "string" ? value : undefined);
 
+const objectOr = (value: unknown): Options => (isObject(value) ? value : {});
+const listOr = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+
+/** The COSE algorithms of `pubKeyCredParams`, in the page's order. */
+function algorithmsOf(pubKeyCredParams: unknown): number[] {
+  const params = listOr(pubKeyCredParams);
+  const algorithms = params.flatMap((param: unknown) =>
+    isObject(param) && param.type === "public-key" && typeof param.alg === "number"
+      ? [param.alg]
+      : [],
+  );
+  // A list given without one usable entry is not WebAuthn's default: 0 (reserved in COSE) fits nothing.
+  if (params.length > 0 && algorithms.length === 0) algorithms.push(0);
+  return algorithms;
+}
+
+/** The `authenticatorSelection` fields the page set, each only when it is of its type. */
+function selectionOf(authenticatorSelection: unknown) {
+  const selection = objectOr(authenticatorSelection);
+  const residentKey = optionalString(selection.residentKey);
+  const userVerification = optionalString(selection.userVerification);
+  const attachment = optionalString(selection.authenticatorAttachment);
+  return {
+    ...(residentKey !== undefined && { residentKey }),
+    ...(selection.requireResidentKey === true && { requireResidentKey: true }),
+    ...(userVerification !== undefined && { userVerification }),
+    ...(attachment !== undefined && { attachment }),
+  };
+}
+
+/** The ids of a credential list, without the entries that hold none. */
+function credentialIds(list: unknown[], accepts: (entry: Options) => boolean = () => true) {
+  return list.flatMap((entry: unknown) => {
+    const id = isObject(entry) && accepts(entry) ? encoded(entry.id) : undefined;
+    return id ? [id] : [];
+  });
+}
+
 /**
  * The page's `publicKey` options as the extension reads them; undefined for options the browser
  * would refuse (a missing challenge, user or rp), which go to the browser's own `create` to fail there.
@@ -129,23 +167,7 @@ export function toCreateRequest(publicKey: unknown): PasskeyCreateRequest | unde
   const userId = encoded(user.id);
   if (!challenge || !userId || typeof rp.name !== "string" || typeof user.name !== "string")
     return undefined;
-  const params = Array.isArray(publicKey.pubKeyCredParams) ? publicKey.pubKeyCredParams : [];
-  const algorithms = params.flatMap((param: unknown) =>
-    isObject(param) && param.type === "public-key" && typeof param.alg === "number"
-      ? [param.alg]
-      : [],
-  );
-  // A list given without one usable entry is not WebAuthn's default: 0 (reserved in COSE) fits nothing.
-  if (params.length > 0 && algorithms.length === 0) algorithms.push(0);
-  const exclude = Array.isArray(publicKey.excludeCredentials) ? publicKey.excludeCredentials : [];
-  const selection = isObject(publicKey.authenticatorSelection)
-    ? publicKey.authenticatorSelection
-    : {};
-  const extensions = isObject(publicKey.extensions) ? publicKey.extensions : {};
   const rpId = optionalString(rp.id);
-  const residentKey = optionalString(selection.residentKey);
-  const userVerification = optionalString(selection.userVerification);
-  const attachment = optionalString(selection.authenticatorAttachment);
   return {
     ...(rpId !== undefined && { rpId }),
     rpName: rp.name,
@@ -153,16 +175,10 @@ export function toCreateRequest(publicKey: unknown): PasskeyCreateRequest | unde
     userName: user.name,
     userDisplayName: optionalString(user.displayName) ?? "",
     challenge,
-    algorithms,
-    ...(residentKey !== undefined && { residentKey }),
-    ...(selection.requireResidentKey === true && { requireResidentKey: true }),
-    ...(userVerification !== undefined && { userVerification }),
-    ...(attachment !== undefined && { attachment }),
-    excludeCredentials: exclude.flatMap((entry: unknown) => {
-      const id = isObject(entry) ? encoded(entry.id) : undefined;
-      return id ? [id] : [];
-    }),
-    credProps: extensions.credProps === true,
+    algorithms: algorithmsOf(publicKey.pubKeyCredParams),
+    ...selectionOf(publicKey.authenticatorSelection),
+    excludeCredentials: credentialIds(listOr(publicKey.excludeCredentials)),
+    credProps: objectOr(publicKey.extensions).credProps === true,
   };
 }
 
@@ -174,11 +190,8 @@ export function toGetRequest(publicKey: unknown): PasskeyGetRequest | undefined 
   if (!isObject(publicKey)) return undefined;
   const challenge = encoded(publicKey.challenge);
   if (!challenge) return undefined;
-  const allow = Array.isArray(publicKey.allowCredentials) ? publicKey.allowCredentials : [];
-  const allowCredentials = allow.flatMap((entry: unknown) => {
-    const id = isObject(entry) && entry.type === "public-key" ? encoded(entry.id) : undefined;
-    return id ? [id] : [];
-  });
+  const allow = listOr(publicKey.allowCredentials);
+  const allowCredentials = credentialIds(allow, (entry) => entry.type === "public-key");
   // An empty list would mean "any passkey": a list of nothing usable must not widen to that.
   if (allow.length > 0 && allowCredentials.length === 0) return undefined;
   const rpId = optionalString(publicKey.rpId);

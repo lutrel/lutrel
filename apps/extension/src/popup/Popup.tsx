@@ -18,16 +18,85 @@ import { useWebAppMismatch } from "./web-check";
 /** Sends a request and shows its reply; `undefined` when the background didn't answer. */
 export type Send = (request: PopupRequest) => Promise<PopupReply | undefined>;
 
+type View = "main" | "generator" | "appearance" | "biometric" | "desktop";
+
+function NoAnswer() {
+  return (
+    <Empty role="alert">
+      <EmptyHeader>
+        <EmptyTitle>No answer</EmptyTitle>
+        <EmptyDescription>
+          The extension didn't answer. Close the popup and try again.
+        </EmptyDescription>
+      </EmptyHeader>
+    </Empty>
+  );
+}
+
+/** The unlocked popup's view; the logins on `main`. */
+function UnlockedView({
+  view,
+  setView,
+  reply,
+  send,
+}: {
+  view: View;
+  setView: (view: View) => void;
+  reply: PopupReply;
+  send: Send;
+}) {
+  const back = () => setView("main");
+  if (view === "generator") return <GeneratorView send={send} onBack={back} />;
+  if (view === "biometric")
+    return <BiometricView status={reply.status} send={send} onBack={back} />;
+  if (view === "desktop") return <DesktopView send={send} onBack={back} />;
+  return (
+    <LoginsView
+      status={reply.status}
+      send={send}
+      onGenerate={() => setView("generator")}
+      onAppearance={() => setView("appearance")}
+      onBiometric={() => setView("biometric")}
+      onDesktop={() => setView("desktop")}
+    />
+  );
+}
+
+/** The biometric popout, the appearance (locked or not), the unlock, or the unlocked views. */
+function PopupView({
+  view,
+  setView,
+  reply,
+  send,
+  webMismatch,
+}: {
+  view: View;
+  setView: (view: View) => void;
+  reply: PopupReply;
+  send: Send;
+  webMismatch: boolean;
+}) {
+  const [biometricAction] = useState(() => biometricActionOf(window.location.hash));
+  if (biometricAction)
+    return <BiometricWindow action={biometricAction} status={reply.status} send={send} />;
+  if (view === "appearance") return <AppearanceView onBack={() => setView("main")} />;
+  if (!reply.status.unlocked)
+    return (
+      <UnlockView
+        reply={reply}
+        send={send}
+        onAppearance={() => setView("appearance")}
+        touchIdBlocked={webMismatch}
+      />
+    );
+  return <UnlockedView view={view} setView={setView} reply={reply} send={send} />;
+}
+
 export function Popup() {
   const [reply, setReply] = useState<PopupReply | null>(null);
   const [failed, setFailed] = useState(false);
-  const [view, setView] = useState<"main" | "generator" | "appearance" | "biometric" | "desktop">(
-    "main",
-  );
-  const [biometricAction] = useState(() => biometricActionOf(window.location.hash));
+  const [view, setView] = useState<View>("main");
   const webMismatch = useWebAppMismatch();
-  const back = () => setView("main");
-  const openAppearance = () => setView("appearance");
 
   const send = useCallback<Send>(async (request) => {
     try {
@@ -45,17 +114,7 @@ export function Popup() {
     void send({ type: "status" });
   }, [send]);
 
-  if (failed && !reply)
-    return (
-      <Empty role="alert">
-        <EmptyHeader>
-          <EmptyTitle>No answer</EmptyTitle>
-          <EmptyDescription>
-            The extension didn't answer. Close the popup and try again.
-          </EmptyDescription>
-        </EmptyHeader>
-      </Empty>
-    );
+  if (failed && !reply) return <NoAnswer />;
   if (!reply)
     return (
       <div aria-busy="true" className="grid place-items-center p-10">
@@ -75,33 +134,13 @@ export function Popup() {
           The extension didn't answer. Try again.
         </FieldError>
       )}
-      {biometricAction ? (
-        <BiometricWindow action={biometricAction} status={reply.status} send={send} />
-      ) : view === "appearance" ? (
-        <AppearanceView onBack={back} />
-      ) : !reply.status.unlocked ? (
-        <UnlockView
-          reply={reply}
-          send={send}
-          onAppearance={openAppearance}
-          touchIdBlocked={webMismatch}
-        />
-      ) : view === "generator" ? (
-        <GeneratorView send={send} onBack={back} />
-      ) : view === "biometric" ? (
-        <BiometricView status={reply.status} send={send} onBack={back} />
-      ) : view === "desktop" ? (
-        <DesktopView send={send} onBack={back} />
-      ) : (
-        <LoginsView
-          status={reply.status}
-          send={send}
-          onGenerate={() => setView("generator")}
-          onAppearance={openAppearance}
-          onBiometric={() => setView("biometric")}
-          onDesktop={() => setView("desktop")}
-        />
-      )}
+      <PopupView
+        view={view}
+        setView={setView}
+        reply={reply}
+        send={send}
+        webMismatch={webMismatch}
+      />
     </PreferencesProvider>
   );
 }

@@ -23,6 +23,21 @@ function activeLabel(status: VaultStatus) {
   return status.profiles.find((profile) => profile.profileId === status.activeProfileId)?.label;
 }
 
+/** One biometric action's outcome; `codeError`: its device login wants a two-factor code. */
+async function runAction(
+  action: () => Promise<PopupReply | undefined>,
+  ok: (reply: PopupReply) => boolean,
+): Promise<{ done: boolean; codeError: SignInError | undefined }> {
+  try {
+    const reply = await action();
+    const done = reply !== undefined && !reply.error && ok(reply);
+    return { done, codeError: asksForCode(reply?.error) ? reply?.error : undefined };
+  } catch (e) {
+    logError("Biometric prompt failed", e);
+    return { done: false, codeError: undefined };
+  }
+}
+
 /**
  * Runs one biometric action from a click; `ok` decides whether its reply did it. A device login
  * that wants a two-factor code goes to `onSecondFactor` (the code field), not the error.
@@ -39,15 +54,7 @@ function useBiometricRun(
   ): Promise<boolean> {
     setBusy(true);
     setError(undefined);
-    let done = false;
-    let codeError: SignInError | undefined;
-    try {
-      const reply = await action();
-      done = reply !== undefined && !reply.error && ok(reply);
-      if (asksForCode(reply?.error)) codeError = reply?.error;
-    } catch (e) {
-      logError("Biometric prompt failed", e);
-    }
+    const { done, codeError } = await runAction(action, ok);
     setBusy(false);
     onSecondFactor?.(codeError);
     if (!done && !codeError) setError(failed);

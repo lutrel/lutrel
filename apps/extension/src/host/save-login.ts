@@ -1,12 +1,7 @@
 import { loginAccountName, loginMatchesOrigin, newLoginValues, recordDataOf } from "@repo/client";
-import { type DecryptedRecord, isRecordType, type RecordData } from "@repo/schema";
+import type { DecryptedRecord, RecordData } from "@repo/schema";
 import type { OriginLogin, SaveChoice, SaveOffer } from "../shared/protocol";
-
-type Login = Extract<DecryptedRecord, { type: "login" }>;
-
-const isLogin = (record: DecryptedRecord): record is Login => isRecordType(record, "login");
-
-const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
+import { byTitle, isLogin, type Login } from "./login-records";
 
 /**
  * The logins saved for exactly the login's origin with exactly its username; for a login captured
@@ -20,7 +15,7 @@ function matchingLogins(records: readonly DecryptedRecord[], login: OriginLogin)
         loginMatchesOrigin(record, login.origin) &&
         (login.username === "" || loginAccountName(record) === login.username),
     )
-    .sort((a, b) => collator.compare(a.title, b.title));
+    .sort(byTitle);
 }
 
 function choiceOf(record: Login): SaveChoice {

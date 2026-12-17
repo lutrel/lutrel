@@ -126,23 +126,37 @@ type PendingPasskey = {
 type PendingCreate = Extract<PendingPasskey, { request: PasskeyCreateRequest }>;
 type PendingSignIn = Extract<PendingPasskey, { get: PasskeyGetRequest }>;
 
+type FieldType = "string" | "number";
+
+/** Each field has its `typeof`; one whose type ends in `?` may be absent. */
+function hasTypes(value: unknown, types: Record<string, FieldType | `${FieldType}?`>): boolean {
+  if (typeof value !== "object" || value === null) return false;
+  const fields = value as Record<string, unknown>;
+  return Object.entries(types).every(([key, type]) => {
+    const optional = type.endsWith("?");
+    return (optional && fields[key] === undefined) || typeof fields[key] === type.replace("?", "");
+  });
+}
+
+const PENDING_PASSKEY_TYPES = {
+  token: "string",
+  tabId: "number",
+  frameId: "number",
+  origin: "string",
+  rpId: "string",
+  requestedAt: "number",
+  promptFrameId: "number?",
+} as const;
+
+function isPasskeyAsk(v: { request?: unknown; get?: unknown }): boolean {
+  if (v.get === undefined) return isPasskeyCreateRequest(v.request);
+  return v.request === undefined && isPasskeyGetRequest(v.get);
+}
+
 function isPendingPasskey(value: unknown): value is PendingPasskey {
-  const v = value as
-    | (Partial<Omit<PendingPasskey, "request" | "get">> & { request?: unknown; get?: unknown })
-    | undefined;
-  return (
-    typeof v?.token === "string" &&
-    typeof v.tabId === "number" &&
-    typeof v.frameId === "number" &&
-    typeof v.origin === "string" &&
-    typeof v.rpId === "string" &&
-    typeof v.requestedAt === "number" &&
-    (v.get === undefined
-      ? isPasskeyCreateRequest(v.request)
-      : v.request === undefined && isPasskeyGetRequest(v.get)) &&
-    (v.promptFrameId === undefined || typeof v.promptFrameId === "number") &&
-    (v.excluded === undefined || v.excluded === true)
-  );
+  if (!hasTypes(value, PENDING_PASSKEY_TYPES)) return false;
+  const v = value as { request?: unknown; get?: unknown; excluded?: unknown };
+  return isPasskeyAsk(v) && (v.excluded === undefined || v.excluded === true);
 }
 
 function passkeyView({ rpId, request }: PendingCreate): PasskeyView {
@@ -153,18 +167,19 @@ function passkeyView({ rpId, request }: PendingCreate): PasskeyView {
 /** A frame that reported a login field; `menuFrameId`: its menu iframe, the first that asked with the token. */
 type MenuFrame = LoginFrame & { menuFrameId?: number };
 
+const PENDING_TYPES = {
+  token: "string",
+  tabId: "number",
+  origin: "string",
+  username: "string",
+  password: "string",
+  capturedAt: "number",
+  pageOrigin: "string?",
+  promptFrameId: "number?",
+} as const;
+
 function isPending(value: unknown): value is Pending {
-  const v = value as Partial<Pending> | undefined;
-  return (
-    typeof v?.token === "string" &&
-    typeof v.tabId === "number" &&
-    typeof v.origin === "string" &&
-    typeof v.username === "string" &&
-    typeof v.password === "string" &&
-    typeof v.capturedAt === "number" &&
-    (v.pageOrigin === undefined || typeof v.pageOrigin === "string") &&
-    (v.promptFrameId === undefined || typeof v.promptFrameId === "number")
-  );
+  return hasTypes(value, PENDING_TYPES);
 }
 
 function offerView(offer: SaveOffer, pending: Pending): SaveOfferView {
@@ -555,21 +570,31 @@ export function createBackground(
         const page = { host: new URL(frame.url).hostname, crossOrigin: frame.crossOrigin };
         return { state: "open", page, logins };
       }
-      const login = logins.find((item) => item.recordId === request.recordId);
-      if (!login) return { state: "fill", outcome: "not_listed" };
-      if (login.confirm && !request.confirmed) return { state: "fill", outcome: "confirm" };
-      if (!(await frameShown(frame.tabId, frame.frameId, "menu", from.frameId)))
-        return { state: "fill", outcome: "hidden" };
-      const reply = await host.call({
-        type: "credentials",
-        recordId: login.recordId,
-        purpose: "fill",
-      });
-      seen(reply);
-      await keep(reply.unlocked);
-      if (!reply.credentials) return { state: "fill", outcome: "not_listed" };
-      return { state: "fill", outcome: await fillFrame(frame, reply.credentials) };
+      return await menuFill(request, logins, frame, from);
     });
+  }
+
+  /** A fill from the menu: only a login it listed, confirmed if it asks for that, in a shown menu. */
+  async function menuFill(
+    request: Extract<MenuRequest, { type: "fill" }>,
+    logins: MenuItem[],
+    frame: MenuFrame,
+    from: FramedPageSender,
+  ): Promise<MenuReply> {
+    const login = logins.find((item) => item.recordId === request.recordId);
+    if (!login) return { state: "fill", outcome: "not_listed" };
+    if (login.confirm && !request.confirmed) return { state: "fill", outcome: "confirm" };
+    if (!(await frameShown(frame.tabId, frame.frameId, "menu", from.frameId)))
+      return { state: "fill", outcome: "hidden" };
+    const reply = await host.call({
+      type: "credentials",
+      recordId: login.recordId,
+      purpose: "fill",
+    });
+    seen(reply);
+    await keep(reply.unlocked);
+    if (!reply.credentials) return { state: "fill", outcome: "not_listed" };
+    return { state: "fill", outcome: await fillFrame(frame, reply.credentials) };
   }
 
   /** The popup's requests about the pending login, once the vault is open. */
@@ -658,12 +683,8 @@ export function createBackground(
    */
   async function handleSave(request: SaveRequest, from: FramedPageSender): Promise<SaveReply> {
     return await serial(async () => {
-      const pending = await readPending();
-      if (!pending || pending.token !== request.token || pending.tabId !== from.tabId)
-        return { state: "gone" };
-      if (pending.promptFrameId === undefined)
-        await api.session.set({ [PENDING_KEY]: { ...pending, promptFrameId: from.frameId } });
-      else if (pending.promptFrameId !== from.frameId) return { state: "gone" };
+      const pending = await bindPrompt(await readPending(), PENDING_KEY, request.token, from);
+      if (!pending) return { state: "gone" };
       if (request.type === "dismiss") {
         await dropPending();
         return { state: "gone" };
@@ -676,12 +697,35 @@ export function createBackground(
         const reply = await savePending(pending, request.recordId);
         return { state: reply.saved ? "saved" : "failed" };
       }
-      const offer = await offerFor(pending);
-      if (offer === "locked") return { state: "locked" };
-      if (offer) return { state: "open", offer: offerView(offer, pending) };
-      await dropPending();
-      return { state: "gone" };
+      return await saveOfferReply(pending);
     });
+  }
+
+  async function saveOfferReply(pending: Pending): Promise<SaveReply> {
+    const offer = await offerFor(pending);
+    if (offer === "locked") return { state: "locked" };
+    if (offer) return { state: "open", offer: offerView(offer, pending) };
+    await dropPending();
+    return { state: "gone" };
+  }
+
+  /**
+   * The pending request of `token` in tab `from.tabId`, bound to the first prompt frame that asks
+   * with it (kept under `key`); null for another token, tab or prompt frame.
+   */
+  async function bindPrompt<T extends { token: string; tabId: number; promptFrameId?: number }>(
+    pending: T | null,
+    key: string,
+    token: string,
+    from: FramedPageSender,
+  ): Promise<T | null> {
+    if (!pending || pending.token !== token || pending.tabId !== from.tabId) return null;
+    if (pending.promptFrameId === undefined) {
+      const bound = { ...pending, promptFrameId: from.frameId };
+      await api.session.set({ [key]: bound });
+      return bound;
+    }
+    return pending.promptFrameId === from.frameId ? pending : null;
   }
 
   async function readPasskey(): Promise<PendingPasskey | null> {
@@ -767,22 +811,7 @@ export function createBackground(
     // Locked: the prompt says to unlock from the toolbar; no host starts to tell.
     if (!(await read())) return { state: "signInLocked", rpId };
     await readyHost();
-    if (request.type === "offer") {
-      const reply = await host.call({
-        type: "passkeyAccounts",
-        rpId,
-        allowCredentials: pending.get.allowCredentials,
-      });
-      seen(reply);
-      if (!reply.unlocked) {
-        await forget();
-        return { state: "signInLocked", rpId };
-      }
-      const accounts = reply.passkeyAccounts ?? [];
-      if (accounts.length > 0) return { state: "choose", rpId, accounts };
-      await endPasskey(pending, { native: true });
-      return { state: "gone" };
-    }
+    if (request.type === "offer") return await signInOffer(pending);
     if (request.type !== "sign") return { state: "gone" };
     if (!(await frameShown(pending.tabId, pending.frameId, "passkey", from.frameId)))
       return { state: "hidden" };
@@ -800,6 +829,48 @@ export function createBackground(
     if (!reply.assertion) return { state: "failed" };
     await endPasskey(pending, { assertion: reply.assertion });
     return { state: "signed" };
+  }
+
+  /** The vault's passkeys for the sign-in; none: the browser's own `get` takes it. */
+  async function signInOffer(pending: PendingSignIn): Promise<PasskeyReply> {
+    const { rpId } = pending;
+    const reply = await host.call({
+      type: "passkeyAccounts",
+      rpId,
+      allowCredentials: pending.get.allowCredentials,
+    });
+    seen(reply);
+    if (!reply.unlocked) {
+      await forget();
+      return { state: "signInLocked", rpId };
+    }
+    const accounts = reply.passkeyAccounts ?? [];
+    if (accounts.length > 0) return { state: "choose", rpId, accounts };
+    await endPasskey(pending, { native: true });
+    return { state: "gone" };
+  }
+
+  /** The prompt's answer when the vault holds one of the request's excluded credentials. */
+  async function passkeyExists(pending: PendingCreate): Promise<PasskeyReply> {
+    await api.session.set({ [PASSKEY_KEY]: { ...pending, excluded: true } });
+    return { state: "exists", passkey: passkeyView(pending) };
+  }
+
+  /** The offer for a new passkey: open, or `exists` when the vault holds an excluded one. */
+  async function createOffer(pending: PendingCreate): Promise<PasskeyReply> {
+    const reply = await host.call({
+      type: "passkeyOffer",
+      rpId: pending.rpId,
+      excludeCredentials: pending.request.excludeCredentials,
+    });
+    seen(reply);
+    if (!reply.unlocked) {
+      await forget();
+      return { state: "locked", passkey: passkeyView(pending) };
+    }
+    return reply.passkeyExists
+      ? await passkeyExists(pending)
+      : { state: "open", passkey: passkeyView(pending) };
   }
 
   /** The page aborted its request (signal or timeout): it ends without an answer to the page. */
@@ -823,37 +894,20 @@ export function createBackground(
     // Locked: the prompt says to unlock from the toolbar; no host starts to tell.
     if (!(await read())) return { state: "locked", passkey };
     await readyHost();
-    const exists = async (): Promise<PasskeyReply> => {
-      await api.session.set({ [PASSKEY_KEY]: { ...pending, excluded: true } });
-      return { state: "exists", passkey };
-    };
-    const { rpId, origin } = pending;
-    if (request.type === "offer") {
-      const reply = await host.call({
-        type: "passkeyOffer",
-        rpId,
-        excludeCredentials: pending.request.excludeCredentials,
-      });
-      seen(reply);
-      if (!reply.unlocked) {
-        await forget();
-        return { state: "locked", passkey };
-      }
-      return reply.passkeyExists ? await exists() : { state: "open", passkey };
-    }
+    if (request.type === "offer") return await createOffer(pending);
     if (!(await frameShown(pending.tabId, pending.frameId, "passkey", from.frameId)))
       return { state: "hidden" };
     const reply = await host.call({
       type: "createPasskey",
       request: pending.request,
-      rpId,
-      origin,
+      rpId: pending.rpId,
+      origin: pending.origin,
     });
     seen(reply);
     // Saving a passkey is use of the vault: it restarts the auto-lock.
     await keep(reply.unlocked);
     if (!reply.unlocked) return { state: "locked", passkey };
-    if (reply.passkeyExists) return await exists();
+    if (reply.passkeyExists) return await passkeyExists(pending);
     if (!reply.passkey) return { state: "failed" };
     await endPasskey(pending, { credential: reply.passkey });
     return { state: "created" };
@@ -869,13 +923,8 @@ export function createBackground(
     from: FramedPageSender,
   ): Promise<PasskeyReply> {
     return await serial(async () => {
-      let pending = await readPasskey();
-      if (!pending || pending.token !== request.token || pending.tabId !== from.tabId)
-        return { state: "gone" };
-      if (pending.promptFrameId === undefined) {
-        pending = { ...pending, promptFrameId: from.frameId };
-        await api.session.set({ [PASSKEY_KEY]: pending });
-      } else if (pending.promptFrameId !== from.frameId) return { state: "gone" };
+      const pending = await bindPrompt(await readPasskey(), PASSKEY_KEY, request.token, from);
+      if (!pending) return { state: "gone" };
       if (request.type === "native") {
         await endPasskey(pending, { native: true });
         return { state: "gone" };

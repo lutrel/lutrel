@@ -3,7 +3,7 @@ import { Field, FieldError, FieldLabel } from "@repo/ui/components/Field";
 import { Input } from "@repo/ui/components/Input";
 import { PaletteIcon } from "lucide-react";
 import { type FormEvent, useId, useState } from "react";
-import type { PopupReply, ProfileSummary, SignInError } from "../shared/protocol";
+import type { PopupReply, PopupRequest, ProfileSummary, SignInError } from "../shared/protocol";
 import { BiometricUnlockButton } from "./BiometricView";
 import { DesktopUnlockButton } from "./DesktopView";
 import { IconButton } from "./IconButton";
@@ -37,6 +37,48 @@ function TextField(props: {
   );
 }
 
+/** The profile's unlocks without the password: Touch ID and the desktop app, where offered. */
+function QuickUnlocks({
+  profileId,
+  send,
+  code,
+  biometric,
+  desktop,
+  onSecondFactor,
+}: {
+  profileId: string;
+  send: Send;
+  code: string;
+  biometric?: boolean;
+  desktop?: boolean;
+  onSecondFactor: (error: SignInError | undefined) => void;
+}) {
+  return (
+    <>
+      {biometric && (
+        <BiometricUnlockButton
+          profileId={profileId}
+          send={send}
+          secondFactorCode={code.trim() || undefined}
+          onSecondFactor={onSecondFactor}
+        />
+      )}
+      {desktop && <DesktopUnlockButton profileId={profileId} send={send} />}
+    </>
+  );
+}
+
+/** An unlock of `profile`, or a sign-in without one; the code only once the account asked. */
+function openRequest(
+  profile: ProfileSummary | undefined,
+  { email, password, code }: { email: string; password: string; code: string },
+): PopupRequest {
+  const secondFactorCode = code.trim() || undefined;
+  return profile
+    ? { type: "unlock", profileId: profile.profileId, password, secondFactorCode }
+    : { type: "signIn", email, password, secondFactorCode };
+}
+
 /** One form for an unlock or a sign-in; asks for the two-factor code once the account wants one. */
 function OpenForm({
   profile,
@@ -67,12 +109,7 @@ function OpenForm({
   async function submit(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
-    const secondFactorCode = code.trim() || undefined;
-    const reply = await send(
-      profile
-        ? { type: "unlock", profileId: profile.profileId, password, secondFactorCode }
-        : { type: "signIn", email, password, secondFactorCode },
-    );
+    const reply = await send(openRequest(profile, { email, password, code }));
     setBusy(false);
     settle(reply?.error);
   }
@@ -115,15 +152,16 @@ function OpenForm({
       <Button type="submit" disabled={busy}>
         {profile ? "Unlock" : "Sign in"}
       </Button>
-      {profile && biometric && (
-        <BiometricUnlockButton
+      {profile && (
+        <QuickUnlocks
           profileId={profile.profileId}
           send={send}
-          secondFactorCode={code.trim() || undefined}
+          code={code}
+          biometric={biometric}
+          desktop={desktop}
           onSecondFactor={settle}
         />
       )}
-      {profile && desktop && <DesktopUnlockButton profileId={profile.profileId} send={send} />}
     </form>
   );
 }

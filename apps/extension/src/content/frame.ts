@@ -67,6 +67,34 @@ function topLayer(doc: Document): Element[] {
   });
 }
 
+/** Shown as styled: displayed, visible and taking clicks. */
+function displayed(style: CSSStyleDeclaration): boolean {
+  if (style.display === "none" || style.pointerEvents === "none") return false;
+  return style.visibility !== "hidden" && style.visibility !== "collapse";
+}
+
+/** Not faded, filtered, clipped, masked or blended into the page. */
+function unaltered(style: CSSStyleDeclaration): boolean {
+  return (
+    unset(style.opacity, "1") &&
+    unset(style.filter, "none") &&
+    unset(style.getPropertyValue("clip-path"), "none") &&
+    unset(style.getPropertyValue("mask-image"), "none") &&
+    unset(style.getPropertyValue("mix-blend-mode"), "normal")
+  );
+}
+
+/** The elements painted above `frame`: positioned later siblings and the top layer. */
+function paintedAbove(frame: HTMLIFrameElement, view: Window): Element[] {
+  const later: Element[] = [];
+  for (let next = frame.nextElementSibling; next; next = next.nextElementSibling) {
+    const style = view.getComputedStyle(next);
+    if (style.display !== "none" && !unset(style.position, "static")) later.push(next);
+  }
+  const layered = topLayer(frame.ownerDocument).filter((el) => el !== frame && !el.contains(frame));
+  return [...later, ...layered];
+}
+
 /**
  * Whether the page shows `frame` as the content script styled it: still a child of the root, not
  * hidden, faded, filtered, clipped or masked (nor the root), and not covered by an element painted
@@ -78,25 +106,11 @@ export function frameShown(frame: HTMLIFrameElement): boolean {
   const root = doc.documentElement;
   if (!view || !frame.isConnected || frame.parentElement !== root) return false;
   const own = view.getComputedStyle(frame);
-  if (own.display === "none" || own.visibility === "hidden" || own.visibility === "collapse")
-    return false;
-  if (own.pointerEvents === "none") return false;
-  for (const style of [own, view.getComputedStyle(root)]) {
-    if (!unset(style.opacity, "1") || !unset(style.filter, "none")) return false;
-    if (!unset(style.getPropertyValue("clip-path"), "none")) return false;
-    if (!unset(style.getPropertyValue("mask-image"), "none")) return false;
-    if (!unset(style.getPropertyValue("mix-blend-mode"), "normal")) return false;
-  }
+  if (!displayed(own) || !unaltered(own) || !unaltered(view.getComputedStyle(root))) return false;
   const after = view.getComputedStyle(root, "::after");
   if (!unset(after.content, "none") && !unset(after.position, "static")) return false;
   const rect = frame.getBoundingClientRect();
-  const later: Element[] = [];
-  for (let next = frame.nextElementSibling; next; next = next.nextElementSibling) {
-    const style = view.getComputedStyle(next);
-    if (style.display !== "none" && !unset(style.position, "static")) later.push(next);
-  }
-  const layered = topLayer(doc).filter((el) => el !== frame && !el.contains(frame));
-  return ![...later, ...layered].some((el) => overlaps(rect, el.getBoundingClientRect()));
+  return !paintedAbove(frame, view).some((el) => overlaps(rect, el.getBoundingClientRect()));
 }
 
 /** An open extension frame and how long the page has shown it without a break. */

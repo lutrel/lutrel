@@ -15,10 +15,11 @@ import {
   isSavePromptCheckMessage,
   isUnlockedChangedMessage,
   isUnlockedState,
+  type UnlockedChanged,
 } from "../shared/protocol";
 import type { Background, BackgroundApi } from "./controller";
 import { createDesktop, type Desktop, NATIVE_HOST, type NativePort } from "./desktop";
-import { framedPageOf, loginFrameOf } from "./frames";
+import { type FramedPageSender, framedPageOf, type LoginFrame, loginFrameOf } from "./frames";
 import { pairingStore } from "./pairing-store";
 
 /** The web app's default auto-lock: the extension locks after as long without the popup. */
@@ -71,112 +72,176 @@ export function chromeDesktop(): Desktop {
   return createDesktop({ connect: connectNative, pairing: pairingStore });
 }
 
+type SendResponse = (response?: unknown) => void;
+type Sender = chrome.runtime.MessageSender;
+/** One message kind: undefined when the message is not of it, else the listener's return value. */
+type Route = (message: unknown, sender: Sender, sendResponse: SendResponse) => boolean | undefined;
+
+/** Whether the sender gets the result back, and what it gets when the work failed. */
+type Answer = { fallback?: unknown };
+
+/**
+ * Logs a failure as `error`. With `answer` the result goes back (its `fallback` on a failure) and
+ * the listener returns true, which keeps the channel open; without it nothing comes back.
+ */
+function settle(
+  work: Promise<unknown>,
+  error: string,
+  sendResponse: SendResponse,
+  answer?: Answer,
+): boolean {
+  if (!answer) {
+    work.catch((e: unknown) => logError(error, e));
+    return false;
+  }
+  work.then(sendResponse, (e: unknown) => {
+    logError(error, e);
+    sendResponse(answer.fallback);
+  });
+  return true;
+}
+
+/** A content script's message: only from a frame of a web page, which gets `answer` back or nothing. */
+function frameRoute<M>(
+  is: (message: unknown) => message is M,
+  run: (frame: LoginFrame, message: M) => Promise<unknown>,
+  error: string,
+  answer?: Answer,
+): Route {
+  return (message, sender, sendResponse) => {
+    if (!is(message)) return undefined;
+    const frame = loginFrameOf(sender, chrome.runtime.id);
+    if (!frame) return false;
+    return settle(run(frame, message), error, sendResponse, answer);
+  };
+}
+
+/** A framed extension page's message: only from that entry's page, framed into a web page. */
+function pageRoute<M>(
+  is: (message: unknown) => message is M,
+  entry: string,
+  run: (message: M, from: FramedPageSender) => Promise<unknown>,
+  error: string,
+): Route {
+  return (message, sender, sendResponse) => {
+    if (!is(message)) return undefined;
+    const from = framedPageOf(sender, chrome.runtime.id, chrome.runtime.getURL(""), entry);
+    if (!from) return false;
+    return settle(run(message, from), error, sendResponse, {});
+  };
+}
+
+/** The host's report, its unlocked state checked: a malformed one is dropped. */
+function isUnlockedChange(message: unknown): message is UnlockedChanged {
+  return (
+    isUnlockedChangedMessage(message) &&
+    (message.unlockedChanged === null || isUnlockedState(message.unlockedChanged))
+  );
+}
+
+/** Content scripts get a token for their frame's menu or prompt, never anything of the vault. */
+function contentRoutes(background: Background): Route[] {
+  return [
+    frameRoute(
+      isCapturedLoginMessage,
+      (frame, message) => background.captured(frame, message.capturedLogin),
+      "Keeping a captured login failed",
+    ),
+    frameRoute(
+      isSavePromptCheckMessage,
+      (frame) => background.savePromptCheck(frame),
+      "Checking for a save prompt failed",
+      {},
+    ),
+    frameRoute(
+      isLoginFieldMessage,
+      (frame) => background.loginField(frame),
+      "Opening the inline menu failed",
+      {},
+    ),
+    // A page's passkey request, relayed: a token for the frame's prompt, or the browser's own call.
+    frameRoute(
+      isPasskeyCreateMessage,
+      (frame, message) => background.passkeyCreate(frame, message.passkeyCreate),
+      "Taking a passkey request failed",
+      { fallback: { native: true } },
+    ),
+    frameRoute(
+      isPasskeyGetMessage,
+      (frame, message) => background.passkeyGet(frame, message.passkeyGet),
+      "Taking a passkey sign-in failed",
+      { fallback: { native: true } },
+    ),
+    frameRoute(
+      isPasskeyAbortMessage,
+      (frame) => background.passkeyAbort(frame),
+      "Dropping a passkey request failed",
+    ),
+  ];
+}
+
+/** Routes for the extension's own pages, after `isExtensionPage` passed. */
+function pageRoutes(background: Background): Route[] {
+  return [
+    pageRoute(
+      isMenuMessage,
+      ENTRY.menu,
+      (message, from) => background.handleMenu(message.menu, from),
+      "Inline menu request failed",
+    ),
+    pageRoute(
+      isSaveMessage,
+      ENTRY.save,
+      (message, from) => background.handleSave(message.save, from),
+      "Save prompt request failed",
+    ),
+    pageRoute(
+      isPasskeyMessage,
+      ENTRY.passkey,
+      (message, from) => background.handlePasskey(message.passkey, from),
+      "Passkey prompt request failed",
+    ),
+    (message, _sender, sendResponse) =>
+      isPopupMessage(message)
+        ? settle(
+            background.handlePopup(message.request),
+            "Extension request failed",
+            sendResponse,
+            {},
+          )
+        : undefined,
+    (message, _sender, sendResponse) =>
+      isUnlockedChange(message)
+        ? settle(
+            background.hostChanged(message.unlockedChanged, message.seq),
+            "Keeping the unlocked state failed",
+            sendResponse,
+          )
+        : undefined,
+  ];
+}
+
+function firstRoute(routes: Route[], ...args: Parameters<Route>) {
+  for (const route of routes) {
+    const handled = route(...args);
+    if (handled !== undefined) return handled;
+  }
+  return undefined;
+}
+
 /**
  * Registers the background's listeners. Call it synchronously at the top level: an event that
  * wakes the background reaches only listeners registered by then.
  */
 export function listen(background: Background) {
   const origin = chrome.runtime.getURL("");
+  const content = contentRoutes(background);
+  const pages = pageRoutes(background);
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-    // A content script's capture: the login goes in, nothing comes back.
-    if (isCapturedLoginMessage(message)) {
-      const frame = loginFrameOf(sender, chrome.runtime.id);
-      if (frame)
-        background.captured(frame, message.capturedLogin).catch((e: unknown) => {
-          logError("Keeping a captured login failed", e);
-        });
-      return false;
-    }
-    if (isSavePromptCheckMessage(message)) {
-      const frame = loginFrameOf(sender, chrome.runtime.id);
-      if (!frame) return false;
-      background.savePromptCheck(frame).then(sendResponse, (e: unknown) => {
-        logError("Checking for a save prompt failed", e);
-        sendResponse(undefined);
-      });
-      return true;
-    }
-    // A content script's one message: it gets a token for its frame's menu, nothing of the vault.
-    if (isLoginFieldMessage(message)) {
-      const frame = loginFrameOf(sender, chrome.runtime.id);
-      if (!frame) return false;
-      background.loginField(frame).then(sendResponse, (e: unknown) => {
-        logError("Opening the inline menu failed", e);
-        sendResponse(undefined);
-      });
-      return true;
-    }
-    // A page's passkey request, relayed: a token for the frame's prompt, or the browser's own call.
-    if (isPasskeyCreateMessage(message)) {
-      const frame = loginFrameOf(sender, chrome.runtime.id);
-      if (!frame) return false;
-      background.passkeyCreate(frame, message.passkeyCreate).then(sendResponse, (e: unknown) => {
-        logError("Taking a passkey request failed", e);
-        sendResponse({ native: true });
-      });
-      return true;
-    }
-    if (isPasskeyGetMessage(message)) {
-      const frame = loginFrameOf(sender, chrome.runtime.id);
-      if (!frame) return false;
-      background.passkeyGet(frame, message.passkeyGet).then(sendResponse, (e: unknown) => {
-        logError("Taking a passkey sign-in failed", e);
-        sendResponse({ native: true });
-      });
-      return true;
-    }
-    if (isPasskeyAbortMessage(message)) {
-      const frame = loginFrameOf(sender, chrome.runtime.id);
-      if (frame)
-        background.passkeyAbort(frame).catch((e: unknown) => {
-          logError("Dropping a passkey request failed", e);
-        });
-      return false;
-    }
+    const fromContent = firstRoute(content, message, sender, sendResponse);
+    if (fromContent !== undefined) return fromContent;
     if (!isExtensionPage(sender, chrome.runtime.id, origin)) return false;
-    if (isMenuMessage(message)) {
-      const from = framedPageOf(sender, chrome.runtime.id, origin, ENTRY.menu);
-      if (!from) return false;
-      background.handleMenu(message.menu, from).then(sendResponse, (e: unknown) => {
-        logError("Inline menu request failed", e);
-        sendResponse(undefined);
-      });
-      return true;
-    }
-    if (isSaveMessage(message)) {
-      const from = framedPageOf(sender, chrome.runtime.id, origin, ENTRY.save);
-      if (!from) return false;
-      background.handleSave(message.save, from).then(sendResponse, (e: unknown) => {
-        logError("Save prompt request failed", e);
-        sendResponse(undefined);
-      });
-      return true;
-    }
-    if (isPasskeyMessage(message)) {
-      const from = framedPageOf(sender, chrome.runtime.id, origin, ENTRY.passkey);
-      if (!from) return false;
-      background.handlePasskey(message.passkey, from).then(sendResponse, (e: unknown) => {
-        logError("Passkey prompt request failed", e);
-        sendResponse(undefined);
-      });
-      return true;
-    }
-    if (isPopupMessage(message)) {
-      background.handlePopup(message.request).then(sendResponse, (e: unknown) => {
-        logError("Extension request failed", e);
-        sendResponse(undefined);
-      });
-      return true;
-    }
-    if (
-      isUnlockedChangedMessage(message) &&
-      (message.unlockedChanged === null || isUnlockedState(message.unlockedChanged))
-    ) {
-      background.hostChanged(message.unlockedChanged, message.seq).catch((e: unknown) => {
-        logError("Keeping the unlocked state failed", e);
-      });
-    }
-    return false;
+    return firstRoute(pages, message, sender, sendResponse) ?? false;
   });
   chrome.alarms.onAlarm.addListener((alarm) => {
     background.alarm(alarm.name).catch((e: unknown) => logError("Auto-lock failed", e));

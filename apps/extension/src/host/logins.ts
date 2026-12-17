@@ -8,19 +8,13 @@ import {
   TOTP_PERIOD_MS,
 } from "@repo/client";
 import { getToken } from "@repo/crypto";
-import { type DecryptedRecord, isRecordType } from "@repo/schema";
+import type { DecryptedRecord } from "@repo/schema";
 import { logWarning } from "@repo/util";
 import type { Credentials, LoginItem, LoginList, TotpCode } from "../shared/protocol";
+import { byTitle, isLogin, type Login } from "./login-records";
 
 /** The most a list carries: the popup shows a short list, the search narrows it. */
 export const LOGIN_LIST_LIMIT = 50;
-
-type Login = Extract<DecryptedRecord, { type: "login" }>;
-
-const isLogin = (record: DecryptedRecord): record is Login => isRecordType(record, "login");
-
-const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
-const byTitle = (a: Login, b: Login) => collator.compare(a.title, b.title);
 
 function loginItem(record: Login, pageUrl: string | undefined): LoginItem {
   const username = loginAccountName(record);

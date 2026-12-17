@@ -47,6 +47,18 @@ export type DesktopApi = {
 
 type Answer = Record<string, unknown>;
 
+/** The app's `pair` answers that refuse a pairing for now, and what the popup tells. */
+const PAIR_REFUSALS = new Map<unknown, DesktopPairingOutcome>([
+  ["locked", "locked"],
+  ["busy", "busy"],
+]);
+
+/** Why the app answered a `pair_request` without a challenge. */
+function refusalOf(answer: Answer): DesktopPairingOutcome {
+  const refusal = answer.type === "pair" ? PAIR_REFUSALS.get(answer.status) : undefined;
+  return refusal ?? "unavailable";
+}
+
 class PortClosed extends Error {}
 
 function isRecord(value: unknown): value is Answer {
@@ -248,9 +260,7 @@ export function createDesktop(api: DesktopApi) {
     if (challenge.type !== "pair_challenge" || typeof challenge.pairing !== "string" || !appNonce) {
       wipe(secretKey);
       channel.close();
-      if (challenge.type === "pair" && challenge.status === "locked") return "locked";
-      if (challenge.type === "pair" && challenge.status === "busy") return "busy";
-      return "unavailable";
+      return refusalOf(challenge);
     }
     const confirmed = channel.request(
       {
