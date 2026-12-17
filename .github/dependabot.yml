@@ -11,6 +11,11 @@ updates:
     cooldown:
       default-days: 7
     versioning-strategy: increase
+    # TypeScript 7 has no JS compiler API; see packages/typescript-config/README.md.
+    ignore:
+      - dependency-name: typescript
+        update-types:
+          - version-update:semver-major
     commit-message:
       prefix: chore
       include: scope

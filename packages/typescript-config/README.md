@@ -39,5 +39,8 @@ Tools that load `typescript` and what they need (checked against 7.0.2):
 | oxlint type-aware (`oxlint-tsgolint`) | its own bundled Go compiler | not affected |
 | drizzle-kit, commitlint (jiti), `@vitejs/plugin-react`, tRPC, msw | no compiler API (types-only peers) | not affected |
 
-Move `typescript` to 7 once Storybook docgen and Stryker support a TypeScript 7 API; until then, close Dependabot's
-major bumps of `typescript` (the first was lutrel/lutrel#47).
+Move `typescript` to 7 once Storybook docgen and Stryker support a TypeScript 7 API; until then, Dependabot
+ignores semver-major updates of `typescript` (the first bump was lutrel/lutrel#47). The `ignore` rule sits in the npm
+entry of `.github/dependabot.yml` and does not touch the `typescript7` alias. Remove the rule when Storybook and
+Stryker support TypeScript 7, then move `typescript` to 7. It also hides 7.x releases that bring a usable API, so
+don't forget it.
