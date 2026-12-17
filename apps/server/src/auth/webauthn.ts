@@ -48,6 +48,68 @@ export function credentialKey(publicKey: Uint8Array, algorithm: number): KeyObje
   return undefined;
 }
 
+type Failure = Extract<AssertionResult, { ok: false }>;
+
+type Expected = { challenge: Uint8Array; origins: ReadonlyMap<string, string> };
+
+function fail(reason: string): Failure {
+  return { ok: false, reason };
+}
+
+/** `verify` throws on a malformed signature: that is a bad signature too. */
+function signatureValid(
+  digest: string | null,
+  data: Buffer,
+  key: KeyObject,
+  signature: Uint8Array,
+): boolean {
+  try {
+    return verify(digest, data, key, Buffer.from(signature));
+  } catch {
+    return false;
+  }
+}
+
+/** The rpId configured for the client data's origin, once its type, challenge and origin check out. */
+function clientDataRpId(clientDataJSON: Uint8Array, expected: Expected): string | Failure {
+  let clientData: { type?: unknown; challenge?: unknown; origin?: unknown; crossOrigin?: unknown };
+  try {
+    clientData = JSON.parse(Buffer.from(clientDataJSON).toString("utf8"));
+  } catch {
+    return fail("client_data");
+  }
+  if (clientData.type !== "webauthn.get") return fail("type");
+  if (clientData.challenge !== Buffer.from(expected.challenge).toString("base64url"))
+    return fail("challenge");
+  if (clientData.crossOrigin === true) return fail("cross_origin");
+
+  const rpId =
+    typeof clientData.origin === "string" ? expected.origins.get(clientData.origin) : undefined;
+  return rpId ?? fail("origin");
+}
+
+/** The signature counter, once the authenticator data names the rpId and the user was verified. */
+function authDataSignCount(authData: Buffer, rpId: string): number | Failure {
+  if (authData.length < AUTH_DATA_MIN_LENGTH) return fail("auth_data");
+  const rpIdHash = createHash("sha256").update(rpId).digest();
+  if (!authData.subarray(0, 32).equals(rpIdHash)) return fail("rp_id");
+  const flags = authData[32] ?? 0;
+  if (!(flags & FLAG_USER_PRESENT) || !(flags & FLAG_USER_VERIFIED))
+    return fail("user_verification");
+  return authData.readUInt32BE(33);
+}
+
+function assertionSigned(assertion: Assertion, credential: StoredCredential): boolean | Failure {
+  const key = credentialKey(credential.publicKey, credential.algorithm);
+  if (!key) return fail("key");
+  const signed = Buffer.concat([
+    Buffer.from(assertion.authenticatorData),
+    createHash("sha256").update(Buffer.from(assertion.clientDataJSON)).digest(),
+  ]);
+  const digest = credential.algorithm === COSE_ALG.EdDSA ? null : "sha256";
+  return signatureValid(digest, signed, key, assertion.signature);
+}
+
 /**
  * Checks a WebAuthn assertion (`navigator.credentials.get`) against a stored
  * credential: the expected challenge, an allowed origin and the relying party
@@ -58,58 +120,22 @@ export function credentialKey(publicKey: Uint8Array, algorithm: number): KeyObje
 export function verifyAssertion(
   assertion: Assertion,
   credential: StoredCredential,
-  expected: { challenge: Uint8Array; origins: ReadonlyMap<string, string> },
+  expected: Expected,
 ): AssertionResult {
-  const { authenticatorData, clientDataJSON, signature } = assertion;
   // Its holder can sign any bytes: a made-up assertion would vouch for no user verification.
-  if (credential.algorithm === DESKTOP_KEY_ALG) return { ok: false, reason: "key" };
+  if (credential.algorithm === DESKTOP_KEY_ALG) return fail("key");
 
-  let clientData: { type?: unknown; challenge?: unknown; origin?: unknown; crossOrigin?: unknown };
-  try {
-    clientData = JSON.parse(Buffer.from(clientDataJSON).toString("utf8"));
-  } catch {
-    return { ok: false, reason: "client_data" };
-  }
-  if (clientData.type !== "webauthn.get") return { ok: false, reason: "type" };
-  if (clientData.challenge !== Buffer.from(expected.challenge).toString("base64url"))
-    return { ok: false, reason: "challenge" };
-  if (clientData.crossOrigin === true) return { ok: false, reason: "cross_origin" };
+  const rpId = clientDataRpId(assertion.clientDataJSON, expected);
+  if (typeof rpId !== "string") return rpId;
+  const signCount = authDataSignCount(Buffer.from(assertion.authenticatorData), rpId);
+  if (typeof signCount !== "number") return signCount;
 
-  const rpId =
-    typeof clientData.origin === "string" ? expected.origins.get(clientData.origin) : undefined;
-  if (rpId === undefined) return { ok: false, reason: "origin" };
-
-  if (authenticatorData.length < AUTH_DATA_MIN_LENGTH) return { ok: false, reason: "auth_data" };
-  const authData = Buffer.from(authenticatorData);
-  const rpIdHash = createHash("sha256").update(rpId).digest();
-  if (!authData.subarray(0, 32).equals(rpIdHash)) return { ok: false, reason: "rp_id" };
-  const flags = authData[32] ?? 0;
-  if (!(flags & FLAG_USER_PRESENT) || !(flags & FLAG_USER_VERIFIED))
-    return { ok: false, reason: "user_verification" };
-  const signCount = authData.readUInt32BE(33);
-
-  const key = credentialKey(credential.publicKey, credential.algorithm);
-  if (!key) return { ok: false, reason: "key" };
-  const signed = Buffer.concat([
-    authData,
-    createHash("sha256").update(Buffer.from(clientDataJSON)).digest(),
-  ]);
-  let valid: boolean;
-  try {
-    valid = verify(
-      credential.algorithm === COSE_ALG.EdDSA ? null : "sha256",
-      signed,
-      key,
-      Buffer.from(signature),
-    );
-  } catch {
-    valid = false;
-  }
-  if (!valid) return { ok: false, reason: "signature" };
+  const signed = assertionSigned(assertion, credential);
+  if (signed !== true) return signed === false ? fail("signature") : signed;
 
   // Platform authenticators may not count at all (always 0).
   if ((signCount !== 0 || credential.signCount !== 0) && signCount <= credential.signCount)
-    return { ok: false, reason: "sign_count" };
+    return fail("sign_count");
 
   return { ok: true, signCount };
 }
@@ -122,7 +148,7 @@ export function verifyAssertion(
 export function verifyDeviceProof(
   proof: DeviceProof,
   credential: StoredCredential,
-  expected: { challenge: Uint8Array; origins: ReadonlyMap<string, string> },
+  expected: Expected,
 ): AssertionResult {
   const { authenticatorData, clientDataJSON, signature } = proof;
   if (credential.algorithm !== DESKTOP_KEY_ALG) {
@@ -133,18 +159,8 @@ export function verifyDeviceProof(
 
   const key = credentialKey(credential.publicKey, credential.algorithm);
   if (!key) return { ok: false, reason: "key" };
-  let valid: boolean;
-  try {
-    valid = verify(
-      null,
-      Buffer.from(desktopDeviceLoginMessage(expected.challenge)),
-      key,
-      Buffer.from(signature),
-    );
-  } catch {
-    valid = false;
-  }
-  if (!valid) return { ok: false, reason: "signature" };
+  const message = Buffer.from(desktopDeviceLoginMessage(expected.challenge));
+  if (!signatureValid(null, message, key, signature)) return fail("signature");
   // The key has no counter: the stored one stays (0).
   return { ok: true, signCount: credential.signCount };
 }

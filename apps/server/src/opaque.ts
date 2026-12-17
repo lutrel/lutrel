@@ -3,9 +3,11 @@ import {
   getOpaqueConfig,
   OpaqueID,
   OpaqueServer,
+  RegistrationRequest,
 } from "@cloudflare/opaque-ts";
 import { OPAQUE_SERVER_IDENTITY } from "@repo/crypto";
 import { fromBase64, fromString } from "@repo/util";
+import { TRPCError } from "@trpc/server";
 import { serverEnv } from "./env";
 
 // Pure TypeScript on crypto.subtle, so one package runs on Bun, web and React Native.
@@ -41,4 +43,26 @@ export function bytesToB64(bytes: number[]): string {
 
 export function b64ToBytes(s: string): number[] {
   return Array.from(fromBase64(s));
+}
+
+/**
+ * The OPAQUE registration response (base64) to a registration, recovery or password change
+ * request. credential_identifier = email, as at login. BAD_REQUEST for a request that doesn't decode.
+ */
+export async function registrationResponse(
+  registrationRequest: string,
+  email: string,
+  failure: string,
+): Promise<string> {
+  let req: RegistrationRequest;
+  try {
+    req = RegistrationRequest.deserialize(opaqueConfig, b64ToBytes(registrationRequest));
+  } catch {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "invalid registration request" });
+  }
+  const resp = await opaqueServer.registerInit(req, email);
+  if (resp instanceof Error) {
+    throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: failure });
+  }
+  return bytesToB64(resp.serialize());
 }

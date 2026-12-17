@@ -106,135 +106,163 @@ function userTable(users: UserSummary[]): string[] {
   ]);
 }
 
-async function users(command: string | undefined, args: string[], io: AdminIo, log: AdminLog) {
-  switch (command) {
-    case "count": {
-      parse(args, {}, 0);
-      const { total, verified, disabled } = await countUsers();
-      io.out(`total: ${total}`);
-      io.out(`verified: ${verified}`);
-      io.out(`disabled: ${disabled}`);
-      return EXIT_OK;
-    }
-    case "list": {
-      parse(args, {}, 0);
-      for (const line of userTable(await listUsers())) io.out(line);
-      return EXIT_OK;
-    }
-    case "find": {
-      const { values } = parse(args, { email: { type: "string" } }, 0);
-      const email = emailSchema.safeParse(values.email);
-      if (!email.success) throw new UsageError("--email needs a valid address");
-      const user = await findUserByEmail(email.data);
-      if (!user) {
-        io.out("not found");
-        return EXIT_FAILED;
-      }
-      for (const line of userTable([user])) io.out(line);
-      return EXIT_OK;
-    }
-    case "disable":
-    case "enable": {
-      const [userId] = parse(args, {}, 1).positionals as [string];
-      const result =
-        command === "disable" ? await disableUser(userId, log) : await enableUser(userId, log);
-      if (result === "not_found") {
-        io.err(`no user ${userId}`);
-        return EXIT_FAILED;
-      }
-      if (command === "disable") {
-        io.out(
-          result === "done"
-            ? `disabled ${userId}; every session signed out`
-            : `${userId} was already disabled; every session signed out again`,
-        );
-      } else {
-        io.out(result === "done" ? `enabled ${userId}` : `${userId} was not disabled`);
-      }
-      return EXIT_OK;
-    }
-    case "delete": {
-      const { values, positionals } = parse(args, { force: { type: "boolean" } }, 1);
-      const userId = positionals[0]!;
-      const result = await deleteUser(userId, { force: values.force === true }, log);
-      if (result.status === "not_found") {
-        io.err(`no user ${userId}`);
-        return EXIT_FAILED;
-      }
-      if (result.status === "sole_owner") {
-        io.err(`refused: ${userId} is the only owner of shared vaults other members are in:`);
-        for (const vaultId of result.vaultIds) io.err(`  ${vaultId}`);
-        io.err("They hand them over in the app first, or run again with --force.");
-        return EXIT_FAILED;
-      }
-      for (const { vaultId, newOwnerId } of result.handovers) {
-        io.out(`vault ${vaultId}: ${newOwnerId} is owner now`);
-      }
-      io.out(`deleted ${userId}`);
-      return EXIT_OK;
-    }
-    default:
-      throw new UsageError(`unknown command: users ${command ?? ""}`);
-  }
+type Command = (args: string[], io: AdminIo, log: AdminLog) => Promise<number>;
+
+function parseEmail(value: unknown): string {
+  const email = emailSchema.safeParse(value);
+  if (!email.success) throw new UsageError("--email needs a valid address");
+  return email.data;
 }
 
-async function invite(command: string | undefined, args: string[], io: AdminIo, log: AdminLog) {
-  switch (command) {
-    case "create": {
-      const { values } = parse(
-        args,
-        { email: { type: "string" }, ttl: { type: "string" }, url: { type: "string" } },
-        0,
-      );
-      const ttlHours = Number(values.ttl ?? "24");
-      if (!Number.isFinite(ttlHours) || ttlHours <= 0) {
-        throw new UsageError(`invalid --ttl: ${values.ttl}`);
-      }
-      let email: string | undefined;
-      if (values.email !== undefined) {
-        const parsed = emailSchema.safeParse(values.email);
-        if (!parsed.success) throw new UsageError("--email needs a valid address");
-        email = parsed.data;
-      }
-      const baseUrl = (values.url ?? process.env.CORS_ORIGIN?.split(",")[0])
-        ?.trim()
-        .replace(/\/+$/, "");
+function noUser(io: AdminIo, userId: string): number {
+  io.err(`no user ${userId}`);
+  return EXIT_FAILED;
+}
 
-      const { code, id, expiresAt } = await createInvite({ email }, Math.round(ttlHours * 60 * 60));
-      log.info(
-        { inviteId: id, emailBound: email !== undefined, expiresAt },
-        "admin.invite.created",
-      );
-      io.out(baseUrl ? `${baseUrl}/create?invite=${code}` : `Invite code: ${code}`);
-      io.out(
-        `Invite ${id}: single use, expires ${iso(expiresAt)}${email ? ", only for the given email" : ""}`,
-      );
-      return EXIT_OK;
-    }
-    case "list": {
-      parse(args, {}, 0);
-      const invites = await listInvites();
-      const rows = invites.map((open) => [
-        open.id,
-        open.email === undefined ? "any" : "bound",
-        iso(open.expiresAt),
-      ]);
-      for (const line of table([["ID", "EMAIL", "EXPIRES"], ...rows])) io.out(line);
-      return EXIT_OK;
-    }
-    case "revoke": {
-      const [id] = parse(args, {}, 1).positionals as [string];
-      if (!(await revokeInvite(id))) {
-        io.err(`no open invite ${id}`);
-        return EXIT_FAILED;
-      }
-      log.info({ inviteId: id }, "admin.invite.revoked");
-      io.out(`revoked ${id}`);
-      return EXIT_OK;
-    }
-    default:
-      throw new UsageError(`unknown command: invite ${command ?? ""}`);
+async function usersCount(args: string[], io: AdminIo): Promise<number> {
+  parse(args, {}, 0);
+  const { total, verified, disabled } = await countUsers();
+  io.out(`total: ${total}`);
+  io.out(`verified: ${verified}`);
+  io.out(`disabled: ${disabled}`);
+  return EXIT_OK;
+}
+
+async function usersList(args: string[], io: AdminIo): Promise<number> {
+  parse(args, {}, 0);
+  for (const line of userTable(await listUsers())) io.out(line);
+  return EXIT_OK;
+}
+
+async function usersFind(args: string[], io: AdminIo): Promise<number> {
+  const { values } = parse(args, { email: { type: "string" } }, 0);
+  const user = await findUserByEmail(parseEmail(values.email));
+  if (!user) {
+    io.out("not found");
+    return EXIT_FAILED;
   }
+  for (const line of userTable([user])) io.out(line);
+  return EXIT_OK;
+}
+
+async function usersDisable(args: string[], io: AdminIo, log: AdminLog): Promise<number> {
+  const [userId] = parse(args, {}, 1).positionals as [string];
+  const result = await disableUser(userId, log);
+  if (result === "not_found") return noUser(io, userId);
+  io.out(
+    result === "done"
+      ? `disabled ${userId}; every session signed out`
+      : `${userId} was already disabled; every session signed out again`,
+  );
+  return EXIT_OK;
+}
+
+async function usersEnable(args: string[], io: AdminIo, log: AdminLog): Promise<number> {
+  const [userId] = parse(args, {}, 1).positionals as [string];
+  const result = await enableUser(userId, log);
+  if (result === "not_found") return noUser(io, userId);
+  io.out(result === "done" ? `enabled ${userId}` : `${userId} was not disabled`);
+  return EXIT_OK;
+}
+
+async function usersDelete(args: string[], io: AdminIo, log: AdminLog): Promise<number> {
+  const { values, positionals } = parse(args, { force: { type: "boolean" } }, 1);
+  const userId = positionals[0]!;
+  const result = await deleteUser(userId, { force: values.force === true }, log);
+  if (result.status === "not_found") return noUser(io, userId);
+  if (result.status === "sole_owner") {
+    io.err(`refused: ${userId} is the only owner of shared vaults other members are in:`);
+    for (const vaultId of result.vaultIds) io.err(`  ${vaultId}`);
+    io.err("They hand them over in the app first, or run again with --force.");
+    return EXIT_FAILED;
+  }
+  for (const { vaultId, newOwnerId } of result.handovers) {
+    io.out(`vault ${vaultId}: ${newOwnerId} is owner now`);
+  }
+  io.out(`deleted ${userId}`);
+  return EXIT_OK;
+}
+
+function inviteTtlHours(ttl: string | undefined): number {
+  const ttlHours = Number(ttl ?? "24");
+  if (!Number.isFinite(ttlHours) || ttlHours <= 0) throw new UsageError(`invalid --ttl: ${ttl}`);
+  return ttlHours;
+}
+
+function inviteBaseUrl(url: string | undefined): string | undefined {
+  return (url ?? process.env.CORS_ORIGIN?.split(",")[0])?.trim().replace(/\/+$/, "");
+}
+
+async function inviteCreate(args: string[], io: AdminIo, log: AdminLog): Promise<number> {
+  const { values } = parse(
+    args,
+    { email: { type: "string" }, ttl: { type: "string" }, url: { type: "string" } },
+    0,
+  );
+  const ttlHours = inviteTtlHours(values.ttl);
+  const email = values.email === undefined ? undefined : parseEmail(values.email);
+  const baseUrl = inviteBaseUrl(values.url);
+
+  const { code, id, expiresAt } = await createInvite({ email }, Math.round(ttlHours * 60 * 60));
+  log.info({ inviteId: id, emailBound: email !== undefined, expiresAt }, "admin.invite.created");
+  io.out(baseUrl ? `${baseUrl}/create?invite=${code}` : `Invite code: ${code}`);
+  io.out(
+    `Invite ${id}: single use, expires ${iso(expiresAt)}${email ? ", only for the given email" : ""}`,
+  );
+  return EXIT_OK;
+}
+
+async function inviteList(args: string[], io: AdminIo): Promise<number> {
+  parse(args, {}, 0);
+  const invites = await listInvites();
+  const rows = invites.map((open) => [
+    open.id,
+    open.email === undefined ? "any" : "bound",
+    iso(open.expiresAt),
+  ]);
+  for (const line of table([["ID", "EMAIL", "EXPIRES"], ...rows])) io.out(line);
+  return EXIT_OK;
+}
+
+async function inviteRevoke(args: string[], io: AdminIo, log: AdminLog): Promise<number> {
+  const [id] = parse(args, {}, 1).positionals as [string];
+  if (!(await revokeInvite(id))) {
+    io.err(`no open invite ${id}`);
+    return EXIT_FAILED;
+  }
+  log.info({ inviteId: id }, "admin.invite.revoked");
+  io.out(`revoked ${id}`);
+  return EXIT_OK;
+}
+
+const COMMANDS = new Map<string, Map<string, Command>>([
+  [
+    "users",
+    new Map<string, Command>([
+      ["count", usersCount],
+      ["list", usersList],
+      ["find", usersFind],
+      ["disable", usersDisable],
+      ["enable", usersEnable],
+      ["delete", usersDelete],
+    ]),
+  ],
+  [
+    "invite",
+    new Map<string, Command>([
+      ["create", inviteCreate],
+      ["list", inviteList],
+      ["revoke", inviteRevoke],
+    ]),
+  ],
+]);
+
+function findCommand(group: string, command: string | undefined): Command {
+  const commands = COMMANDS.get(group);
+  if (!commands) throw new UsageError(`unknown command: ${group}`);
+  const run = command === undefined ? undefined : commands.get(command);
+  if (!run) throw new UsageError(`unknown command: ${group} ${command ?? ""}`);
+  return run;
 }
 
 /** Run one admin command (`apps/server/scripts/admin.ts`); resolves the exit code. */
@@ -245,9 +273,7 @@ export async function runAdmin(argv: string[], io: AdminIo, log: AdminLog): Prom
     return group === undefined ? EXIT_USAGE : EXIT_OK;
   }
   try {
-    if (group === "users") return await users(command, args, io, log);
-    if (group === "invite") return await invite(command, args, io, log);
-    throw new UsageError(`unknown command: ${group}`);
+    return await findCommand(group, command)(args, io, log);
   } catch (err) {
     if (!(err instanceof UsageError)) throw err;
     io.err(err.message);

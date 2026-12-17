@@ -1,4 +1,3 @@
-import { RegistrationRequest } from "@cloudflare/opaque-ts";
 import { decryptEmail, hashEmail, verifyToken } from "@repo/crypto";
 import { db, deviceCredentialsTable, keysTable, userKeyPairsTable, usersTable } from "@repo/db";
 import {
@@ -39,7 +38,7 @@ import {
 } from "../auth/two-factor";
 import { credentialKey } from "../auth/webauthn";
 import { recordRateLimited } from "../metrics";
-import { b64ToBytes, bytesToB64, opaqueConfig, opaqueServer, serverKey } from "../opaque";
+import { registrationResponse, serverKey } from "../opaque";
 import { router } from "../trpc";
 import {
   claimAccountLookup,
@@ -271,23 +270,17 @@ export const userRouter = router({
       });
       if (!keys) throw new TRPCError({ code: "NOT_FOUND" });
 
-      let req: RegistrationRequest;
-      try {
-        req = RegistrationRequest.deserialize(opaqueConfig, b64ToBytes(registrationRequest));
-      } catch {
-        throw new TRPCError({ code: "BAD_REQUEST", message: "invalid registration request" });
-      }
-
-      const resp = await opaqueServer.registerInit(req, email);
-      if (resp instanceof Error) {
-        throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "password change failed" });
-      }
+      const response = await registrationResponse(
+        registrationRequest,
+        email,
+        "password change failed",
+      );
 
       const attemptId = await passwordChangeAttempts.set({
         userId: ctx.userId,
         keySetId: keys.keySetId,
       });
-      return { attemptId, registrationResponse: bytesToB64(resp.serialize()) };
+      return { attemptId, registrationResponse: response };
     }),
 
   finishPasswordChange: freshAuthProcedure

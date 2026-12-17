@@ -13,6 +13,7 @@ import {
   VAULT_MANAGE_ROLES,
   type VaultInvitation,
   type VaultMember,
+  type VaultRole,
   vaultIdInputSchema,
   vaultInvitationSchema,
   vaultMemberInputSchema,
@@ -48,6 +49,10 @@ import {
 
 const ANY_ROLE = vaultRoleSchema.options;
 
+function memberIs(vaultId: string, userId: string) {
+  return and(eq(vaultMembersTable.vaultId, vaultId), eq(vaultMembersTable.userId, userId));
+}
+
 /** The caller's membership row, any status; NOT_FOUND without one. */
 async function ownMembership(tx: DbExecutor, userId: string, vaultId: string) {
   const [row] = await tx
@@ -61,9 +66,16 @@ async function ownMembership(tx: DbExecutor, userId: string, vaultId: string) {
     })
     .from(vaultMembersTable)
     .innerJoin(vaultsTable, eq(vaultsTable.vaultId, vaultMembersTable.vaultId))
-    .where(and(eq(vaultMembersTable.vaultId, vaultId), eq(vaultMembersTable.userId, userId)));
+    .where(memberIs(vaultId, userId));
   if (!row) throw new TRPCError({ code: "NOT_FOUND" });
   return row;
+}
+
+/** The caller's membership row; NOT_FOUND unless they are an active member. */
+async function activeMembership(tx: DbExecutor, userId: string, vaultId: string) {
+  const own = await ownMembership(tx, userId, vaultId);
+  if (own.status !== "active") throw new TRPCError({ code: "NOT_FOUND" });
+  return own;
 }
 
 /** Another member's row (active or pending); NOT_FOUND when they aren't one. */
@@ -71,9 +83,15 @@ async function memberRow(tx: DbExecutor, vaultId: string, userId: string) {
   const [row] = await tx
     .select({ role: vaultMembersTable.role, status: vaultMembersTable.status })
     .from(vaultMembersTable)
-    .where(and(eq(vaultMembersTable.vaultId, vaultId), eq(vaultMembersTable.userId, userId)));
+    .where(memberIs(vaultId, userId));
   if (!row) throw new TRPCError({ code: "NOT_FOUND" });
   return row;
+}
+
+/** The caller's role (owners and managers only, the vault locked for it) and the member's row. */
+async function managedMember(tx: DbExecutor, actorId: string, vaultId: string, userId: string) {
+  const actor = await lockVaultForRole(tx, actorId, vaultId, VAULT_MANAGE_ROLES);
+  return { actor, target: await memberRow(tx, vaultId, userId) };
 }
 
 /** How many active owners the vault has (an invite to own it doesn't count). */
@@ -121,6 +139,101 @@ async function requireRotation(tx: DbExecutor, vaultId: string) {
     .where(eq(vaultsTable.vaultId, vaultId));
 }
 
+type InviteInput = z.infer<typeof inviteMemberInputSchema>;
+
+function requireInviteRights(own: { role: VaultRole; kind: string }, role: VaultRole) {
+  if (!canAssignRole(own.role, "manage") || !canAssignRole(own.role, role)) {
+    throw new TRPCError({ code: "FORBIDDEN" });
+  }
+  // The personal vault is every account's own (it is their default vault).
+  if (own.kind !== "shared") throw new TRPCError({ code: "FORBIDDEN" });
+}
+
+/** CONFLICT when the vault was rotated since the invite's key was sealed. */
+async function requireKeyVersion(tx: DbExecutor, vaultId: string, keyVersion: number) {
+  const [vault] = await tx
+    .select({ keyVersion: vaultsTable.keyVersion })
+    .from(vaultsTable)
+    .where(eq(vaultsTable.vaultId, vaultId));
+  if (vault?.keyVersion !== keyVersion) throw new TRPCError({ code: "CONFLICT" });
+}
+
+/** The verified account of an email hash; NOT_FOUND without one, BAD_REQUEST for the caller. */
+async function inviteeOf(tx: DbExecutor, emailHash: string, callerId: string): Promise<string> {
+  const [invitee] = await tx
+    .select({ userId: usersTable.userId })
+    .from(usersTable)
+    .where(
+      and(
+        eq(usersTable.emailHash, emailHash),
+        isNull(usersTable.deleted_at),
+        isNotNull(usersTable.emailVerifiedAt),
+      ),
+    );
+  if (!invitee) throw new TRPCError({ code: "NOT_FOUND" });
+  if (invitee.userId === callerId) throw new TRPCError({ code: "BAD_REQUEST" });
+  return invitee.userId;
+}
+
+/** PRECONDITION_FAILED when a keypair changed, the vault is full or a pending-invite cap is hit. */
+async function requireInviteRoom(
+  tx: DbExecutor,
+  senderId: string,
+  inviteeId: string,
+  input: InviteInput,
+) {
+  const keyPairs = await currentKeyPairVersions(tx, [inviteeId, senderId]);
+  if (
+    keyPairs.get(inviteeId) !== input.recipientKeyVersion ||
+    keyPairs.get(senderId) !== input.senderKeyVersion
+  ) {
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "keypair changed" });
+  }
+
+  const [members] = await tx
+    .select({ members: count() })
+    .from(vaultMembersTable)
+    .where(eq(vaultMembersTable.vaultId, input.vaultId));
+  if ((members?.members ?? 0) >= MAX_VAULT_MEMBERS) {
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "vault is full" });
+  }
+  if (await tooManyInvites(tx, senderId, inviteeId)) {
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "too many invites" });
+  }
+}
+
+/** PRECONDITION_FAILED when the vault would take its new owner past their vault count or quota. */
+async function requireOwnershipRoom(tx: DbExecutor, vaultId: string, userId: string) {
+  const [vault] = await tx
+    .select({ ownerId: vaultsTable.ownerId, usedBytes: vaultsTable.usedBytes })
+    .from(vaultsTable)
+    .where(eq(vaultsTable.vaultId, vaultId));
+  if (vault?.ownerId === userId) return;
+  const usage = await ownedUsage(tx, userId);
+  if (
+    usage.vaults >= MAX_VAULTS_PER_USER ||
+    usage.usedBytes + (vault?.usedBytes ?? 0) > STORAGE_QUOTA_BYTES
+  ) {
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "quota" });
+  }
+}
+
+async function handOverOwnership(tx: DbExecutor, vaultId: string, fromId: string, toId: string) {
+  const now = new Date();
+  await tx
+    .update(vaultMembersTable)
+    .set({ role: "owner", updated_at: now })
+    .where(memberIs(vaultId, toId));
+  await tx
+    .update(vaultMembersTable)
+    .set({ role: "manage", updated_at: now })
+    .where(memberIs(vaultId, fromId));
+  await tx
+    .update(vaultsTable)
+    .set({ ownerId: toId, updated_at: now })
+    .where(eq(vaultsTable.vaultId, vaultId));
+}
+
 async function emailOf(user: {
   encryptedEmail: string;
   emailNonce: string;
@@ -133,6 +246,14 @@ async function emailOf(user: {
     user.emailEncryptionKeySalt,
   );
 }
+
+/** A call about another member: BAD_REQUEST for the caller themselves (that is `leave`). */
+const otherMemberProcedure = verifiedProcedure
+  .input(vaultMemberInputSchema)
+  .use(async ({ ctx, input, next }) => {
+    if (input.userId === ctx.userId) throw new TRPCError({ code: "BAD_REQUEST" });
+    return next();
+  });
 
 export const sharingProcedures = {
   /**
@@ -162,55 +283,14 @@ export const sharingProcedures = {
       .transaction(async (tx) => {
         // A rotation waits for this, and this sees the key it left.
         await lockVaultForRole(tx, ctx.userId, vaultId, ANY_ROLE);
-        const own = await ownMembership(tx, ctx.userId, vaultId);
-        if (own.status !== "active") throw new TRPCError({ code: "NOT_FOUND" });
-        if (!canAssignRole(own.role, "manage") || !canAssignRole(own.role, role)) {
-          throw new TRPCError({ code: "FORBIDDEN" });
-        }
-        // The personal vault is every account's own (it is their default vault).
-        if (own.kind !== "shared") throw new TRPCError({ code: "FORBIDDEN" });
-
-        const [vault] = await tx
-          .select({ keyVersion: vaultsTable.keyVersion })
-          .from(vaultsTable)
-          .where(eq(vaultsTable.vaultId, vaultId));
-        if (vault?.keyVersion !== input.keyVersion) throw new TRPCError({ code: "CONFLICT" });
-
-        const [invitee] = await tx
-          .select({ userId: usersTable.userId })
-          .from(usersTable)
-          .where(
-            and(
-              eq(usersTable.emailHash, emailHash),
-              isNull(usersTable.deleted_at),
-              isNotNull(usersTable.emailVerifiedAt),
-            ),
-          );
-        if (!invitee) throw new TRPCError({ code: "NOT_FOUND" });
-        if (invitee.userId === ctx.userId) throw new TRPCError({ code: "BAD_REQUEST" });
-
-        const keyPairs = await currentKeyPairVersions(tx, [invitee.userId, ctx.userId]);
-        if (
-          keyPairs.get(invitee.userId) !== input.recipientKeyVersion ||
-          keyPairs.get(ctx.userId) !== input.senderKeyVersion
-        ) {
-          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "keypair changed" });
-        }
-
-        const [members] = await tx
-          .select({ members: count() })
-          .from(vaultMembersTable)
-          .where(eq(vaultMembersTable.vaultId, vaultId));
-        if ((members?.members ?? 0) >= MAX_VAULT_MEMBERS) {
-          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "vault is full" });
-        }
-        if (await tooManyInvites(tx, ctx.userId, invitee.userId)) {
-          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "too many invites" });
-        }
+        requireInviteRights(await activeMembership(tx, ctx.userId, vaultId), role);
+        await requireKeyVersion(tx, vaultId, input.keyVersion);
+        const inviteeId = await inviteeOf(tx, emailHash, ctx.userId);
+        await requireInviteRoom(tx, ctx.userId, inviteeId, input);
 
         await tx.insert(vaultMembersTable).values({
           vaultId,
-          userId: invitee.userId,
+          userId: inviteeId,
           role,
           status: "pending",
           keyVersion: input.keyVersion,
@@ -221,7 +301,7 @@ export const sharingProcedures = {
           sealedByKeyVersion: input.senderKeyVersion,
           invitedByUserId: ctx.userId,
         });
-        return invitee.userId;
+        return inviteeId;
       })
       .catch((error: unknown) => {
         // Already a member or invited (or a replayed box).
@@ -351,11 +431,7 @@ export const sharingProcedures = {
     await db.transaction(async (tx) => {
       const own = await ownMembership(tx, ctx.userId, vaultId);
       if (own.status !== "pending") throw new TRPCError({ code: "NOT_FOUND" });
-      await tx
-        .delete(vaultMembersTable)
-        .where(
-          and(eq(vaultMembersTable.vaultId, vaultId), eq(vaultMembersTable.userId, ctx.userId)),
-        );
+      await tx.delete(vaultMembersTable).where(memberIs(vaultId, ctx.userId));
       await requireRotation(tx, vaultId);
     });
     await notifyVaultMembers(vaultId);
@@ -414,8 +490,7 @@ export const sharingProcedures = {
       const { vaultId, userId, role } = input;
       await db.transaction(async (tx) => {
         // Owner changes queue up, so two demotions can't both see another owner left.
-        const actor = await lockVaultForRole(tx, ctx.userId, vaultId, VAULT_MANAGE_ROLES);
-        const target = await memberRow(tx, vaultId, userId);
+        const { actor, target } = await managedMember(tx, ctx.userId, vaultId, userId);
         if (!canAssignRole(actor, target.role) || !canAssignRole(actor, role)) {
           throw new TRPCError({ code: "FORBIDDEN" });
         }
@@ -430,7 +505,7 @@ export const sharingProcedures = {
         await tx
           .update(vaultMembersTable)
           .set({ role, updated_at: new Date() })
-          .where(and(eq(vaultMembersTable.vaultId, vaultId), eq(vaultMembersTable.userId, userId)));
+          .where(memberIs(vaultId, userId));
         await keepOwnerIdActive(tx, vaultId);
       });
       await notifyVaultMembers(vaultId);
@@ -441,17 +516,12 @@ export const sharingProcedures = {
    * can't remove an owner). To leave, a member uses `leave`. Marks the vault
    * for a key rotation: the removed member knows the current key.
    */
-  removeMember: verifiedProcedure.input(vaultMemberInputSchema).mutation(async ({ ctx, input }) => {
+  removeMember: otherMemberProcedure.mutation(async ({ ctx, input }) => {
     const { vaultId, userId } = input;
-    if (userId === ctx.userId) throw new TRPCError({ code: "BAD_REQUEST" });
-
     await db.transaction(async (tx) => {
-      const actor = await lockVaultForRole(tx, ctx.userId, vaultId, VAULT_MANAGE_ROLES);
-      const target = await memberRow(tx, vaultId, userId);
+      const { actor, target } = await managedMember(tx, ctx.userId, vaultId, userId);
       if (!canAssignRole(actor, target.role)) throw new TRPCError({ code: "FORBIDDEN" });
-      await tx
-        .delete(vaultMembersTable)
-        .where(and(eq(vaultMembersTable.vaultId, vaultId), eq(vaultMembersTable.userId, userId)));
+      await tx.delete(vaultMembersTable).where(memberIs(vaultId, userId));
       await keepOwnerIdActive(tx, vaultId);
       await requireRotation(tx, vaultId);
     });
@@ -471,17 +541,12 @@ export const sharingProcedures = {
     await db.transaction(async (tx) => {
       // Before reading the role: a concurrent promotion to owner counts in the check below.
       await lockVaultForRole(tx, ctx.userId, vaultId, ANY_ROLE);
-      const own = await ownMembership(tx, ctx.userId, vaultId);
-      if (own.status !== "active") throw new TRPCError({ code: "NOT_FOUND" });
+      const own = await activeMembership(tx, ctx.userId, vaultId);
       if (own.kind !== "shared") throw new TRPCError({ code: "FORBIDDEN" });
       if (own.role === "owner" && (await activeOwners(tx, vaultId)) <= 1) {
         throw new TRPCError({ code: "PRECONDITION_FAILED", message: "last owner" });
       }
-      await tx
-        .delete(vaultMembersTable)
-        .where(
-          and(eq(vaultMembersTable.vaultId, vaultId), eq(vaultMembersTable.userId, ctx.userId)),
-        );
+      await tx.delete(vaultMembersTable).where(memberIs(vaultId, ctx.userId));
       await keepOwnerIdActive(tx, vaultId);
       await requireRotation(tx, vaultId);
     });
@@ -496,55 +561,22 @@ export const sharingProcedures = {
    * caller a manager. PRECONDITION_FAILED when they haven't joined, or the
    * vault would take them past `MAX_VAULTS_PER_USER` or their storage quota.
    */
-  transferOwnership: verifiedProcedure
-    .input(vaultMemberInputSchema)
-    .mutation(async ({ ctx, input }) => {
-      const { vaultId, userId } = input;
-      if (userId === ctx.userId) throw new TRPCError({ code: "BAD_REQUEST" });
-
-      await db.transaction(async (tx) => {
-        await requireVaultRole(ctx.userId, vaultId, ["owner"], tx);
-        // Their count and usage hold until this commits.
-        await lockUserThenVaults(tx, userId, [vaultId]);
-        const own = await ownMembership(tx, ctx.userId, vaultId);
-        if (own.status !== "active") throw new TRPCError({ code: "NOT_FOUND" });
-        if (own.role !== "owner" || own.kind !== "shared") {
-          throw new TRPCError({ code: "FORBIDDEN" });
-        }
-        const target = await memberRow(tx, vaultId, userId);
-        // An invitee can't own a vault they haven't joined.
-        if (target.status !== "active") throw new TRPCError({ code: "PRECONDITION_FAILED" });
-
-        const [vault] = await tx
-          .select({ ownerId: vaultsTable.ownerId, usedBytes: vaultsTable.usedBytes })
-          .from(vaultsTable)
-          .where(eq(vaultsTable.vaultId, vaultId));
-        if (vault?.ownerId !== userId) {
-          const usage = await ownedUsage(tx, userId);
-          if (
-            usage.vaults >= MAX_VAULTS_PER_USER ||
-            usage.usedBytes + (vault?.usedBytes ?? 0) > STORAGE_QUOTA_BYTES
-          ) {
-            throw new TRPCError({ code: "PRECONDITION_FAILED", message: "quota" });
-          }
-        }
-
-        const now = new Date();
-        await tx
-          .update(vaultMembersTable)
-          .set({ role: "owner", updated_at: now })
-          .where(and(eq(vaultMembersTable.vaultId, vaultId), eq(vaultMembersTable.userId, userId)));
-        await tx
-          .update(vaultMembersTable)
-          .set({ role: "manage", updated_at: now })
-          .where(
-            and(eq(vaultMembersTable.vaultId, vaultId), eq(vaultMembersTable.userId, ctx.userId)),
-          );
-        await tx
-          .update(vaultsTable)
-          .set({ ownerId: userId, updated_at: now })
-          .where(eq(vaultsTable.vaultId, vaultId));
-      });
-      await notifyVaultMembers(vaultId);
-    }),
+  transferOwnership: otherMemberProcedure.mutation(async ({ ctx, input }) => {
+    const { vaultId, userId } = input;
+    await db.transaction(async (tx) => {
+      await requireVaultRole(ctx.userId, vaultId, ["owner"], tx);
+      // Their count and usage hold until this commits.
+      await lockUserThenVaults(tx, userId, [vaultId]);
+      const own = await activeMembership(tx, ctx.userId, vaultId);
+      if (own.role !== "owner" || own.kind !== "shared") {
+        throw new TRPCError({ code: "FORBIDDEN" });
+      }
+      const target = await memberRow(tx, vaultId, userId);
+      // An invitee can't own a vault they haven't joined.
+      if (target.status !== "active") throw new TRPCError({ code: "PRECONDITION_FAILED" });
+      await requireOwnershipRoom(tx, vaultId, userId);
+      await handOverOwnership(tx, vaultId, ctx.userId, userId);
+    });
+    await notifyVaultMembers(vaultId);
+  }),
 };

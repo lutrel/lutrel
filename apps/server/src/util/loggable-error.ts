@@ -50,26 +50,37 @@ function stackFrames(error: Error): string {
   return frames ?? "";
 }
 
+function errorMessage(error: object, withMessage: boolean): string {
+  if (!withMessage) return WITHHELD_MESSAGE;
+  return error instanceof Error ? error.message : "";
+}
+
+function aggregatedErrors(
+  error: object,
+  withMessage: boolean,
+  depth: number,
+): LoggableError[] | undefined {
+  if (!(error instanceof AggregateError)) return undefined;
+  const errors = error.errors
+    .slice(0, MAX_AGGREGATED)
+    .map((e) => toLoggable(e, withMessage, depth + 1))
+    .filter((e) => e !== undefined);
+  return errors.length ? errors : undefined;
+}
+
 function toLoggable(
   error: unknown,
   withMessage: boolean,
   depth: number,
 ): LoggableError | undefined {
   if (!error || typeof error !== "object" || depth >= MAX_DEPTH) return undefined;
-  const errors =
-    error instanceof AggregateError
-      ? error.errors
-          .slice(0, MAX_AGGREGATED)
-          .map((e) => toLoggable(e, withMessage, depth + 1))
-          .filter((e) => e !== undefined)
-      : undefined;
   return {
     type: errorType(error),
-    message: !withMessage ? WITHHELD_MESSAGE : error instanceof Error ? error.message : "",
+    message: errorMessage(error, withMessage),
     code: errorCode(error),
     stack: error instanceof Error ? stackFrames(error) : "",
     cause: toLoggable("cause" in error ? error.cause : undefined, withMessage, depth + 1),
-    errors: errors?.length ? errors : undefined,
+    errors: aggregatedErrors(error, withMessage, depth),
   };
 }
 

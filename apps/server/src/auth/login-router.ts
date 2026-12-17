@@ -42,6 +42,7 @@ import {
   getLoginLockMs,
   getSecondFactorChallenge,
   isLoginRevoked,
+  type LoginThrottle,
   loginAttempts,
   resetLoginThrottle,
   SESSION_MAX_AGE_MS,
@@ -248,6 +249,97 @@ async function completeLogin(log: LoginLog | undefined, stage: LoginStage, login
   return { sessionId, userId, ...keys };
 }
 
+/** The client's KE1 and the record to answer it with: the user's, or the fake one for an unknown email. */
+function decodeLoginStart(
+  log: LoginLog | undefined,
+  emailHash: string,
+  start: { startLoginRequest: string; storedRecord?: string; fakeRecord?: RegistrationRecord },
+): { ke1: KE1; record: RegistrationRecord } {
+  try {
+    const ke1 = KE1.deserialize(opaqueConfig, b64ToBytes(start.startLoginRequest));
+    const record =
+      start.storedRecord !== undefined
+        ? RegistrationRecord.deserialize(opaqueConfig, b64ToBytes(start.storedRecord))
+        : start.fakeRecord;
+    if (!record) throw new Error("no fake record");
+    return { ke1, record };
+  } catch {
+    denyLogin(log, "startLogin", "decode_failed", emailHash);
+  }
+}
+
+type SecondFactorChallenge = NonNullable<Awaited<ReturnType<typeof getSecondFactorChallenge>>>;
+
+/** Refuses a locked email and a challenge past its attempts; resolves the attempts counted. */
+async function admitSecondFactor(
+  log: LoginLog | undefined,
+  challengeId: string,
+  emailHash: string,
+  throttle: LoginThrottle,
+): Promise<number> {
+  const lockedMs = await getLoginLockMs(emailHash, throttle);
+  if (lockedMs > 0) denyThrottled(log, emailHash, lockedMs);
+
+  const attempts = await countSecondFactorAttempt(challengeId);
+  if (attempts < 0 || attempts > SECOND_FACTOR_MAX_ATTEMPTS) {
+    await takeSecondFactorChallenge(challengeId);
+    denySecondFactor(log, "attempts_exhausted", SECOND_FACTOR_EXPIRED, emailHash);
+  }
+  return attempts;
+}
+
+/** Spends the code; a wrong one is refused, and the last allowed one ends the challenge. */
+async function spendSecondFactorCode(
+  log: LoginLog | undefined,
+  challenge: SecondFactorChallenge & { challengeId: string; throttle: LoginThrottle },
+  code: string,
+  attempts: number,
+): Promise<void> {
+  const { challengeId, userId, emailHash, throttle } = challenge;
+  const lockMs = await claimLoginAttempt(emailHash, throttle);
+  if (lockMs > 0) denyThrottled(log, emailHash, lockMs);
+  if (await checkSecondFactor(userId, code)) return;
+
+  void recordAccountEvent(userId, "second_factor_failed", {
+    deviceName: challenge.deviceName,
+    log,
+  });
+  if (attempts >= SECOND_FACTOR_MAX_ATTEMPTS) {
+    await takeSecondFactorChallenge(challengeId);
+    denySecondFactor(log, "wrong_code", SECOND_FACTOR_EXPIRED, emailHash);
+  }
+  denySecondFactor(log, "wrong_code", SECOND_FACTOR_INVALID, emailHash);
+}
+
+/** The session of a login that passed its second factor. */
+async function secondFactorSession(
+  log: LoginLog | undefined,
+  challenge: SecondFactorChallenge,
+  throttle: LoginThrottle,
+): Promise<string> {
+  const { userId, emailHash, deviceCredentialId } = challenge;
+  await resetLoginThrottle(emailHash, throttle);
+  const sessionId = await setSession(
+    {
+      userId,
+      rawAuthKey: challenge.rawAuthKey,
+      authenticatedAt: Date.now(),
+      deviceName: challenge.deviceName,
+      secondFactor: true,
+      ...(deviceCredentialId && { deviceCredentialId, passwordless: true }),
+    },
+    (err) => log?.warn({ err }, "auth.session_evict_failed"),
+  );
+
+  log?.info({ emailHash }, "auth.login.success");
+  recordLogin(deviceCredentialId ? "device" : "password", true);
+  await recordAccountEvent(userId, deviceCredentialId ? "device_login" : "login", {
+    deviceName: challenge.deviceName,
+    log,
+  });
+  return sessionId;
+}
+
 export const loginRouter = router({
   startLogin: loggedProcedure
     .input(startLoginInputSchema)
@@ -270,18 +362,11 @@ export const loginRouter = router({
         fakeRegistrationRecord(email).catch(() => undefined),
       ]);
 
-      let ke1: KE1;
-      let record: RegistrationRecord;
-      try {
-        ke1 = KE1.deserialize(opaqueConfig, b64ToBytes(startLoginRequest));
-        const found = res
-          ? RegistrationRecord.deserialize(opaqueConfig, b64ToBytes(res.registrationRecord))
-          : fakeRecord;
-        if (!found) throw new Error("no fake record");
-        record = found;
-      } catch {
-        denyLogin(log, "startLogin", "decode_failed", emailHash);
-      }
+      const { ke1, record } = decodeLoginStart(log, emailHash, {
+        startLoginRequest,
+        storedRecord: res?.registrationRecord,
+        fakeRecord,
+      });
 
       if (!res) log?.warn({ stage: "startLogin", emailHash }, "auth.login.unknown_user");
 
@@ -470,17 +555,9 @@ export const loginRouter = router({
 
       const challenge = await getSecondFactorChallenge(challengeId);
       if (!challenge) denySecondFactor(log, "no_challenge", SECOND_FACTOR_EXPIRED);
-      const { userId, emailHash, deviceCredentialId } = challenge;
-      const throttle = deviceCredentialId ? "device" : "password";
-
-      const lockedMs = await getLoginLockMs(emailHash, throttle);
-      if (lockedMs > 0) denyThrottled(log, emailHash, lockedMs);
-
-      const attempts = await countSecondFactorAttempt(challengeId);
-      if (attempts < 0 || attempts > SECOND_FACTOR_MAX_ATTEMPTS) {
-        await takeSecondFactorChallenge(challengeId);
-        denySecondFactor(log, "attempts_exhausted", SECOND_FACTOR_EXPIRED, emailHash);
-      }
+      const { userId, emailHash } = challenge;
+      const throttle = challenge.deviceCredentialId ? "device" : "password";
+      const attempts = await admitSecondFactor(log, challengeId, emailHash, throttle);
 
       // Password changed or recovered since the login started: the challenge is
       // dead. Checked (and the keys loaded) before the code is spent, so a
@@ -492,44 +569,13 @@ export const loginRouter = router({
       await denyIfDisabled(log, "verifySecondFactor", userId, emailHash);
       const keys = await loginKeys(log, "verifySecondFactor", userId, emailHash);
 
-      const lockMs = await claimLoginAttempt(emailHash, throttle);
-      if (lockMs > 0) denyThrottled(log, emailHash, lockMs);
-      if (!(await checkSecondFactor(userId, code))) {
-        void recordAccountEvent(userId, "second_factor_failed", {
-          deviceName: challenge.deviceName,
-          log,
-        });
-        if (attempts >= SECOND_FACTOR_MAX_ATTEMPTS) {
-          await takeSecondFactorChallenge(challengeId);
-          denySecondFactor(log, "wrong_code", SECOND_FACTOR_EXPIRED, emailHash);
-        }
-        denySecondFactor(log, "wrong_code", SECOND_FACTOR_INVALID, emailHash);
-      }
-
+      await spendSecondFactorCode(log, { ...challenge, challengeId, throttle }, code, attempts);
       // Single use: a parallel request with another good code gets nothing.
       if (!(await takeSecondFactorChallenge(challengeId))) {
         denySecondFactor(log, "challenge_taken", SECOND_FACTOR_EXPIRED, emailHash);
       }
 
-      await resetLoginThrottle(emailHash, throttle);
-      const sessionId = await setSession(
-        {
-          userId,
-          rawAuthKey: challenge.rawAuthKey,
-          authenticatedAt: Date.now(),
-          deviceName: challenge.deviceName,
-          secondFactor: true,
-          ...(deviceCredentialId && { deviceCredentialId, passwordless: true }),
-        },
-        (err) => log?.warn({ err }, "auth.session_evict_failed"),
-      );
-
-      log?.info({ emailHash }, "auth.login.success");
-      recordLogin(deviceCredentialId ? "device" : "password", true);
-      await recordAccountEvent(userId, deviceCredentialId ? "device_login" : "login", {
-        deviceName: challenge.deviceName,
-        log,
-      });
+      const sessionId = await secondFactorSession(log, challenge, throttle);
       return { sessionId, userId, ...keys };
     }),
 

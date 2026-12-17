@@ -165,7 +165,7 @@ function signedOutKey(sessionId: string) {
 
 // Second-factor codes of a device login count on their own throttle: a device
 // login never touches the password throttle.
-type LoginThrottle = "password" | "device";
+export type LoginThrottle = "password" | "device";
 
 function loginThrottleKey(emailHash: string, throttle: LoginThrottle = "password") {
   return throttle === "password"

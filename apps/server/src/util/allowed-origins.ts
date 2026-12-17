@@ -29,19 +29,19 @@ export function parseAllowedOrigins(value: string | undefined, production: boole
   return new Set(entries.map(toOrigin));
 }
 
+function isHttpHost(url: URL): boolean {
+  return (url.protocol === "https:" || url.protocol === "http:") && !url.host.includes("*");
+}
+
+/** No credentials, path, query or fragment: nothing an origin doesn't hold. */
+function isBareOrigin(url: URL): boolean {
+  return !url.username && !url.password && url.pathname === "/" && !url.search && !url.hash;
+}
+
 function toOrigin(entry: string): string {
   if (entry.toLowerCase().replace(/\/$/, "") === DESKTOP_ORIGIN) return DESKTOP_ORIGIN;
   const url = URL.canParse(entry) ? new URL(entry) : undefined;
-  if (
-    !url ||
-    (url.protocol !== "https:" && url.protocol !== "http:") ||
-    url.username ||
-    url.password ||
-    url.pathname !== "/" ||
-    url.search ||
-    url.hash ||
-    url.host.includes("*")
-  )
+  if (!url || !isHttpHost(url) || !isBareOrigin(url))
     throw new Error(`CORS_ORIGIN: "${entry}" is not an origin (e.g. https://pass.example.com)`);
   return url.origin;
 }

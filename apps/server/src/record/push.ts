@@ -55,17 +55,7 @@ export async function pushChanges(userId: string, changes: PushChange[]): Promis
     return await db.transaction(async (tx) => {
       await tx.execute(sql.raw(`SET LOCAL lock_timeout = '${LOCK_TIMEOUT}'`));
 
-      const access = await vaultAccess(userId, changes, tx);
-      const writable = [...access].filter(([, denied]) => denied === null).map(([id]) => id);
-      await lockVaults(tx, writable);
-      // Under the lock: a rotation of these vaults waits until this push commits.
-      const keyVersions = await vaultKeyVersions(tx, writable);
-      // Deleted while this push waited for the lock.
-      for (const vaultId of writable)
-        if (!keyVersions.has(vaultId)) access.set(vaultId, "not_found");
-      const vaults: VaultState = { access, keyVersions };
-      const budgets = await storageBudgets(tx, writable);
-
+      const { vaults, budgets } = await lockedVaultState(userId, changes, tx);
       const chains = groupByRecord(changes);
       const recordIds = [...chains.keys()];
       const heads = await latestVersions(recordIds, tx);
@@ -75,58 +65,8 @@ export async function pushChanges(userId: string, changes: PushChange[]): Promis
         tx,
       );
 
-      const results: PushResult[] = Array.from({ length: changes.length });
-      const accepted: { chain: Indexed[]; appended: Appended }[] = [];
-      let overQuota = false;
-      const rejectForQuota = (appended: Appended) => {
-        for (const { index } of appended) {
-          const { clientChangeId } = changes[index]!;
-          results[index] = { clientChangeId, status: "rejected", reason: "quota" };
-        }
-      };
-      for (const [recordId, chain] of chains) {
-        const dbHead = heads.get(recordId) ?? null;
-        const outcomes = decideChain(chain, dbHead, vaults, stored);
-        let head: SimulatedHead = dbHead;
-        const appended: Appended = [];
-        for (const [i, { index, change }] of chain.entries()) {
-          const outcome = outcomes[i]!;
-          const { clientChangeId } = change;
-          if (outcome.kind === "failed") {
-            const { kind: _kind, ...failure } = outcome;
-            results[index] = { clientChangeId, ...failure };
-          } else if (outcome.kind === "stored") {
-            results[index] = {
-              clientChangeId,
-              status: "applied",
-              record: serializeRecord(outcome.row),
-            };
-          } else {
-            const version = nextVersion(change, head, userId);
-            appended.push({ index, version });
-            head = version;
-          }
-        }
-        // Only a rotation's re-encryption (puts) is exempt: a delete brings
-        // ciphertext of its own, which must not get past the quota this way.
-        const rewritesOldKey =
-          !!dbHead &&
-          dbHead.keyVersion < (vaults.keyVersions.get(dbHead.vaultId) ?? 0) &&
-          chain.every(({ change }) => change.op === "put");
-        if (rewritesOldKey || withinQuota(chain, appended, budgets)) {
-          accepted.push({ chain, appended });
-        } else {
-          overQuota = true;
-          rejectForQuota(appended);
-        }
-      }
-
-      const planned: Appended = [];
-      for (const { chain, appended } of accepted) {
-        if (overQuota && chain.some(({ change }) => isMoveSource(change))) rejectForQuota(appended);
-        else planned.push(...appended);
-      }
-
+      const batch: Batch = { userId, changes, results: Array.from({ length: changes.length }) };
+      const planned = planVersions(batch, chains, { heads, stored, vaults, budgets });
       const written = await insertVersions(
         planned.map((p) => p.version),
         tx,
@@ -134,13 +74,12 @@ export async function pushChanges(userId: string, changes: PushChange[]): Promis
       await dropPurgedHistory(written, tx);
       for (const [i, { index }] of planned.entries()) {
         const row = written[i]!;
-        results[index] = {
-          clientChangeId: row.clientChangeId,
-          status: "applied",
-          record: serializeRecord(row),
-        };
+        batch.results[index] = appliedResult(row.clientChangeId, row);
       }
-      return { results, writtenVaultIds: [...new Set(written.map((row) => row.vaultId))] };
+      return {
+        results: batch.results,
+        writtenVaultIds: [...new Set(written.map((row) => row.vaultId))],
+      };
     });
   } catch (error) {
     if (isLockTimeout(error) || isUniqueViolation(error)) {
@@ -148,6 +87,106 @@ export async function pushChanges(userId: string, changes: PushChange[]): Promis
     }
     throw error;
   }
+}
+
+/** The push being decided: its changes and, at their index, each one's result so far. */
+type Batch = { userId: string; changes: PushChange[]; results: PushResult[] };
+
+/** What the batch is decided against, read under the vault locks. */
+type PushState = {
+  heads: Map<string, RecordType>;
+  stored: Map<string, RecordType>;
+  vaults: VaultState;
+  budgets: Map<string, StorageBudget>;
+};
+
+/** Write access per vault, then every writable vault locked, its key version and its budget. */
+async function lockedVaultState(userId: string, changes: PushChange[], tx: DbExecutor) {
+  const access = await vaultAccess(userId, changes, tx);
+  const writable = [...access].filter(([, denied]) => denied === null).map(([id]) => id);
+  await lockVaults(tx, writable);
+  // Under the lock: a rotation of these vaults waits until this push commits.
+  const keyVersions = await vaultKeyVersions(tx, writable);
+  // Deleted while this push waited for the lock.
+  for (const vaultId of writable) if (!keyVersions.has(vaultId)) access.set(vaultId, "not_found");
+  const vaults: VaultState = { access, keyVersions };
+  return { vaults, budgets: await storageBudgets(tx, writable) };
+}
+
+function appliedResult(clientChangeId: string, row: RecordType): PushResult {
+  return { clientChangeId, status: "applied", record: serializeRecord(row) };
+}
+
+function rejectForQuota(batch: Batch, appended: Appended) {
+  for (const { index } of appended) {
+    const { clientChangeId } = batch.changes[index]!;
+    batch.results[index] = { clientChangeId, status: "rejected", reason: "quota" };
+  }
+}
+
+/** Pass 1 over every chain: the results of changes that fail or were stored before, and the new versions to write. */
+function planVersions(batch: Batch, chains: Map<string, Indexed[]>, state: PushState): Appended {
+  const accepted: { chain: Indexed[]; appended: Appended }[] = [];
+  let overQuota = false;
+  for (const [recordId, chain] of chains) {
+    const dbHead = state.heads.get(recordId) ?? null;
+    const outcomes = decideChain(chain, dbHead, state.vaults, state.stored);
+    const appended = settleChain(batch, chain, outcomes, dbHead);
+    if (
+      rewritesOldKey(chain, dbHead, state.vaults) ||
+      withinQuota(chain, appended, state.budgets)
+    ) {
+      accepted.push({ chain, appended });
+    } else {
+      overQuota = true;
+      rejectForQuota(batch, appended);
+    }
+  }
+
+  const planned: Appended = [];
+  for (const { chain, appended } of accepted) {
+    if (overQuota && chain.some(({ change }) => isMoveSource(change)))
+      rejectForQuota(batch, appended);
+    else planned.push(...appended);
+  }
+  return planned;
+}
+
+/** Each outcome of a chain as its result, or as the next version on top of the head. */
+function settleChain(
+  batch: Batch,
+  chain: Indexed[],
+  outcomes: Outcome[],
+  dbHead: RecordType | null,
+): Appended {
+  let head: SimulatedHead = dbHead;
+  const appended: Appended = [];
+  for (const [i, { index, change }] of chain.entries()) {
+    const outcome = outcomes[i]!;
+    if (outcome.kind === "failed") {
+      const { kind: _kind, ...failure } = outcome;
+      batch.results[index] = { clientChangeId: change.clientChangeId, ...failure };
+    } else if (outcome.kind === "stored") {
+      batch.results[index] = appliedResult(change.clientChangeId, outcome.row);
+    } else {
+      const version = nextVersion(change, head, batch.userId);
+      appended.push({ index, version });
+      head = version;
+    }
+  }
+  return appended;
+}
+
+/**
+ * Only a rotation's re-encryption (puts) is exempt from the quota: a delete brings
+ * ciphertext of its own, which must not get past the quota this way.
+ */
+function rewritesOldKey(chain: Indexed[], dbHead: RecordType | null, vaults: VaultState): boolean {
+  return (
+    !!dbHead &&
+    dbHead.keyVersion < (vaults.keyVersions.get(dbHead.vaultId) ?? 0) &&
+    chain.every(({ change }) => change.op === "put")
+  );
 }
 
 /**
@@ -162,7 +201,6 @@ function decideChain(
 ): Outcome[] {
   let head: SimulatedHead = dbHead;
   const outcomes: Outcome[] = [];
-
   for (const { change } of chain) {
     const outcome = decideChange(change, head, dbHead?.version ?? 0, vaults, stored);
     if (outcome.kind === "append") {
@@ -170,7 +208,12 @@ function decideChain(
     }
     outcomes.push(outcome);
   }
+  coverRetries(chain, outcomes);
+  return failWholeChain(outcomes);
+}
 
+/** A change before a stored one, in its vault, is a retry the stored version covers. */
+function coverRetries(chain: Indexed[], outcomes: Outcome[]) {
   let covering: RecordType | null = null;
   for (let i = outcomes.length - 1; i >= 0; i--) {
     const outcome = outcomes[i]!;
@@ -183,7 +226,9 @@ function decideChain(
       outcomes[i] = { kind: "stored", row: covering };
     }
   }
+}
 
+function failWholeChain(outcomes: Outcome[]): Outcome[] {
   const failed = outcomes.find(
     (o): o is Extract<Outcome, { kind: "failed" }> => o.kind === "failed",
   );

@@ -162,31 +162,44 @@ export async function deleteUser(
 ): Promise<DeleteResult> {
   const handovers: Handover[] = [];
   for (let attempt = 1; ; attempt++) {
-    let deleted: Awaited<ReturnType<typeof deleteAccount>>;
-    try {
-      deleted = await deleteAccount(userId);
-    } catch (err) {
-      if (err instanceof TRPCError && err.code === "NOT_FOUND") return { status: "not_found" };
-      const cause = err instanceof TRPCError ? err.cause : undefined;
-      if (!(cause instanceof SoleOwnerCause)) throw err;
-      if (!force || attempt >= DELETE_ATTEMPTS) {
-        return { status: "sole_owner", vaultIds: cause.vaultIds };
-      }
-      handovers.push(...(await handOverVaults(userId, cause.vaultIds, log)));
-      continue;
+    const attempted = await attemptDelete(userId);
+    if (attempted.status === "not_found") return attempted;
+    if (attempted.status === "deleted") {
+      log.info(
+        { userId, emailHash: attempted.deleted.emailHash, handovers: handovers.length },
+        "admin.user.deleted",
+      );
+      await tidyUpDeleted(userId, attempted.deleted, log);
+      return { status: "deleted", handovers };
     }
+    if (!force || attempt >= DELETE_ATTEMPTS) return attempted;
+    handovers.push(...(await handOverVaults(userId, attempted.vaultIds, log)));
+  }
+}
 
-    const { emailHash, leftVaultIds } = deleted;
-    log.info({ userId, emailHash, handovers: handovers.length }, "admin.user.deleted");
-    // The account is gone either way; what's left here only tidies up (see `user.deleteAccount`).
-    try {
-      await endDeletedUserSessions(userId);
-      await resetLoginThrottle(emailHash);
-      await notifyVaultMembers(...leftVaultIds);
-    } catch (err) {
-      log.error({ err, userId }, "admin.user.deleted.cleanup_failed");
-    }
-    return { status: "deleted", handovers };
+type Deleted = Awaited<ReturnType<typeof deleteAccount>>;
+
+async function attemptDelete(
+  userId: string,
+): Promise<{ status: "deleted"; deleted: Deleted } | Exclude<DeleteResult, { status: "deleted" }>> {
+  try {
+    return { status: "deleted", deleted: await deleteAccount(userId) };
+  } catch (err) {
+    if (err instanceof TRPCError && err.code === "NOT_FOUND") return { status: "not_found" };
+    const cause = err instanceof TRPCError ? err.cause : undefined;
+    if (!(cause instanceof SoleOwnerCause)) throw err;
+    return { status: "sole_owner", vaultIds: cause.vaultIds };
+  }
+}
+
+/** The account is gone either way; this only tidies up (see `user.deleteAccount`). */
+async function tidyUpDeleted(userId: string, deleted: Deleted, log: AdminLog): Promise<void> {
+  try {
+    await endDeletedUserSessions(userId);
+    await resetLoginThrottle(deleted.emailHash);
+    await notifyVaultMembers(...deleted.leftVaultIds);
+  } catch (err) {
+    log.error({ err, userId }, "admin.user.deleted.cleanup_failed");
   }
 }
 

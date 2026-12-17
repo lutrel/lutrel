@@ -1,5 +1,4 @@
 import { timingSafeEqual } from "node:crypto";
-import { RegistrationRequest } from "@cloudflare/opaque-ts";
 import { hashEmail, hashRecoveryAuthKey } from "@repo/crypto";
 import { db, keysTable, usersTable } from "@repo/db";
 import {
@@ -12,7 +11,7 @@ import { TRPCError } from "@trpc/server";
 import { and, eq, isNull } from "drizzle-orm";
 import { loggedProcedure } from "../logger";
 import { recordRecoveryAttempt } from "../metrics";
-import { b64ToBytes, bytesToB64, opaqueConfig, opaqueServer, serverKey } from "../opaque";
+import { registrationResponse, serverKey } from "../opaque";
 import { router } from "../trpc";
 import { recordAccountEvent } from "../user/account-events";
 import { accountDisabledError, isUserDisabled } from "../user/disabled";
@@ -85,18 +84,7 @@ export const recoveryRouter = router({
       // After the proof, so the refusal reveals nothing to someone without the key.
       if (disabledAt !== null) denyDisabled(log, "startRecovery", emailHash);
 
-      let req: RegistrationRequest;
-      try {
-        req = RegistrationRequest.deserialize(opaqueConfig, b64ToBytes(registrationRequest));
-      } catch {
-        throw new TRPCError({ code: "BAD_REQUEST", message: "invalid registration request" });
-      }
-
-      // credential_identifier = email, same as at registration.
-      const resp = await opaqueServer.registerInit(req, email);
-      if (resp instanceof Error) {
-        throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "recovery failed" });
-      }
+      const response = await registrationResponse(registrationRequest, email, "recovery failed");
 
       const attemptId = await recoveryAttempts.set({
         userId,
@@ -108,7 +96,7 @@ export const recoveryRouter = router({
 
       return {
         attemptId,
-        registrationResponse: bytesToB64(resp.serialize()),
+        registrationResponse: response,
         recoveryKeys: {
           recoveryKekSalt: keys.recoveryKekSalt,
           encryptedAccountKeyRecovery: keys.encryptedAccountKeyRecovery,

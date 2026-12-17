@@ -12,12 +12,11 @@ let redisContainer: StartedTestContainer | undefined;
 // Docker Desktop occasionally never publishes a fresh container's port, and
 // testcontainers gives up after 10s. A new container almost always binds fine.
 async function startWithRetry<T>(start: () => Promise<T>, attempts = 3): Promise<T> {
-  for (let i = 1; ; i++) {
-    try {
-      return await start();
-    } catch (err) {
-      if (i >= attempts || !String(err).includes("ports to be bound")) throw err;
-    }
+  try {
+    return await start();
+  } catch (err) {
+    if (attempts <= 1 || !String(err).includes("ports to be bound")) throw err;
+    return await startWithRetry(start, attempts - 1);
   }
 }
 

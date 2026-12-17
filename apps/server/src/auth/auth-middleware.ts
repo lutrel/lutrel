@@ -58,6 +58,30 @@ async function denyAuth(
   throw new TRPCError({ code, message });
 }
 
+type SignedHeaders = { sessionId: string; timestamp: string; signature: string; nonce: string };
+
+/** All four signing headers, or undefined when one is missing or empty. */
+function signedHeaders(session: Context["session"]): SignedHeaders | undefined {
+  const { sessionId, timestamp, signature, nonce } = session ?? {};
+  if (!sessionId || !timestamp || !signature || !nonce) return undefined;
+  return { sessionId, timestamp, signature, nonce };
+}
+
+async function denyMissingSession(log: AuthLog, path: string, sessionId: string): Promise<never> {
+  // Signed out from elsewhere: say so, the client locks instead of going offline.
+  if (await isSignedOut(sessionId)) {
+    return denyAuth(log, path, "session_signed_out", sessionId, "UNAUTHORIZED", SESSION_SIGNED_OUT);
+  }
+  return denyAuth(log, path, "session_not_found", sessionId);
+}
+
+async function signatureValid(rawAuthKey: string, signature: string, message: string) {
+  // A non-canonical spelling of a valid signature would be an altered header that still verifies.
+  const signatureBytes = decodeCanonicalBase64(signature);
+  if (!signatureBytes) return false;
+  return await verifyHmac(fromBase64(rawAuthKey), signatureBytes, message);
+}
+
 /**
  * Verify session id + timestamp + one-time nonce + HMAC over
  * `(type, signedPath, timestamp, nonce, input)`. Throws UNAUTHORIZED on any
@@ -73,36 +97,15 @@ async function verifySignedRequest(opts: {
   const { ctx, path, type, signedPath, input } = opts;
   const log = ctx.req?.log;
 
-  if (
-    !ctx.session ||
-    !ctx.session.sessionId ||
-    !ctx.session.timestamp ||
-    !ctx.session.signature ||
-    !ctx.session.nonce
-  ) {
-    return denyAuth(log, path, "missing_auth_headers", ctx.session?.sessionId);
-  }
-
-  const { sessionId, timestamp, signature, nonce } = ctx.session;
+  const headers = signedHeaders(ctx.session);
+  if (!headers) return denyAuth(log, path, "missing_auth_headers", ctx.session?.sessionId);
+  const { sessionId, timestamp, signature, nonce } = headers;
 
   // Reject replayed requests (> 5min)
   if (!checkTimestamp(timestamp)) return denyAuth(log, path, "stale_timestamp", sessionId);
 
   const session = await getSession(sessionId);
-  if (!session) {
-    // Signed out from elsewhere: say so, the client locks instead of going offline.
-    if (await isSignedOut(sessionId)) {
-      return denyAuth(
-        log,
-        path,
-        "session_signed_out",
-        sessionId,
-        "UNAUTHORIZED",
-        SESSION_SIGNED_OUT,
-      );
-    }
-    return denyAuth(log, path, "session_not_found", sessionId);
-  }
+  if (!session) return denyMissingSession(log, path, sessionId);
 
   // The raw input is covered by the HMAC; zod validates its shape in the procedure.
   const message = getMessage(
@@ -112,12 +115,9 @@ async function verifySignedRequest(opts: {
     nonce,
     input as unknown as Record<string, string>,
   );
-
-  // A non-canonical spelling of a valid signature would be an altered header that still verifies.
-  const signatureBytes = decodeCanonicalBase64(signature);
-  if (!signatureBytes) return denyAuth(log, path, "invalid_signature", sessionId);
-  const valid = await verifyHmac(fromBase64(session.rawAuthKey), signatureBytes, message);
-  if (!valid) return denyAuth(log, path, "invalid_signature", sessionId);
+  if (!(await signatureValid(session.rawAuthKey, signature, message))) {
+    return denyAuth(log, path, "invalid_signature", sessionId);
+  }
 
   // Atomic claim — fails if the nonce was already accepted within the active
   // window, which means this is a replay of a previously-valid request.

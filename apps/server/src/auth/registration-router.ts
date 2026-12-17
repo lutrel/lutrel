@@ -1,4 +1,3 @@
-import { RegistrationRequest } from "@cloudflare/opaque-ts";
 import { encryptEmail, hashEmail, normalizeEmail } from "@repo/crypto";
 import {
   db,
@@ -17,7 +16,7 @@ import {
 import { toBase64 } from "@repo/util";
 import { TRPCError } from "@trpc/server";
 import { loggedProcedure } from "../logger";
-import { b64ToBytes, bytesToB64, opaqueConfig, opaqueServer, serverKey } from "../opaque";
+import { registrationResponse, serverKey } from "../opaque";
 import { router } from "../trpc";
 import { recordAccountEvent } from "../user/account-events";
 import {
@@ -59,20 +58,13 @@ export const registrationRouter = router({
       const { email, registrationRequest, invite } = input;
       await assertRegistrationAllowed(email, invite, { consume: false });
 
-      let req: RegistrationRequest;
-      try {
-        req = RegistrationRequest.deserialize(opaqueConfig, b64ToBytes(registrationRequest));
-      } catch {
-        throw new TRPCError({ code: "BAD_REQUEST", message: "invalid registration request" });
-      }
-
-      // credential_identifier = email (login and recovery use the same).
-      const resp = await opaqueServer.registerInit(req, email);
-      if (resp instanceof Error) {
-        throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "registration failed" });
-      }
-
-      return { registrationResponse: bytesToB64(resp.serialize()) };
+      return {
+        registrationResponse: await registrationResponse(
+          registrationRequest,
+          email,
+          "registration failed",
+        ),
+      };
     }),
 
   finishRegistration: loggedProcedure
