@@ -15,23 +15,37 @@ const RecoverPage = lazyPreload(() => import("./RecoverPage"));
 const RestoreBackupPage = lazyPreload(() => import("./RestoreBackupPage"));
 const WelcomePage = lazyPreload(() => import("./WelcomePage"));
 
-export default function AuthRoutes() {
+/**
+ * Where an unlocked vault goes: the biometric enrollment first when it is due, else the app.
+ * None while a page holds the redirect, or on the enrollment page itself.
+ */
+function useUnlockedRedirect(redirectHeld: boolean): string | undefined {
   const { vaultUnlocked } = useContext(SessionContext);
   const { needsBiometricEnroll, profile, active } = useStore();
   const [isEnrollBiometricRoute] = useRoute(authPaths.enrollBiometric);
+  if (!vaultUnlocked || redirectHeld) return undefined;
+  const enroll = needsBiometricEnroll && !active?.entry.demo && canEnrollBiometric(profile);
+  if (!enroll) return "/";
+  return isEnrollBiometricRoute ? undefined : authPaths.enrollBiometric;
+}
+
+/** Pages that draw their own phone header hide the layout's. */
+function usePhoneHeader() {
   const [isCreateRoute] = useRoute(authPaths.create);
   const [isAccountLoginRoute] = useRoute(authPaths.accountLogin);
   const [isRestoreRoute] = useRoute(authPaths.restore);
-  const [redirectHeld, setRedirectHeld] = useState(false);
+  return !isCreateRoute && !isAccountLoginRoute && !isRestoreRoute;
+}
 
-  if (vaultUnlocked && !redirectHeld) {
-    if (needsBiometricEnroll && !active?.entry.demo && canEnrollBiometric(profile)) {
-      if (!isEnrollBiometricRoute) return <Redirect to={authPaths.enrollBiometric} />;
-    } else return <Redirect to="/" />;
-  }
+export default function AuthRoutes() {
+  const [redirectHeld, setRedirectHeld] = useState(false);
+  const redirect = useUnlockedRedirect(redirectHeld);
+  const phoneHeader = usePhoneHeader();
+
+  if (redirect) return <Redirect to={redirect} />;
 
   return (
-    <AuthLayout phoneHeader={!isCreateRoute && !isAccountLoginRoute && !isRestoreRoute}>
+    <AuthLayout phoneHeader={phoneHeader}>
       <HoldUnlockRedirectContext value={setRedirectHeld}>
         <Suspense fallback={null}>
           <Switch>

@@ -24,7 +24,7 @@ import {
   Trash2Icon,
   UserRoundIcon,
 } from "lucide-react";
-import { type ComponentProps, type ReactElement, useState } from "react";
+import { type ComponentProps, type ReactElement, type ReactNode, useState } from "react";
 import { Link } from "wouter";
 import { settingsPaths } from "@/app/route-paths";
 
@@ -49,13 +49,7 @@ function SyncStatusPopup({ trigger, align = "end", side }: SyncStatusPopupProps)
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger render={trigger} />
       <DropdownMenuContent align={align} side={side} className="w-72">
-        <output className="flex flex-col gap-1 px-2 py-1.5">
-          <span className="font-semibold text-sm">{summary.title}</span>
-          <span className="text-muted-foreground text-xs">{summary.detail}</span>
-          {summary.state !== "local" && lastSynced && (
-            <span className="text-muted-foreground text-xs">{lastSynced}</span>
-          )}
-        </output>
+        <SyncSummaryLines summary={summary} lastSynced={lastSynced} />
         <DropdownMenuSeparator />
         {status.vaultsMissing.length > 0 && (
           <DropdownMenuItem variant="destructive" onClick={() => void confirmVaultLoss()}>
@@ -81,19 +75,40 @@ function SyncStatusPopup({ trigger, align = "end", side }: SyncStatusPopupProps)
             Sync now
           </DropdownMenuItem>
         )}
-        {summary.state === "local" && !summary.demo ? (
-          <DropdownMenuItem render={<Link href={settingsPaths.account} />}>
-            <UserRoundIcon />
-            Create online account
-          </DropdownMenuItem>
-        ) : (
-          <DropdownMenuItem render={<Link href={settingsPaths.sync} />}>
-            <UserRoundIcon />
-            Sync &amp; storage
-          </DropdownMenuItem>
-        )}
+        <SettingsLink offerAccount={summary.state === "local" && !summary.demo} />
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+type Summary = ReturnType<typeof useSyncSummary>["summary"];
+
+function SyncSummaryLines({ summary, lastSynced }: { summary: Summary; lastSynced: ReactNode }) {
+  return (
+    <output className="flex flex-col gap-1 px-2 py-1.5">
+      <span className="font-semibold text-sm">{summary.title}</span>
+      <span className="text-muted-foreground text-xs">{summary.detail}</span>
+      {summary.state !== "local" && lastSynced && (
+        <span className="text-muted-foreground text-xs">{lastSynced}</span>
+      )}
+    </output>
+  );
+}
+
+/** A local vault (not the demo) is offered an account; everything else its sync settings. */
+function SettingsLink({ offerAccount }: { offerAccount: boolean }) {
+  if (offerAccount)
+    return (
+      <DropdownMenuItem render={<Link href={settingsPaths.account} />}>
+        <UserRoundIcon />
+        Create online account
+      </DropdownMenuItem>
+    );
+  return (
+    <DropdownMenuItem render={<Link href={settingsPaths.sync} />}>
+      <UserRoundIcon />
+      Sync &amp; storage
+    </DropdownMenuItem>
   );
 }
 

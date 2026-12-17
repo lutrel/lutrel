@@ -11,7 +11,7 @@ import { FieldBoxHiddenMarker } from "@repo/ui/components/FieldBox";
 import { cn } from "@repo/ui/lib/utils";
 import { websiteLink } from "@repo/util";
 import { ExternalLinkIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { shortcutHint } from "@/lib/formatShortcut";
 import TotpField from "./login/TotpField";
 import { RECORD_SHORTCUTS } from "./use-record-actions";
@@ -29,6 +29,68 @@ type FieldDisplayProps = {
   className?: string;
 };
 
+type DetailFieldProps = ComponentProps<typeof DetailField>;
+
+/** What a field's kind adds to the plain field: masking, its copy shortcut, several lines. */
+function kindProps(
+  spec: DetailFieldSpec,
+  showShortcuts: boolean,
+  revealTimeoutMs: number,
+): Partial<DetailFieldProps> {
+  const shortcut = (key: keyof typeof RECORD_SHORTCUTS) =>
+    showShortcuts ? shortcutHint(RECORD_SHORTCUTS[key]) : undefined;
+  const hidden = { hidden: true, maskedValue: spec.maskedValue, revealTimeoutMs };
+  switch (spec.kind) {
+    case "username":
+      return { shortcut: shortcut("copyUsername") };
+    case "password":
+      return { ...hidden, shortcut: shortcut("copyPassword") };
+    case "secret":
+      return hidden;
+    case "note":
+      return { multiline: true };
+    default:
+      return {};
+  }
+}
+
+function LabelSuffix({ spec }: { spec: DetailFieldSpec }) {
+  if (!spec.hiddenMark && !spec.badge) return null;
+  return (
+    <>
+      {spec.hiddenMark && <FieldBoxHiddenMarker />}
+      {spec.badge && <DetailBadge>{spec.badge}</DetailBadge>}
+    </>
+  );
+}
+
+function FieldActions({ spec, actions }: { spec: DetailFieldSpec; actions?: ReactNode }) {
+  if (!spec.status && !actions) return null;
+  return (
+    <>
+      {spec.status && <DetailStatus tone={spec.status.tone}>{spec.status.label}</DetailStatus>}
+      {actions}
+    </>
+  );
+}
+
+function WebsiteList({ spec, className }: { spec: DetailFieldSpec; className?: string }) {
+  return (
+    <DetailField
+      className={className}
+      label={spec.label}
+      value={
+        <ul>
+          {spec.values?.map((value, i) => (
+            <li key={i}>{websiteLink(value).text}</li>
+          ))}
+        </ul>
+      }
+      multiline
+    />
+  );
+}
+
 /**
  * Renders one field spec. The specs themselves are shared with mobile
  * (`@repo/client`), so everything web-specific — components, icons, copy
@@ -45,8 +107,6 @@ export default function FieldDisplay({
   const revealTimeoutMs = revealSeconds * 1_000;
   const copyValue = spec.copyValue ?? spec.value;
   const copy = onCopy && (() => onCopy(copyValue, spec.label));
-  const shortcut = (key: keyof typeof RECORD_SHORTCUTS) =>
-    showShortcuts ? shortcutHint(RECORD_SHORTCUTS[key]) : undefined;
 
   if (spec.block && spec.value) {
     return (
@@ -62,71 +122,22 @@ export default function FieldDisplay({
       </DetailCodeBlock>
     );
   }
+  if (spec.kind === "totp") return <TotpField onCopy={onCopy} totpData={spec.value ?? ""} />;
+  if (spec.kind === "websites") return <WebsiteList spec={spec} className={className} />;
 
-  const labelSuffix = (spec.hiddenMark || spec.badge) && (
-    <>
-      {spec.hiddenMark && <FieldBoxHiddenMarker />}
-      {spec.badge && <DetailBadge>{spec.badge}</DetailBadge>}
-    </>
+  return (
+    <DetailField
+      className={className}
+      label={spec.label}
+      labelSuffix={<LabelSuffix spec={spec} />}
+      value={spec.value}
+      hint={spec.hint}
+      valueClassName={spec.mono ? "font-mono text-[0.9rem]" : undefined}
+      onCopy={copy}
+      actions={<FieldActions spec={spec} actions={actions} />}
+      {...kindProps(spec, showShortcuts, revealTimeoutMs)}
+    />
   );
-  const common = {
-    className,
-    label: spec.label,
-    labelSuffix,
-    value: spec.value,
-    hint: spec.hint,
-    valueClassName: spec.mono ? "font-mono text-[0.9rem]" : undefined,
-    onCopy: copy,
-    actions: (spec.status || actions) && (
-      <>
-        {spec.status && <DetailStatus tone={spec.status.tone}>{spec.status.label}</DetailStatus>}
-        {actions}
-      </>
-    ),
-  };
-
-  switch (spec.kind) {
-    case "title":
-    case "text":
-      return <DetailField {...common} />;
-
-    case "username":
-      return <DetailField {...common} shortcut={shortcut("copyUsername")} />;
-
-    case "password":
-    case "secret":
-      return (
-        <DetailField
-          {...common}
-          hidden
-          maskedValue={spec.maskedValue}
-          revealTimeoutMs={revealTimeoutMs}
-          shortcut={spec.kind === "password" ? shortcut("copyPassword") : undefined}
-        />
-      );
-
-    case "totp":
-      return <TotpField onCopy={onCopy} totpData={spec.value ?? ""} />;
-
-    case "websites":
-      return (
-        <DetailField
-          className={className}
-          label={spec.label}
-          value={
-            <ul>
-              {spec.values?.map((value, i) => (
-                <li key={i}>{websiteLink(value).text}</li>
-              ))}
-            </ul>
-          }
-          multiline
-        />
-      );
-
-    case "note":
-      return <DetailField {...common} multiline />;
-  }
 }
 
 export function OpenLink({ href, label }: { href: string; label: string }) {

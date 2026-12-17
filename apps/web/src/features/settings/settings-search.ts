@@ -300,6 +300,13 @@ const WAIT_MS = 2000;
 // How long a shown page gets to render the target itself before the fallback is taken.
 const FALLBACK_AFTER_MS = 300;
 
+/** The target, or its fallback once the page has been shown long enough to have rendered it. */
+function findOnPage(page: Element, target: SettingTarget, shownFor: number) {
+  const found = findSettingTarget(page, target);
+  if (found || !target.fallback || shownFor <= FALLBACK_AFTER_MS) return found;
+  return findSettingTarget(page, target.fallback);
+}
+
 /**
  * Once the page at `path` is shown, scrolls `target` into view and highlights
  * it briefly. Polls: the page may still be sliding in (phone) or loading its rows.
@@ -318,12 +325,7 @@ export function revealSetting(path: string, target: SettingTarget): () => void {
   const attempt = () => {
     const page = document.querySelector(`[data-settings-page="${CSS.escape(path)}"]`);
     if (page) pageShownAt ??= performance.now();
-    const element =
-      page &&
-      (findSettingTarget(page, target) ??
-        (target.fallback && performance.now() - (pageShownAt ?? 0) > FALLBACK_AFTER_MS
-          ? findSettingTarget(page, target.fallback)
-          : null));
+    const element = page && findOnPage(page, target, performance.now() - (pageShownAt ?? 0));
     if (!element) {
       if (performance.now() < deadline) frame = requestAnimationFrame(attempt);
       return;

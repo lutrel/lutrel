@@ -11,18 +11,21 @@ import AuthCardHeader from "./AuthCardHeader";
 import DemoUnlockCard from "./DemoUnlockCard";
 import { useStartDemo } from "./use-start-demo";
 
-/**
- * The demo, on any build (docs/architecture/local-vaults.md): this device's
- * demo vault to continue or start over, else a new one, started right away.
- */
-export default function DemoPage() {
-  const store = useStore();
-  const demo = useStartDemo();
-  const [selectFailed, setSelectFailed] = useState(false);
-  const started = useRef(false);
+type Store = ReturnType<typeof useStore>;
+
+/** This device's demo vault, and its active profile when that is the one open. */
+function demoProfile(store: Store) {
   const existing = store.profiles.find((p) => p.demo);
   const { active } = store;
   const demoActive = existing && active?.entry.profileId === existing.profileId ? active : null;
+  return { existing, demoActive };
+}
+
+/** No demo vault yet: start one. One left from before: open it. */
+function useOpenDemo(store: Store, demo: ReturnType<typeof useStartDemo>) {
+  const [selectFailed, setSelectFailed] = useState(false);
+  const started = useRef(false);
+  const { existing, demoActive } = demoProfile(store);
   const activeIsDemo = !!demoActive;
 
   useEffect(() => {
@@ -39,6 +42,18 @@ export default function DemoPage() {
       setSelectFailed(true);
     });
   }, [existingId, activeIsDemo, demo.preparing, store]);
+
+  return { selectFailed, waitingForExisting: !!existing && !selectFailed, demoActive };
+}
+
+/**
+ * The demo, on any build (docs/architecture/local-vaults.md): this device's
+ * demo vault to continue or start over, else a new one, started right away.
+ */
+export default function DemoPage() {
+  const store = useStore();
+  const demo = useStartDemo();
+  const { selectFailed, waitingForExisting, demoActive } = useOpenDemo(store, demo);
 
   if (!store.loaded) return null;
 
@@ -57,31 +72,46 @@ export default function DemoPage() {
             demo={demo}
           />
         ) : (
-          <Card variant="plain">
-            <AuthCardHeader title="Lutrel demo" />
-            <CardContent className="flex flex-col gap-4">
-              <p className="text-muted-foreground text-sm">
-                Explore Lutrel with example data. Everything stays in this browser.
-              </p>
-              <Button
-                size="lg"
-                className="w-full"
-                disabled={demo.preparing || (!!existing && !selectFailed)}
-                onClick={() => void demo.start()}
-              >
-                {demo.preparing && <Spinner data-icon="inline-start" />}
-                {demo.preparing ? "Preparing your demo…" : "Start the demo"}
-              </Button>
-              {demo.errorMessage && <FieldError variant="box">{demo.errorMessage}</FieldError>}
-              {selectFailed && (
-                <FieldError variant="box">
-                  The demo vault didn&apos;t open. Start a new demo instead.
-                </FieldError>
-              )}
-            </CardContent>
-          </Card>
+          <StartDemoCard demo={demo} waiting={waitingForExisting} selectFailed={selectFailed} />
         )}
       </div>
     </>
+  );
+}
+
+function StartDemoCard({
+  demo,
+  waiting,
+  selectFailed,
+}: {
+  demo: ReturnType<typeof useStartDemo>;
+  /** The demo vault from before is opening. */
+  waiting: boolean;
+  selectFailed: boolean;
+}) {
+  return (
+    <Card variant="plain">
+      <AuthCardHeader title="Lutrel demo" />
+      <CardContent className="flex flex-col gap-4">
+        <p className="text-muted-foreground text-sm">
+          Explore Lutrel with example data. Everything stays in this browser.
+        </p>
+        <Button
+          size="lg"
+          className="w-full"
+          disabled={demo.preparing || waiting}
+          onClick={() => void demo.start()}
+        >
+          {demo.preparing && <Spinner data-icon="inline-start" />}
+          {demo.preparing ? "Preparing your demo…" : "Start the demo"}
+        </Button>
+        {demo.errorMessage && <FieldError variant="box">{demo.errorMessage}</FieldError>}
+        {selectFailed && (
+          <FieldError variant="box">
+            The demo vault didn&apos;t open. Start a new demo instead.
+          </FieldError>
+        )}
+      </CardContent>
+    </Card>
   );
 }

@@ -27,7 +27,7 @@ import { restoreScroll } from "@repo/ui/lib/restore-scroll";
 import { cn } from "@repo/ui/lib/utils";
 import { counted } from "@repo/util";
 import { HistoryIcon, SearchIcon, XIcon } from "lucide-react";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { useLocation } from "wouter";
 import { recordPaths } from "@/app/route-paths";
@@ -231,35 +231,8 @@ function RecentSearches({ onRun }: { onRun: () => void }) {
   );
 }
 
-/**
- * Full-screen phone search: field and Cancel on top, results under it.
- * Portaled to <body>: `DrawerProvider`'s `contain: layout` would make
- * `position: fixed` relative to the page instead of the viewport.
- */
-export function MobileSearchOverlay({ state }: { state: MobileSearchState }) {
-  const { open, closeSearch, inputRef, resultsRef } = state;
-  const {
-    query,
-    setQuery,
-    tagFilters,
-    noteSearched,
-    countSearch,
-    searchAll,
-    searchAllItems,
-    canSearchAll: filtered,
-    setTagSearch,
-    recentSearches,
-  } = useSortedRecords();
-  const { search, sections, options } = useSearchOptions({ listTagged: true, withTags: false });
-  const short = useMediaQuery(SHORT_QUERY);
-  const blurOnDrag = useBlurOnDrag(inputRef);
-  const itemCount = useMemo(
-    () => countSearch({ text: "", tags: tagFilters }),
-    [countSearch, tagFilters],
-  );
-  const [, navigate] = useLocation();
-  const listboxId = useId();
-  const typed = search.text !== "";
+/** While the overlay is up: no `#` tag mode, the page behind doesn't scroll, the layer follows the visual viewport. */
+function useOverlayLayer(open: boolean, setTagSearch: (on: boolean) => void) {
   const layerRef = useRef<HTMLDivElement>(null);
   useViewportLayer(layerRef, open);
 
@@ -279,22 +252,39 @@ export function MobileSearchOverlay({ state }: { state: MobileSearchState }) {
     };
   }, [open]);
 
-  // `keepFocus` should already keep the field focused through a tap on the
-  // results, but iOS Safari was seen dropping the keyboard anyway: a
-  // focus() in the same tap brings it straight back.
+  return layerRef;
+}
+
+/**
+ * `keepFocus` should already keep the field focused through a tap on the
+ * results, but iOS Safari was seen dropping the keyboard anyway: a
+ * focus() in the same tap brings it straight back.
+ */
+function useKeepTyping(inputRef: RefObject<HTMLInputElement | null>) {
   const typing = useRef(false);
+  const onPointerDownCapture = () => {
+    typing.current = document.activeElement === inputRef.current;
+  };
   const keepTyping = () => {
     if (typing.current && document.activeElement !== inputRef.current) inputRef.current?.focus();
     typing.current = false;
   };
+  return { onPointerDownCapture, keepTyping };
+}
 
-  const choose = (option: SearchOption) => {
-    if (option.kind !== "record") return;
-    // "Search all items" ran past the tags; saved with them it would find less next time.
-    if (typed) noteSearched({ text: search.text, tags: searchAll ? [] : tagFilters });
-    saveResultsScroll(resultsRef.current?.scrollTop ?? 0);
-    navigate(recordPaths.record(option.record.recordId), { state: OPENED_FROM_SEARCH });
-  };
+/**
+ * Full-screen phone search: field and Cancel on top, results under it.
+ * Portaled to <body>: `DrawerProvider`'s `contain: layout` would make
+ * `position: fixed` relative to the page instead of the viewport.
+ */
+export function MobileSearchOverlay({ state }: { state: MobileSearchState }) {
+  const { open, inputRef } = state;
+  const { setTagSearch } = useSortedRecords();
+  const searchOptions = useSearchOptions({ listTagged: true, withTags: false });
+  const short = useMediaQuery(SHORT_QUERY);
+  const listboxId = useId();
+  const layerRef = useOverlayLayer(open, setTagSearch);
+  const { onPointerDownCapture, keepTyping } = useKeepTyping(inputRef);
 
   return createPortal(
     <div
@@ -305,9 +295,7 @@ export function MobileSearchOverlay({ state }: { state: MobileSearchState }) {
       aria-label="Search"
       aria-hidden={!open}
       inert={!open}
-      onPointerDownCapture={() => {
-        typing.current = document.activeElement === inputRef.current;
-      }}
+      onPointerDownCapture={onPointerDownCapture}
       className={cn(
         // No z-index: sheets opened from the search (Create) portal in after it and must cover it.
         // The ::after carries the ground on below the layer (sized to the visual viewport, so to the
@@ -316,148 +304,259 @@ export function MobileSearchOverlay({ state }: { state: MobileSearchState }) {
         !open && "pointer-events-none opacity-0",
       )}
     >
-      <div
-        className={cn(
-          "flex shrink-0 items-center gap-2 px-4 transition-transform duration-150 ease-out motion-reduce:transition-none",
-          short
-            ? "pt-[max(env(safe-area-inset-top),0.5rem)] pb-1.5"
-            : "pt-[max(env(safe-area-inset-top),0.75rem)] pb-2.5",
-          !open && "translate-y-3",
-        )}
-      >
-        <InputGroup className="h-12 min-w-0 flex-1 rounded-full bg-card">
-          <InputGroupAddon align="inline-start" className="pl-4">
-            <SearchIcon className="size-5!" />
-          </InputGroupAddon>
-          <InputGroupInput
-            ref={inputRef}
-            type="search"
-            enterKeyHint="search"
-            autoComplete="off"
-            autoCorrect="off"
-            autoCapitalize="off"
-            spellCheck={false}
-            {...comboboxInputProps({
-              listboxId,
-              open,
-              persistentListbox: true,
-              // The search key drops the keyboard to show the whole list; a tap opens a record.
-              onKeyDown: (e) => {
-                if (e.key !== "Enter") return;
-                e.preventDefault();
-                e.currentTarget.blur();
-              },
-            })}
-            aria-label="Search vault"
-            placeholder="Search logins, notes, tags"
-            className="text-base [&::-webkit-search-cancel-button]:hidden"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-          {query && (
-            <InputGroupAddon align="inline-end" className="pr-2">
-              <InputGroupButton
-                size="icon-sm"
-                className="rounded-full"
-                onPointerDown={keepFocus}
-                onClick={() => {
-                  setQuery("");
-                  keepTyping();
-                }}
-                aria-label="Clear search"
-              >
-                <XIcon />
-              </InputGroupButton>
-            </InputGroupAddon>
-          )}
-        </InputGroup>
-        <Button variant="ghost" size="lg" className="px-2 text-primary-text" onClick={closeSearch}>
-          Cancel
-        </Button>
-      </div>
-      {(!short || filtered) && (
-        <div className="shrink-0 px-5 pb-2">
-          <SearchScope
-            lane="phone"
-            action={
-              (typed || (!searchAll && tagFilters.length > 0)) && (
-                <span className="shrink-0">
-                  {typed
-                    ? counted(options.length, "result", "results")
-                    : counted(itemCount, "item", "items")}
-                </span>
-              )
-            }
-            laneAction={
-              filtered && (
-                <SearchAllButton
-                  shortcut={false}
-                  aria-label="Search all items"
-                  className="ml-0 h-10 rounded-full px-3 text-sm"
-                  onPointerDown={keepFocus}
-                  onClick={() => {
-                    searchAllItems();
-                    keepTyping();
-                  }}
-                >
-                  Search all
-                </SearchAllButton>
-              )
-            }
-          />
-        </div>
-      )}
-
-      <div
-        ref={resultsRef}
-        {...blurOnDrag}
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[max(env(safe-area-inset-bottom),1rem)]"
-      >
-        {typed && options.length === 0 ? (
-          <div className="pt-6">
-            <NoSearchResults />
-          </div>
-        ) : (
-          <>
-            {open && !typed && <RecentSearches onRun={keepTyping} />}
-            {open && !typed && sections.length === 0 && recentSearches.length === 0 && (
-              <p className="px-8 pt-10 text-center text-muted-foreground text-sm">
-                Search titles, usernames, websites and tags.
-              </p>
-            )}
-            <Listbox id={listboxId} aria-label="Search results">
-              {open &&
-                sections.map((section) => (
-                  <ListboxGroup key={section.id} aria-label={section.label}>
-                    <div className="px-5 pt-4 pb-1 font-semibold text-[0.7rem] text-muted-foreground uppercase tracking-[0.12em]">
-                      {section.label}
-                    </div>
-                    {section.options.map((option) => (
-                      <ListboxOption
-                        key={option.id}
-                        index={options.indexOf(option)}
-                        selected={false}
-                        onClick={() => choose(option)}
-                        className="flex min-h-14 cursor-pointer items-center gap-3 px-4 active:bg-foreground/5"
-                      >
-                        {option.kind === "record" && (
-                          <RecordOptionRow
-                            option={option}
-                            text={search.text}
-                            active={false}
-                            tagMark={false}
-                          />
-                        )}
-                      </ListboxOption>
-                    ))}
-                  </ListboxGroup>
-                ))}
-            </Listbox>
-          </>
-        )}
-        {typed && options.length > 0 && <OutsideScope className="mx-4 mt-4" />}
-      </div>
+      <SearchBar state={state} short={short} listboxId={listboxId} keepTyping={keepTyping} />
+      <ScopeRow short={short} options={searchOptions} keepTyping={keepTyping} />
+      <OverlayResults
+        state={state}
+        options={searchOptions}
+        listboxId={listboxId}
+        keepTyping={keepTyping}
+      />
     </div>,
     document.body,
+  );
+}
+
+type SearchOptions = ReturnType<typeof useSearchOptions>;
+
+function SearchBar({
+  state,
+  short,
+  listboxId,
+  keepTyping,
+}: {
+  state: MobileSearchState;
+  short: boolean;
+  listboxId: string;
+  keepTyping: () => void;
+}) {
+  const { open, closeSearch, inputRef } = state;
+  const { query, setQuery } = useSortedRecords();
+  return (
+    <div
+      className={cn(
+        "flex shrink-0 items-center gap-2 px-4 transition-transform duration-150 ease-out motion-reduce:transition-none",
+        short
+          ? "pt-[max(env(safe-area-inset-top),0.5rem)] pb-1.5"
+          : "pt-[max(env(safe-area-inset-top),0.75rem)] pb-2.5",
+        !open && "translate-y-3",
+      )}
+    >
+      <InputGroup className="h-12 min-w-0 flex-1 rounded-full bg-card">
+        <InputGroupAddon align="inline-start" className="pl-4">
+          <SearchIcon className="size-5!" />
+        </InputGroupAddon>
+        <InputGroupInput
+          ref={inputRef}
+          type="search"
+          enterKeyHint="search"
+          autoComplete="off"
+          autoCorrect="off"
+          autoCapitalize="off"
+          spellCheck={false}
+          {...comboboxInputProps({
+            listboxId,
+            open,
+            persistentListbox: true,
+            // The search key drops the keyboard to show the whole list; a tap opens a record.
+            onKeyDown: (e) => {
+              if (e.key !== "Enter") return;
+              e.preventDefault();
+              e.currentTarget.blur();
+            },
+          })}
+          aria-label="Search vault"
+          placeholder="Search logins, notes, tags"
+          className="text-base [&::-webkit-search-cancel-button]:hidden"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        {query && (
+          <InputGroupAddon align="inline-end" className="pr-2">
+            <InputGroupButton
+              size="icon-sm"
+              className="rounded-full"
+              onPointerDown={keepFocus}
+              onClick={() => {
+                setQuery("");
+                keepTyping();
+              }}
+              aria-label="Clear search"
+            >
+              <XIcon />
+            </InputGroupButton>
+          </InputGroupAddon>
+        )}
+      </InputGroup>
+      <Button variant="ghost" size="lg" className="px-2 text-primary-text" onClick={closeSearch}>
+        Cancel
+      </Button>
+    </div>
+  );
+}
+
+/** "Searching in" the filters, the count, and Search all; in landscape only while filtered. */
+function ScopeRow({
+  short,
+  options: { search, options },
+  keepTyping,
+}: {
+  short: boolean;
+  options: SearchOptions;
+  keepTyping: () => void;
+}) {
+  const {
+    tagFilters,
+    countSearch,
+    searchAll,
+    searchAllItems,
+    canSearchAll: filtered,
+  } = useSortedRecords();
+  const itemCount = useMemo(
+    () => countSearch({ text: "", tags: tagFilters }),
+    [countSearch, tagFilters],
+  );
+  const typed = search.text !== "";
+  if (short && !filtered) return null;
+
+  return (
+    <div className="shrink-0 px-5 pb-2">
+      <SearchScope
+        lane="phone"
+        action={
+          (typed || (!searchAll && tagFilters.length > 0)) && (
+            <span className="shrink-0">
+              {typed
+                ? counted(options.length, "result", "results")
+                : counted(itemCount, "item", "items")}
+            </span>
+          )
+        }
+        laneAction={
+          filtered && (
+            <SearchAllButton
+              shortcut={false}
+              aria-label="Search all items"
+              className="ml-0 h-10 rounded-full px-3 text-sm"
+              onPointerDown={keepFocus}
+              onClick={() => {
+                searchAllItems();
+                keepTyping();
+              }}
+            >
+              Search all
+            </SearchAllButton>
+          )
+        }
+      />
+    </div>
+  );
+}
+
+function OverlayResults({
+  state,
+  options: { search, sections, options },
+  listboxId,
+  keepTyping,
+}: {
+  state: MobileSearchState;
+  options: SearchOptions;
+  listboxId: string;
+  keepTyping: () => void;
+}) {
+  const { open, resultsRef, inputRef } = state;
+  const { tagFilters, noteSearched, searchAll } = useSortedRecords();
+  const blurOnDrag = useBlurOnDrag(inputRef);
+  const [, navigate] = useLocation();
+  const typed = search.text !== "";
+
+  const choose = (option: SearchOption) => {
+    if (option.kind !== "record") return;
+    // "Search all items" ran past the tags; saved with them it would find less next time.
+    if (typed) noteSearched({ text: search.text, tags: searchAll ? [] : tagFilters });
+    saveResultsScroll(resultsRef.current?.scrollTop ?? 0);
+    navigate(recordPaths.record(option.record.recordId), { state: OPENED_FROM_SEARCH });
+  };
+  const idle = open && !typed;
+
+  return (
+    <div
+      ref={resultsRef}
+      {...blurOnDrag}
+      className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[max(env(safe-area-inset-bottom),1rem)]"
+    >
+      {typed && options.length === 0 ? (
+        <div className="pt-6">
+          <NoSearchResults />
+        </div>
+      ) : (
+        <>
+          {idle && <RecentSearches onRun={keepTyping} />}
+          {idle && sections.length === 0 && <EmptySearchHint />}
+          <ResultSections
+            listboxId={listboxId}
+            open={open}
+            options={{ search, sections, options }}
+            onChoose={choose}
+          />
+        </>
+      )}
+      {typed && options.length > 0 && <OutsideScope className="mx-4 mt-4" />}
+    </div>
+  );
+}
+
+/** Nothing typed, nothing to suggest, no recent searches. */
+function EmptySearchHint() {
+  const { recentSearches } = useSortedRecords();
+  if (recentSearches.length > 0) return null;
+  return (
+    <p className="px-8 pt-10 text-center text-muted-foreground text-sm">
+      Search titles, usernames, websites and tags.
+    </p>
+  );
+}
+
+/** Mounted while closed too (the field's listbox), but empty: `open` gates the rows. */
+function ResultSections({
+  listboxId,
+  open,
+  options: { search, sections, options },
+  onChoose,
+}: {
+  listboxId: string;
+  open: boolean;
+  options: SearchOptions;
+  onChoose: (option: SearchOption) => void;
+}) {
+  return (
+    <Listbox id={listboxId} aria-label="Search results">
+      {open &&
+        sections.map((section) => (
+          <ListboxGroup key={section.id} aria-label={section.label}>
+            <div className="px-5 pt-4 pb-1 font-semibold text-[0.7rem] text-muted-foreground uppercase tracking-[0.12em]">
+              {section.label}
+            </div>
+            {section.options.map((option) => (
+              <ListboxOption
+                key={option.id}
+                index={options.indexOf(option)}
+                selected={false}
+                onClick={() => onChoose(option)}
+                className="flex min-h-14 cursor-pointer items-center gap-3 px-4 active:bg-foreground/5"
+              >
+                {option.kind === "record" && (
+                  <RecordOptionRow
+                    option={option}
+                    text={search.text}
+                    active={false}
+                    tagMark={false}
+                  />
+                )}
+              </ListboxOption>
+            ))}
+          </ListboxGroup>
+        ))}
+    </Listbox>
   );
 }

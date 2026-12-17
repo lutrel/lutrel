@@ -28,16 +28,29 @@ function statusLine({
   return offline ? `Offline. ${last}.` : `${last}.`;
 }
 
-export default function BreachedPasswordsPage() {
-  const { enabled, setEnabled, breached, checking, failed, offline, lastCheckedAt } = useBreach();
-  const changeFootnote = useChangeFootnote(breached?.map(({ record }) => record));
+type Breach = ReturnType<typeof useBreach>;
 
-  const toggle = (on: boolean) => {
+/** Why there is no result: offline, or the service didn't answer. */
+function checkError({ enabled, breached, checking, offline, failed }: Breach) {
+  if (!enabled || breached !== null || checking) return undefined;
+  if (offline) return "You're offline. The breach check runs once you're back online.";
+  return failed ? "Couldn't reach Have I Been Pwned. Try again later." : undefined;
+}
+
+function breachCheckToggle(setEnabled: Breach["setEnabled"]) {
+  return (on: boolean) => {
     setEnabled(on).catch((error: unknown) => {
       logError("Failed to change the breach check", error);
       toast.error("Couldn't change the breach check. Try again.");
     });
   };
+}
+
+export default function BreachedPasswordsPage() {
+  const breach = useBreach();
+  const { enabled, breached } = breach;
+  const changeFootnote = useChangeFootnote(breached?.map(({ record }) => record));
+  const toggle = breachCheckToggle(breach.setEnabled);
 
   if (enabled === false) {
     return (
@@ -57,16 +70,6 @@ export default function BreachedPasswordsPage() {
     );
   }
 
-  const status = enabled ? statusLine({ checking, offline, lastCheckedAt }) : null;
-  const error =
-    enabled && breached === null && !checking
-      ? offline
-        ? "You're offline. The breach check runs once you're back online."
-        : failed
-          ? "Couldn't reach Have I Been Pwned. Try again later."
-          : undefined
-      : undefined;
-
   return (
     <MonitorPage
       title="Breached passwords"
@@ -74,7 +77,7 @@ export default function BreachedPasswordsPage() {
       count={breached?.length}
       empty="No breached passwords."
       footnote={changeFootnote}
-      error={error}
+      error={checkError(breach)}
       actions={
         enabled ? (
           <div className="flex shrink-0 items-center gap-2">
@@ -85,15 +88,7 @@ export default function BreachedPasswordsPage() {
           </div>
         ) : undefined
       }
-      status={
-        status && (
-          <p className="flex items-center gap-2 text-muted-foreground text-xs">
-            {checking && <Spinner className="size-3" aria-hidden />}
-            {status}
-            {failed && !checking && breached !== null && " Some passwords couldn't be checked."}
-          </p>
-        )
-      }
+      status={enabled && <CheckStatus breach={breach} />}
     >
       <MonitorList>
         {breached?.map(({ record, count }) => (
@@ -106,5 +101,18 @@ export default function BreachedPasswordsPage() {
         ))}
       </MonitorList>
     </MonitorPage>
+  );
+}
+
+function CheckStatus({ breach }: { breach: Breach }) {
+  const { checking, failed, breached } = breach;
+  const status = statusLine(breach);
+  if (!status) return null;
+  return (
+    <p className="flex items-center gap-2 text-muted-foreground text-xs">
+      {checking && <Spinner className="size-3" aria-hidden />}
+      {status}
+      {failed && !checking && breached !== null && " Some passwords couldn't be checked."}
+    </p>
   );
 }

@@ -24,7 +24,7 @@ import { RecordFormFields, type RecordFormHandle, useRecordForm } from "./Record
 import RecordFormSheet from "./RecordFormSheet";
 import { RecordTypePicker } from "./RecordTypePicker";
 import { searchReturnState } from "./search-history";
-import { useDiscardGuard } from "./use-discard-guard";
+import { type DiscardGuard, useDiscardGuard } from "./use-discard-guard";
 
 /**
  * Href that opens the create sheet over whatever is currently in view. Without
@@ -65,41 +65,12 @@ export function useOpenCreateSheet() {
   };
 }
 
-export default function CreateRecordSheet() {
+/** The create sheet's params; the last open ones stay, so Back's "Discard changes?" keeps the content. */
+function useCreateSheetParams() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const [, navigate] = useLocation();
-  const isMobile = useIsMobile();
-  const formRef = useRef<RecordFormHandle>(null);
-
-  // Presence opens the sheet. Its last params are kept, so the sheet keeps its content while
-  // Back's "Discard changes?" holds it open.
   const routeOpen = searchParams.has(recordPaths.createParam);
   const lastParams = useRef(searchParams);
   if (routeOpen) lastParams.current = searchParams;
-  const sheetParams = routeOpen ? searchParams : lastParams.current;
-  const guard = useDiscardGuard({
-    routeOpen,
-    isDirty: () => isDirty,
-    reopenState: searchReturnState,
-  });
-  const { open } = guard;
-  // The prefilled title lasts while it's open (type picker → form).
-  const initialTitle = open ? prefilledTitle : undefined;
-  useEffect(() => {
-    if (!open) prefillCreateSheet(undefined);
-  }, [open]);
-  // Also when the sheet goes away open, e.g. the vault locks: the title mustn't outlive it.
-  useEffect(() => () => prefillCreateSheet(undefined), []);
-  const duplicateId = open ? sheetParams.get(recordPaths.createDuplicateParam) : null;
-  const source = useDuplicateSource(duplicateId, (message) => {
-    toast.error(message);
-    // Nothing left to keep editing a copy of.
-    guard.allowClose();
-    close();
-  });
-  const type = duplicateId ? source?.type : parseType(sheetParams.get(recordPaths.createTypeParam));
-  const typeLabel = type ? RECORD_TYPE_LABELS[type].noun : undefined;
-  const { vaultId, setVaultId, canPick } = useTargetVault(open, source?.vaultId);
 
   function close() {
     const next = new URLSearchParams(searchParams);
@@ -109,37 +80,49 @@ export default function CreateRecordSheet() {
     setSearchParams(next, { replace: true });
   }
 
-  const { form, isDirty } = useRecordForm(
-    type,
-    source ? duplicateValues(source) : initialTitle ? { title: initialTitle } : undefined,
-    // A new type or copy starts the form over.
-    { open, key: `${type}:${duplicateId ?? ""}` },
+  return { routeOpen, sheetParams: routeOpen ? searchParams : lastParams.current, close };
+}
+
+/** The prefilled title lasts while the sheet is open (type picker → form). */
+function usePrefilledTitle(open: boolean) {
+  useEffect(() => {
+    if (!open) prefillCreateSheet(undefined);
+  }, [open]);
+  // Also when the sheet goes away open, e.g. the vault locks: the title mustn't outlive it.
+  useEffect(() => () => prefillCreateSheet(undefined), []);
+  return open ? prefilledTitle : undefined;
+}
+
+function initialValues(source: Parameters<typeof duplicateValues>[0] | undefined, title?: string) {
+  if (source) return duplicateValues(source);
+  return title ? { title } : undefined;
+}
+
+function sheetTitle(type: RecordType | undefined, duplicate: boolean) {
+  if (!type) return "New item";
+  return `${duplicate ? "Duplicate" : "New"} ${RECORD_TYPE_LABELS[type].noun}`;
+}
+
+const DESCRIPTION = "Encrypted on this device before it's saved";
+
+function SheetMedia({ type }: { type: RecordType | undefined }) {
+  if (type) return <RecordTypeTile type={type} size="header" />;
+  return (
+    <span className="grid size-13 shrink-0 place-items-center rounded-[14px] bg-primary text-primary-foreground">
+      <PlusIcon className="size-[1.625rem]" aria-hidden />
+    </span>
   );
+}
 
-  const { createRecord, createRecordError, createPending } = useCreateRecord({
-    onSuccess: (recordId) => {
-      guard.allowClose();
-      // Straight to the new record — this also drops the `?new` param.
-      navigate(recordPaths.record(recordId), { replace: true, state: searchReturnState() });
-      toast.success("Record created");
-    },
-    onError: (error) => toast.error(recordErrorMessage(error, "The item couldn't be saved")),
-  });
-
-  function handleSubmit<T extends RecordType>(formType: T, formValues: RecordFormValues<T>) {
-    createRecord(recordFromForm(formType, formValues), vaultId);
-  }
-
-  const title = typeLabel ? `${duplicateId ? "Duplicate" : "New"} ${typeLabel}` : "New item";
-  const description = "Encrypted on this device before it's saved";
-
-  // Back to the picker drops the form, so it asks first.
-  const backToPicker = type && !duplicateId && (
+/** Back to the picker drops the form, so it asks first. */
+function BackToPicker({ guard, disabled }: { guard: DiscardGuard; disabled: boolean }) {
+  const [, navigate] = useLocation();
+  return (
     <Button
       variant="ghost"
       size="lg"
       type="button"
-      disabled={createPending}
+      disabled={disabled}
       onClick={() =>
         guard.requestDiscard(() =>
           navigate(createSheetSearch(), { replace: true, state: searchReturnState() }),
@@ -150,60 +133,124 @@ export default function CreateRecordSheet() {
       Type
     </Button>
   );
+}
+
+/** What the sheet creates: a copy of `duplicateId`, else the picked type, and where it goes. */
+function useCreateTarget(
+  open: boolean,
+  sheetParams: URLSearchParams,
+  onSourceGone: (message: string) => void,
+) {
+  const duplicateId = open ? sheetParams.get(recordPaths.createDuplicateParam) : null;
+  const source = useDuplicateSource(duplicateId, onSourceGone);
+  const type = duplicateId ? source?.type : parseType(sheetParams.get(recordPaths.createTypeParam));
+  const vault = useTargetVault(open, source?.vaultId);
+  return { duplicateId, source, type, ...vault };
+}
+
+function useCreate(guard: DiscardGuard, vaultId: string | undefined) {
+  const [, navigate] = useLocation();
+  const create = useCreateRecord({
+    onSuccess: (recordId) => {
+      guard.allowClose();
+      // Straight to the new record — this also drops the `?new` param.
+      navigate(recordPaths.record(recordId), { replace: true, state: searchReturnState() });
+      toast.success("Record created");
+    },
+    onError: (error) => toast.error(recordErrorMessage(error, "The item couldn't be saved")),
+  });
+  function submit<T extends RecordType>(formType: T, formValues: RecordFormValues<T>) {
+    create.createRecord(recordFromForm(formType, formValues), vaultId);
+  }
+  return { ...create, submit };
+}
+
+export default function CreateRecordSheet() {
+  const isMobile = useIsMobile();
+  const formRef = useRef<RecordFormHandle>(null);
+  // Presence of the param opens the sheet.
+  const { routeOpen, sheetParams, close } = useCreateSheetParams();
+  const guard = useDiscardGuard({
+    routeOpen,
+    isDirty: () => isDirty,
+    reopenState: searchReturnState,
+  });
+  const { open } = guard;
+  const initialTitle = usePrefilledTitle(open);
+  const { duplicateId, source, type, vaultId, setVaultId, canPick } = useCreateTarget(
+    open,
+    sheetParams,
+    (message) => {
+      toast.error(message);
+      // Nothing left to keep editing a copy of.
+      guard.allowClose();
+      close();
+    },
+  );
+
+  const { form, isDirty } = useRecordForm(
+    type,
+    initialValues(source, initialTitle),
+    // A new type or copy starts the form over.
+    { open, key: `${type}:${duplicateId ?? ""}` },
+  );
+
+  const { submit, createRecordError, createPending } = useCreate(guard, vaultId);
+
+  if (!type) {
+    return (
+      <RecordFormSheet
+        guard={guard}
+        onClose={close}
+        title={sheetTitle(type, false)}
+        description="What would you like to save?"
+        media={<SheetMedia type={type} />}
+      >
+        {!duplicateId && <RecordTypePicker hrefFor={(pick) => createSheetSearch(pick)} />}
+      </RecordFormSheet>
+    );
+  }
+
+  const typeLabel = RECORD_TYPE_LABELS[type].noun;
+  const backToPicker = !duplicateId && <BackToPicker guard={guard} disabled={createPending} />;
 
   return (
     <RecordFormSheet
       guard={guard}
       onClose={close}
-      title={title}
-      description={type ? description : "What would you like to save?"}
-      media={
-        type ? (
-          <RecordTypeTile type={type} size="header" />
-        ) : (
-          <span className="grid size-13 shrink-0 place-items-center rounded-[14px] bg-primary text-primary-foreground">
-            <PlusIcon className="size-[1.625rem]" aria-hidden />
-          </span>
-        )
-      }
-      submit={
-        type && {
-          label: `Create ${typeLabel}`,
-          phoneLabel: "Create",
-          pending: createPending,
-          onClick: () => formRef.current?.triggerSubmit(),
-        }
-      }
+      title={sheetTitle(type, !!duplicateId)}
+      description={DESCRIPTION}
+      media={<SheetMedia type={type} />}
+      submit={{
+        label: `Create ${typeLabel}`,
+        phoneLabel: "Create",
+        pending: createPending,
+        onClick: () => formRef.current?.triggerSubmit(),
+      }}
       leading={backToPicker}
     >
-      {type ? (
-        <RecordFormFields
-          type={type}
-          form={form}
-          onSubmit={(values) => handleSubmit(type, values)}
-          serverError={createRecordError ? userMessage(createRecordError) : undefined}
-          disabled={createPending}
-          vaultField={
-            canPick &&
-            vaultId && (
-              <VaultPicker value={vaultId} onChange={setVaultId} disabled={createPending} />
-            )
-          }
-          header={
-            isMobile && (
-              <SheetMediaHeader
-                media={<RecordTypeTile type={type} size="ml" />}
-                description={description}
-              >
-                {backToPicker}
-              </SheetMediaHeader>
-            )
-          }
-          ref={formRef}
-        />
-      ) : duplicateId ? null : (
-        <RecordTypePicker hrefFor={(pick) => createSheetSearch(pick)} />
-      )}
+      <RecordFormFields
+        type={type}
+        form={form}
+        onSubmit={(values) => submit(type, values)}
+        serverError={createRecordError ? userMessage(createRecordError) : undefined}
+        disabled={createPending}
+        vaultField={
+          canPick &&
+          vaultId && <VaultPicker value={vaultId} onChange={setVaultId} disabled={createPending} />
+        }
+        header={
+          isMobile && (
+            <SheetMediaHeader
+              media={<RecordTypeTile type={type} size="ml" />}
+              description={DESCRIPTION}
+            >
+              {backToPicker}
+            </SheetMediaHeader>
+          )
+        }
+        ref={formRef}
+      />
     </RecordFormSheet>
   );
 }

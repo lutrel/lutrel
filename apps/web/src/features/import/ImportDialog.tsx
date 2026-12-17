@@ -101,12 +101,7 @@ export default function ImportDialog({
   open: openProp,
   onOpenChange,
 }: ImportDialogProps) {
-  const [openState, setOpenState] = useState(false);
-  const open = openProp ?? openState;
-  const setOpen = (next: boolean) => {
-    if (openProp === undefined) setOpenState(next);
-    onOpenChange?.(next);
-  };
+  const [open, setOpen] = useOpenState(openProp, onOpenChange);
   const [step, setStep] = useState<Step>();
   const importer = useImport();
   const { busy } = importer;
@@ -133,44 +128,81 @@ export default function ImportDialog({
             this vault.
           </DialogDescription>
         </DialogHeader>
-        {!step && (
-          <OpenBackupForm
-            initialFile={file}
-            onOpened={(data) => setStep({ kind: "backup", data })}
-            onForeignOpened={(foreign) => setStep({ kind: "foreign", foreign })}
-            renderActions={(submit) => <Footer>{submit}</Footer>}
-          />
-        )}
-        {step?.kind === "backup" && (
-          <ImportOptionsForm data={step.data} importer={importer} onDone={() => setOpen(false)} />
-        )}
-        {step?.kind === "foreign" && (
-          <ForeignImportForm
-            foreign={step.foreign}
-            importer={importer}
-            onDone={(result) =>
-              setStep({
-                kind: "foreignDone",
-                source: step.foreign.source,
-                report: step.foreign.report,
-                result,
-                fileEncrypted: step.foreign.fileEncrypted,
-              })
-            }
-          />
-        )}
-        {step?.kind === "foreignDone" && (
-          <ForeignImportResult
-            source={step.source}
-            report={step.report}
-            result={step.result}
-            fileEncrypted={step.fileEncrypted}
-            importer={importer}
-          />
-        )}
+        <ImportStep
+          step={step}
+          setStep={setStep}
+          file={file}
+          importer={importer}
+          onDone={() => setOpen(false)}
+        />
       </DialogContent>
     </Dialog>
   );
+}
+
+/** Controlled when `open` is given, else its own. */
+function useOpenState(openProp: boolean | undefined, onOpenChange?: (open: boolean) => void) {
+  const [openState, setOpenState] = useState(false);
+  const setOpen = (next: boolean) => {
+    if (openProp === undefined) setOpenState(next);
+    onOpenChange?.(next);
+  };
+  return [openProp ?? openState, setOpen] as const;
+}
+
+/** Open the file, then the options of a backup or of another app's export, then that one's result. */
+function ImportStep({
+  step,
+  setStep,
+  file,
+  importer,
+  onDone,
+}: {
+  step: Step | undefined;
+  setStep: (step: Step) => void;
+  file: File | undefined;
+  importer: ReturnType<typeof useImport>;
+  onDone: () => void;
+}) {
+  if (!step)
+    return (
+      <OpenBackupForm
+        initialFile={file}
+        onOpened={(data) => setStep({ kind: "backup", data })}
+        onForeignOpened={(foreign) => setStep({ kind: "foreign", foreign })}
+        renderActions={(submit) => <Footer>{submit}</Footer>}
+      />
+    );
+  switch (step.kind) {
+    case "backup":
+      return <ImportOptionsForm data={step.data} importer={importer} onDone={onDone} />;
+    case "foreign":
+      return (
+        <ForeignImportForm
+          foreign={step.foreign}
+          importer={importer}
+          onDone={(result) =>
+            setStep({
+              kind: "foreignDone",
+              source: step.foreign.source,
+              report: step.foreign.report,
+              result,
+              fileEncrypted: step.foreign.fileEncrypted,
+            })
+          }
+        />
+      );
+    case "foreignDone":
+      return (
+        <ForeignImportResult
+          source={step.source}
+          report={step.report}
+          result={step.result}
+          fileEncrypted={step.fileEncrypted}
+          importer={importer}
+        />
+      );
+  }
 }
 
 function Footer({ busy = false, children }: { busy?: boolean; children: ReactNode }) {

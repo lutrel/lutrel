@@ -39,7 +39,7 @@ import {
   KeyRoundIcon,
   Trash2Icon,
 } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import z from "zod";
 import KeyFileButton from "@/components/KeyFileButton";
@@ -102,17 +102,38 @@ function toastImported(foreign: ForeignImport, result: ImportResult) {
   });
 }
 
-/**
- * Start a new vault on this device from a file, next to the vaults already
- * here: restore a backup of this app (ADR 0001 D12) or import another password
- * manager's export. Open the file, then name the vault and pick its password.
- */
-export default function RestoreBackupPage() {
-  const [, navigate] = useLocation();
-  const home = useAuthHome();
-  const hasVaults = useStore().profiles.length > 0;
-  const persistent = useStoragePersistent();
+type RestoreOutcome = Awaited<ReturnType<ReturnType<typeof useRestoreBackup>["finishRestore"]>>;
 
+function toastRestored(source: OpenedImportFile | undefined, outcome: RestoreOutcome) {
+  if (source?.kind === "foreign") {
+    if (outcome.ok) toastImported(source.foreign, outcome.result);
+    else
+      toast.error(
+        `Your vault was created, but the import into it failed. ${
+          (outcome.stopped && importStoppedMessage(outcome.stopped)) ??
+          "Import the file again under Settings → Import & export."
+        }`,
+      );
+  } else if (outcome.ok) toast.success(`Backup restored: ${outcome.result.created} record(s).`);
+  else
+    toast.error(
+      "Your vault was created, but the backup couldn't be restored into it. Import the file again under Settings → Import & export.",
+    );
+}
+
+function fileDetail(
+  file: { size: number },
+  unopenable: boolean,
+  locked: LockedImportFile | undefined,
+) {
+  if (unopenable) return "Can't be opened";
+  if (locked === "backup") return `Encrypted backup · ${formatBytes(file.size)}`;
+  if (locked === "kdbx") return `KeePass database · ${formatBytes(file.size)}`;
+  return formatBytes(file.size);
+}
+
+/** Open the file (step 1), then name the vault and pick its password (step 2). */
+function useRestoreFlow() {
   const [step, setStep] = useState<"file" | "vault">("file");
   const [opened, setOpened] = useState<OpenedImportFile>();
   const importFile = useOpenImportFile(
@@ -122,8 +143,6 @@ export default function RestoreBackupPage() {
     },
     { foreign: true },
   );
-  const dropZone = useRef<FileDropZoneHandle>(null);
-
   const { restore, finishRestore, restoreError } = useRestoreBackup();
   const [loading, setLoading] = useState(false);
   const [created, setCreated] = useState<{ recoveryKey: Uint8Array; name: string }>();
@@ -152,10 +171,42 @@ export default function RestoreBackupPage() {
     }
   };
 
-  const back = step === "file" ? () => navigate(home) : created ? undefined : () => setStep("file");
-  const { file, error, locked } = importFile;
-  const unopenable = error !== undefined && !locked;
-  const empty = emptyForeign(opened);
+  const onKeyStored = () => {
+    setCreated(undefined);
+    const source = opened;
+    // Unlocking leaves the auth routes on its own; the import runs on after that.
+    void finishRestore().then((outcome) => toastRestored(source, outcome));
+  };
+
+  const restoreFailed =
+    restoreTried && (restoreError === "failed" || restoreError === "unlock_failed");
+
+  return {
+    step,
+    setStep,
+    opened,
+    importFile,
+    loading,
+    created,
+    pickCount,
+    pickFile,
+    onVaultSubmit,
+    onKeyStored,
+    restoreError: restoreFailed ? restoreError : undefined,
+  };
+}
+
+type RestoreFlow = ReturnType<typeof useRestoreFlow>;
+
+/**
+ * Start a new vault on this device from a file, next to the vaults already
+ * here: restore a backup of this app (ADR 0001 D12) or import another password
+ * manager's export. Open the file, then name the vault and pick its password.
+ */
+export default function RestoreBackupPage() {
+  const dropZone = useRef<FileDropZoneHandle>(null);
+  const flow = useRestoreFlow();
+  const { created } = flow;
 
   return (
     <>
@@ -163,143 +214,144 @@ export default function RestoreBackupPage() {
       <RecoveryKeyDialog
         recoveryKey={created?.recoveryKey ?? null}
         name={created?.name || undefined}
-        onDone={() => {
-          setCreated(undefined);
-          const source = opened;
-          // Unlocking leaves the auth routes on its own; the import runs on after that.
-          void finishRestore().then((outcome) => {
-            if (source?.kind === "foreign") {
-              if (outcome.ok) toastImported(source.foreign, outcome.result);
-              else
-                toast.error(
-                  `Your vault was created, but the import into it failed. ${
-                    (outcome.stopped && importStoppedMessage(outcome.stopped)) ??
-                    "Import the file again under Settings → Import & export."
-                  }`,
-                );
-            } else if (outcome.ok)
-              toast.success(`Backup restored: ${outcome.result.created} record(s).`);
-            else
-              toast.error(
-                "Your vault was created, but the backup couldn't be restored into it. Import the file again under Settings → Import & export.",
-              );
-          });
-        }}
+        onDone={flow.onKeyStored}
       />
 
       <div className="flex w-full flex-col sm:col-span-full sm:mx-auto sm:max-w-sm">
         <Card variant="plain">
-          <StepBar
-            onBack={back}
-            step={step === "file" ? 1 : 2}
-            disabled={loading || importFile.opening}
-          />
-
-          <div hidden={step !== "file"} className="flex flex-col gap-6">
-            <AuthCardHeader
-              title="Restore or import"
-              description={
-                hasVaults
-                  ? "Open a Lutrel backup or another password manager's export. It becomes a new vault on this device, next to the ones already here."
-                  : "Open a Lutrel backup or another password manager's export. It becomes a new vault on this device."
-              }
-            />
-            <CardContent className="flex flex-col gap-5">
-              <FileDropZone
-                ref={dropZone}
-                onFile={pickFile}
-                accept={IMPORT_FILE_ACCEPT}
-                label="Backup or export file"
-                icon={<FileUpIcon />}
-                title="Choose a file"
-                hint="or drop it here · Lutrel backup, CSV, JSON, 1PUX, KeePass"
-                className={cn(file && "hidden")}
-              />
-              {file && (
-                <AuthChip
-                  icon={unopenable ? <FileXIcon /> : <FileLockIcon />}
-                  tone={unopenable ? "error" : "neutral"}
-                  title={file.name}
-                  detail={
-                    unopenable
-                      ? "Can't be opened"
-                      : locked === "backup"
-                        ? `Encrypted backup · ${formatBytes(file.size)}`
-                        : locked === "kdbx"
-                          ? `KeePass database · ${formatBytes(file.size)}`
-                          : formatBytes(file.size)
-                  }
-                  onChange={() => dropZone.current?.open()}
-                  disabled={importFile.opening}
-                />
-              )}
-
-              {locked ? (
-                <FilePasswordForm
-                  key={pickCount}
-                  locked={locked}
-                  onSubmit={(password, keyFile) => importFile.open(password, keyFile)}
-                  opening={importFile.opening}
-                  error={error && <OpenErrorBox error={error} />}
-                />
-              ) : (
-                <>
-                  {error && <OpenErrorBox error={error} />}
-                  {opened && !empty && (
-                    <Button
-                      type="button"
-                      size="lg"
-                      className="w-full"
-                      onClick={() => setStep("vault")}
-                    >
-                      Continue
-                      <ArrowRightIcon data-icon="inline-end" />
-                    </Button>
-                  )}
-                </>
-              )}
-              {empty && (
-                <Note icon={<InfoIcon className="text-primary-text" />}>
-                  {foreignImportIntro(empty)}
-                </Note>
-              )}
-              <PasswordNote>The file is opened on this device only</PasswordNote>
-            </CardContent>
-          </div>
-
-          {opened && !empty && (
-            <VaultStep
-              key={pickCount}
-              visible={step === "vault"}
-              opened={opened}
-              fileName={file?.name ?? ""}
-              onChangeFile={() => dropZone.current?.open()}
-              onSubmit={onVaultSubmit}
-              loading={loading || created !== undefined}
-              note={
-                persistent === false && (
-                  <PrivateWindowNote>
-                    <strong className="font-semibold">
-                      This browser can&apos;t keep your vault
-                    </strong>{" "}
-                    (private window?). The new vault is gone once you close this tab. Keep the file.
-                  </PrivateWindowNote>
-                )
-              }
-              error={
-                restoreTried &&
-                (restoreError === "failed" || restoreError === "unlock_failed") && (
-                  <CreateErrorBox
-                    error={restoreError}
-                    afterUnlock=" and import the file under Settings → Import & export."
-                  />
-                )
-              }
-            />
-          )}
+          <RestoreStepBar flow={flow} />
+          <FileStep flow={flow} dropZone={dropZone} />
+          <RestoreVaultStep flow={flow} dropZone={dropZone} />
         </Card>
       </div>
     </>
+  );
+}
+
+type StepProps = { flow: RestoreFlow; dropZone: RefObject<FileDropZoneHandle | null> };
+
+function RestoreStepBar({ flow }: { flow: RestoreFlow }) {
+  const [, navigate] = useLocation();
+  const home = useAuthHome();
+  const { step, created } = flow;
+  const back =
+    step === "file" ? () => navigate(home) : created ? undefined : () => flow.setStep("file");
+  return (
+    <StepBar
+      onBack={back}
+      step={step === "file" ? 1 : 2}
+      disabled={flow.loading || flow.importFile.opening}
+    />
+  );
+}
+
+function FileStep({ flow, dropZone }: StepProps) {
+  const hasVaults = useStore().profiles.length > 0;
+  const { file, error, locked, opening } = flow.importFile;
+  const unopenable = error !== undefined && !locked;
+  const empty = emptyForeign(flow.opened);
+
+  return (
+    <div hidden={flow.step !== "file"} className="flex flex-col gap-6">
+      <AuthCardHeader
+        title="Restore or import"
+        description={
+          hasVaults
+            ? "Open a Lutrel backup or another password manager's export. It becomes a new vault on this device, next to the ones already here."
+            : "Open a Lutrel backup or another password manager's export. It becomes a new vault on this device."
+        }
+      />
+      <CardContent className="flex flex-col gap-5">
+        <FileDropZone
+          ref={dropZone}
+          onFile={flow.pickFile}
+          accept={IMPORT_FILE_ACCEPT}
+          label="Backup or export file"
+          icon={<FileUpIcon />}
+          title="Choose a file"
+          hint="or drop it here · Lutrel backup, CSV, JSON, 1PUX, KeePass"
+          className={cn(file && "hidden")}
+        />
+        {file && (
+          <AuthChip
+            icon={unopenable ? <FileXIcon /> : <FileLockIcon />}
+            tone={unopenable ? "error" : "neutral"}
+            title={file.name}
+            detail={fileDetail(file, unopenable, locked)}
+            onChange={() => dropZone.current?.open()}
+            disabled={opening}
+          />
+        )}
+        <FileStepActions flow={flow} />
+        {empty && (
+          <Note icon={<InfoIcon className="text-primary-text" />}>{foreignImportIntro(empty)}</Note>
+        )}
+        <PasswordNote>The file is opened on this device only</PasswordNote>
+      </CardContent>
+    </div>
+  );
+}
+
+/** The file's password while it's locked, else what opening it gave: an error or Continue. */
+function FileStepActions({ flow }: { flow: RestoreFlow }) {
+  const { importFile, opened } = flow;
+  const { error, locked } = importFile;
+  const errorBox = error && <OpenErrorBox error={error} />;
+  if (locked) {
+    return (
+      <FilePasswordForm
+        key={flow.pickCount}
+        locked={locked}
+        onSubmit={(password, keyFile) => importFile.open(password, keyFile)}
+        opening={importFile.opening}
+        error={errorBox}
+      />
+    );
+  }
+  return (
+    <>
+      {errorBox}
+      {opened && !emptyForeign(opened) && (
+        <Button type="button" size="lg" className="w-full" onClick={() => flow.setStep("vault")}>
+          Continue
+          <ArrowRightIcon data-icon="inline-end" />
+        </Button>
+      )}
+    </>
+  );
+}
+
+function RestoreVaultStep({ flow, dropZone }: StepProps) {
+  const persistent = useStoragePersistent();
+  const { opened, restoreError } = flow;
+  if (!opened || emptyForeign(opened)) return null;
+
+  return (
+    <VaultStep
+      key={flow.pickCount}
+      visible={flow.step === "vault"}
+      opened={opened}
+      fileName={flow.importFile.file?.name ?? ""}
+      onChangeFile={() => dropZone.current?.open()}
+      onSubmit={flow.onVaultSubmit}
+      loading={flow.loading || flow.created !== undefined}
+      note={
+        persistent === false && (
+          <PrivateWindowNote>
+            <strong className="font-semibold">This browser can&apos;t keep your vault</strong>{" "}
+            (private window?). The new vault is gone once you close this tab. Keep the file.
+          </PrivateWindowNote>
+        )
+      }
+      error={
+        restoreError && (
+          <CreateErrorBox
+            error={restoreError}
+            afterUnlock=" and import the file under Settings → Import & export."
+          />
+        )
+      }
+    />
   );
 }
 
@@ -374,6 +426,25 @@ function FilePasswordForm({
   );
 }
 
+function vaultStepCopy(opened: OpenedImportFile, fileName: string) {
+  const count = recordCount(opened);
+  if (opened.kind === "foreign") {
+    const { source, fileEncrypted } = opened.foreign;
+    return {
+      description: `Choose a password for the new vault. Everything from ${IMPORT_SOURCE_LABELS[source]} goes into it, and you'll get a recovery key for it.`,
+      chipTitle: `${count} item(s) ready to import`,
+      chipDetail: `${IMPORT_SOURCE_LABELS[source]} ${fileEncrypted ? "database" : "export"} · ${fileName}`,
+      submit: "Create vault & import",
+    };
+  }
+  return {
+    description: "Choose a password for the restored vault. You'll get a new recovery key for it.",
+    chipTitle: `${count} record(s) ready to restore`,
+    chipDetail: opened.encrypted ? fileName : "Plain JSON export · not encrypted",
+    submit: "Restore vault",
+  };
+}
+
 function VaultStep({
   visible,
   opened,
@@ -399,19 +470,11 @@ function VaultStep({
     defaultValues: NEW_VAULT_DEFAULTS,
   });
 
-  const foreign = opened.kind === "foreign" ? opened.foreign : undefined;
-  const count = recordCount(opened);
+  const copy = vaultStepCopy(opened, fileName);
 
   return (
     <div hidden={!visible} className="flex flex-col gap-6">
-      <AuthCardHeader
-        title="Set up the vault"
-        description={
-          foreign
-            ? `Choose a password for the new vault. Everything from ${IMPORT_SOURCE_LABELS[foreign.source]} goes into it, and you'll get a recovery key for it.`
-            : "Choose a password for the restored vault. You'll get a new recovery key for it."
-        }
-      />
+      <AuthCardHeader title="Set up the vault" description={copy.description} />
       <CardContent>
         <form onSubmit={handleSubmit(onSubmit)}>
           <FormLock locked={loading}>
@@ -419,18 +482,8 @@ function VaultStep({
               <AuthChip
                 icon={<CheckIcon />}
                 tone="success"
-                title={
-                  foreign
-                    ? `${count} item(s) ready to import`
-                    : `${count} record(s) ready to restore`
-                }
-                detail={
-                  opened.kind === "foreign"
-                    ? `${IMPORT_SOURCE_LABELS[opened.foreign.source]} ${opened.foreign.fileEncrypted ? "database" : "export"} · ${fileName}`
-                    : opened.encrypted
-                      ? fileName
-                      : "Plain JSON export · not encrypted"
-                }
+                title={copy.chipTitle}
+                detail={copy.chipDetail}
                 onChange={onChangeFile}
                 disabled={loading}
               />
@@ -444,7 +497,7 @@ function VaultStep({
               <NewVaultFields control={control} setValue={setValue} />
               {error}
               <Button type="submit" size="lg" className="w-full" disabled={loading}>
-                {foreign ? "Create vault & import" : "Restore vault"}
+                {copy.submit}
                 {loading ? (
                   <Spinner data-icon="inline-end" />
                 ) : (

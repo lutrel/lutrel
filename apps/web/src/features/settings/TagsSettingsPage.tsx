@@ -54,6 +54,27 @@ function TagLabel({ tag }: { tag: TagCount }) {
 
 type Editing = { kind: "rename" | "delete"; tag: TagCount };
 
+type TagActions = ReturnType<typeof useTagActions>;
+
+/** Rename and remove: icon buttons on desktop, the phone's sheet. */
+const tagActions = (tag: TagCount, edit: (editing: Editing) => void): SettingsAction[] => [
+  {
+    key: "rename",
+    label: "Rename",
+    ariaLabel: `Rename ${tag.tag}`,
+    icon: PencilIcon,
+    run: () => edit({ kind: "rename", tag }),
+  },
+  {
+    key: "delete",
+    label: "Remove from every item",
+    ariaLabel: `Remove ${tag.tag}`,
+    icon: TrashIcon,
+    destructive: true,
+    run: () => edit({ kind: "delete", tag }),
+  },
+];
+
 /**
  * Every tag in use, filtered and sorted: rename one (onto another merges them)
  * or remove it from every item. The header stays while the list scrolls under it.
@@ -70,41 +91,9 @@ export default function TagsSettingsPage() {
     [tags, deferredQuery, sort],
   );
   const editDialog = useRetainedWhileClosing<Editing>();
-  const editing = editDialog.value;
   const sheet = useRetainedWhileClosing<TagCount>();
-  const sheetTag = sheet.value;
-
-  function edit(kind: Editing["kind"], tag: TagCount) {
-    editDialog.show({ kind, tag });
-  }
-
-  /** Rename and remove: icon buttons on desktop, the phone's sheet. */
-  const tagActions = (tag: TagCount): SettingsAction[] => [
-    {
-      key: "rename",
-      label: "Rename",
-      ariaLabel: `Rename ${tag.tag}`,
-      icon: PencilIcon,
-      run: () => edit("rename", tag),
-    },
-    {
-      key: "delete",
-      label: "Remove from every item",
-      ariaLabel: `Remove ${tag.tag}`,
-      icon: TrashIcon,
-      destructive: true,
-      run: () => edit("delete", tag),
-    },
-  ];
-
-  async function onDelete(tag: string) {
-    editDialog.setOpen(false);
-    try {
-      toast.success(tagEditSummary(`Removed “${tag}”`, await actions.deleteTag(tag)));
-    } catch {
-      toast.error(`“${tag}” couldn't be removed. Try again.`);
-    }
-  }
+  const actionsOf = (tag: TagCount) => tagActions(tag, editDialog.show);
+  const hasTags = tags.length > 0;
 
   return (
     <SettingsPage
@@ -114,9 +103,9 @@ export default function TagsSettingsPage() {
           ? "Rename or remove a tag on every item at once."
           : "Rename or remove a tag on every item at once. Add tags from an item."
       }
-      stickyHeader={tags.length > 0}
+      stickyHeader={hasTags}
       toolbar={
-        tags.length > 0 && (
+        hasTags && (
           <div className="flex items-center gap-3 max-sm:flex-col max-sm:items-stretch max-sm:gap-4">
             <SettingsSearchField
               label="Filter tags"
@@ -135,93 +124,129 @@ export default function TagsSettingsPage() {
         )
       }
     >
-      {tags.length === 0 ? (
+      {hasTags ? (
+        <TagList
+          shown={shown}
+          query={deferredQuery}
+          pending={actions.pending}
+          actionsOf={actionsOf}
+          onOpenSheet={sheet.show}
+        />
+      ) : (
         <p className="text-muted-foreground text-sm">
           No tags yet. Add tags to an item when you edit it, then filter the list by them.
         </p>
-      ) : shown.length === 0 ? (
-        <p className="text-muted-foreground text-sm">No tag matches “{deferredQuery.trim()}”.</p>
-      ) : (
-        <SettingsGroup label="All tags" list>
-          {shown.map((tag) => (
-            <li key={tag.tag}>
-              {isMobile ? (
-                <SettingsRowButton
-                  label={<TagLabel tag={tag} />}
-                  chevron
-                  disabled={actions.pending}
-                  onClick={() => sheet.show(tag)}
-                />
-              ) : (
-                <SettingsRow
-                  className="min-h-13 py-2 pr-3"
-                  label={<TagLabel tag={tag} />}
-                  control={tagActions(tag).map((action) => (
-                    <Button
-                      key={action.key}
-                      variant={action.destructive ? "ghost-destructive" : "ghost"}
-                      size="icon"
-                      disabled={actions.pending}
-                      aria-label={action.ariaLabel}
-                      title={action.label}
-                      onClick={action.run}
-                    >
-                      <action.icon />
-                    </Button>
-                  ))}
-                />
-              )}
-            </li>
-          ))}
-        </SettingsGroup>
       )}
 
-      {sheetTag && (
+      {sheet.value && (
         <SettingsActionsSheet
-          title={sheetTag.tag}
+          title={sheet.value.tag}
           summary={
-            <span className="text-muted-foreground text-sm">{itemCount(sheetTag.count)}</span>
+            <span className="text-muted-foreground text-sm">{itemCount(sheet.value.count)}</span>
           }
-          actions={[
-            {
-              key: "rename",
-              label: "Rename",
-              icon: PencilIcon,
-              run: () => edit("rename", sheetTag),
-            },
-            {
-              key: "delete",
-              label: "Remove from every item",
-              icon: TrashIcon,
-              destructive: true,
-              run: () => edit("delete", sheetTag),
-            },
-          ]}
+          actions={actionsOf(sheet.value)}
           open={sheet.open}
           onOpenChange={sheet.setOpen}
         />
       )}
-      {editing?.kind === "rename" && (
-        <RenameTagDialog
-          key={editing.tag.tag}
-          tag={editing.tag}
-          actions={actions}
-          open={editDialog.open}
-          onOpenChange={editDialog.setOpen}
-        />
-      )}
-      {editing?.kind === "delete" && (
-        <RemoveDialog
-          open={editDialog.open}
-          onOpenChange={editDialog.setOpen}
-          title={`Remove “${editing.tag.tag}”?`}
-          description={`It comes off ${itemCount(editing.tag.count)}, on every device. The items stay.`}
-          removeTitle="Remove tag"
-          onRemove={() => void onDelete(editing.tag.tag)}
-        />
-      )}
+      <TagEditDialogs dialog={editDialog} actions={actions} />
     </SettingsPage>
   );
+}
+
+function TagList({
+  shown,
+  query,
+  pending,
+  actionsOf,
+  onOpenSheet,
+}: {
+  shown: TagCount[];
+  query: string;
+  pending: boolean;
+  actionsOf: (tag: TagCount) => SettingsAction[];
+  onOpenSheet: (tag: TagCount) => void;
+}) {
+  const isMobile = useIsMobile();
+  if (shown.length === 0)
+    return <p className="text-muted-foreground text-sm">No tag matches “{query.trim()}”.</p>;
+
+  return (
+    <SettingsGroup label="All tags" list>
+      {shown.map((tag) => (
+        <li key={tag.tag}>
+          {isMobile ? (
+            <SettingsRowButton
+              label={<TagLabel tag={tag} />}
+              chevron
+              disabled={pending}
+              onClick={() => onOpenSheet(tag)}
+            />
+          ) : (
+            <SettingsRow
+              className="min-h-13 py-2 pr-3"
+              label={<TagLabel tag={tag} />}
+              control={actionsOf(tag).map((action) => (
+                <Button
+                  key={action.key}
+                  variant={action.destructive ? "ghost-destructive" : "ghost"}
+                  size="icon"
+                  disabled={pending}
+                  aria-label={action.ariaLabel}
+                  title={action.label}
+                  onClick={action.run}
+                >
+                  <action.icon />
+                </Button>
+              ))}
+            />
+          )}
+        </li>
+      ))}
+    </SettingsGroup>
+  );
+}
+
+function TagEditDialogs({
+  dialog,
+  actions,
+}: {
+  dialog: ReturnType<typeof useRetainedWhileClosing<Editing>>;
+  actions: TagActions;
+}) {
+  const editing = dialog.value;
+
+  async function onDelete(tag: string) {
+    dialog.setOpen(false);
+    try {
+      toast.success(tagEditSummary(`Removed “${tag}”`, await actions.deleteTag(tag)));
+    } catch {
+      toast.error(`“${tag}” couldn't be removed. Try again.`);
+    }
+  }
+
+  if (editing?.kind === "rename")
+    return (
+      <RenameTagDialog
+        key={editing.tag.tag}
+        tag={editing.tag}
+        actions={actions}
+        open={dialog.open}
+        onOpenChange={dialog.setOpen}
+      />
+    );
+  if (editing?.kind === "delete")
+    return (
+      <RemoveDialog
+        open={dialog.open}
+        onOpenChange={dialog.setOpen}
+        title={`Remove “${editing.tag.tag}”?`}
+        description={`It comes off ${itemCount(editing.tag.count)}, on every device. The items stay.`}
+        removeTitle="Remove tag"
+        onRemove={() => void onDelete(editing.tag.tag)}
+      />
+    );
+  return null;
 }
 
 type RenameTagDialogProps = {

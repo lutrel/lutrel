@@ -42,6 +42,35 @@ type RecordDetailProps = {
 const mapsLink = (lines: string[]) =>
   `https://www.openstreetmap.org/search?query=${encodeURIComponent(lines.join(", "))}`;
 
+const SITE_FIELDS: Partial<Record<DecryptedRecord["type"], string>> = {
+  api_key: "host",
+  passkey: "rpId",
+};
+
+/** The private key's download, or a site field's link out. */
+function fieldAction(record: DecryptedRecord, spec: DetailFieldSpec): ReactNode {
+  if (!spec.value) return undefined;
+  if (isRecordType(record, "ssh_key") && spec.key === "privateKey") {
+    const privateKey = spec.value;
+    return (
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        className="text-muted-foreground"
+        aria-label="Download private key"
+        onClick={() =>
+          downloadFile(sshPrivateKeyFileName(record.publicKey), privateKey, "text/plain")
+        }
+      >
+        <DownloadIcon />
+      </Button>
+    );
+  }
+  if (SITE_FIELDS[record.type] !== spec.key) return undefined;
+  const { text, href } = websiteLink(spec.value);
+  return href && <OpenLink href={href} label={`Open ${text}`} />;
+}
+
 /** A record at rest: its form's sections and pairs (`recordDetailLayout`), then version history. */
 export function RecordDetail({ record }: RecordDetailProps) {
   const layout = useMemo(() => recordDetailLayout(record), [record]);
@@ -50,32 +79,7 @@ export function RecordDetail({ record }: RecordDetailProps) {
   const TypeIcon = RECORD_TYPE_ICONS[record.type];
   const hasHealthLine = !!monitoredPassword(record);
 
-  const fieldActions = (spec: DetailFieldSpec): ReactNode => {
-    if (isRecordType(record, "ssh_key") && spec.key === "privateKey" && spec.value) {
-      const privateKey = spec.value;
-      return (
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className="text-muted-foreground"
-          aria-label="Download private key"
-          onClick={() =>
-            downloadFile(sshPrivateKeyFileName(record.publicKey), privateKey, "text/plain")
-          }
-        >
-          <DownloadIcon />
-        </Button>
-      );
-    }
-    const isSite =
-      (isRecordType(record, "api_key") && spec.key === "host") ||
-      (isRecordType(record, "passkey") && spec.key === "rpId");
-    if (isSite && spec.value) {
-      const { text, href } = websiteLink(spec.value);
-      return href && <OpenLink href={href} label={`Open ${text}`} />;
-    }
-    return undefined;
-  };
+  const fieldActions = (spec: DetailFieldSpec) => fieldAction(record, spec);
 
   const renderField = (spec: DetailFieldSpec) => (
     <FieldDisplay

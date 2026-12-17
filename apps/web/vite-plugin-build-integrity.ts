@@ -58,23 +58,27 @@ async function addSubresourceIntegrity(outDir: string, base: string, assetsDir: 
   const html = await readFile(indexPath, "utf8");
   const integrities = new Map<string, string>();
   for (const [tag, , url] of html.matchAll(ASSET_TAG)) {
-    // Not on a font preload: the stylesheet's request for the font has no integrity, and Chrome
-    // won't hand it a preload made with one (it downloads the font twice).
-    if (
-      url.startsWith(`${base}${assetsDir}/`) &&
-      !tag.includes(" integrity=") &&
-      !tag.includes('rel="preload"')
-    ) {
+    if (needsIntegrity(tag, url, `${base}${assetsDir}/`)) {
       integrities.set(url, sri(await readFile(path.join(outDir, url.slice(base.length)))));
     }
   }
   if (integrities.size === 0) throw new Error(`build-integrity: no assets found in ${INDEX_FILE}`);
+  await writeFile(indexPath, pinIntegrities(html, integrities));
+}
 
-  const pinned = html.replace(ASSET_TAG, (tag: string, _name: string, url: string) => {
+function needsIntegrity(tag: string, url: string, assetPrefix: string) {
+  // Not on a font preload: the stylesheet's request for the font has no integrity, and Chrome
+  // won't hand it a preload made with one (it downloads the font twice).
+  return (
+    url.startsWith(assetPrefix) && !tag.includes(" integrity=") && !tag.includes('rel="preload"')
+  );
+}
+
+function pinIntegrities(html: string, integrities: ReadonlyMap<string, string>) {
+  return html.replace(ASSET_TAG, (tag: string, _name: string, url: string) => {
     const integrity = integrities.get(url);
     return integrity ? tag.replace(/\s*\/?>$/, (end) => ` integrity="${integrity}"${end}`) : tag;
   });
-  await writeFile(indexPath, pinned);
 }
 
 async function writePrecacheManifest(outDir: string) {

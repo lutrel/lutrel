@@ -30,7 +30,16 @@ import { useScrollCollapse } from "@repo/ui/hooks/use-scroll-collapse";
 import { useStickyLabelFade } from "@repo/ui/hooks/use-sticky-label-fade";
 import { cn } from "@repo/ui/lib/utils";
 import { ChevronDownIcon, ChevronRightIcon, PlusIcon, StarIcon, UploadIcon } from "lucide-react";
-import { memo, useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  memo,
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { Link, useLocation, useRoute, useSearch } from "wouter";
 import { recordPaths } from "@/app/route-paths";
 import { ImportDialog } from "@/features/import";
@@ -256,72 +265,52 @@ function MobileListTitle({ title, count }: { title: string; count: number }) {
   );
 }
 
-export default function RecordList() {
-  // Loose match: a record stays "in view" (highlighted, arrow-navigable) while
-  // one of its sub-route sheets — edit, versions — is open.
-  const [_, params] = useRoute(recordPaths.detailAny);
-  const [isIndex] = useRoute(recordPaths.index);
+type ListedRecords = Pick<ReturnType<typeof useSortedRecords>, "sortedRecords" | "recordGroups">;
+
+/** Folded "By vault" groups still list theirs. */
+const isListed = (recordGroups: RecordGroup[], recordId: string) =>
+  recordGroups.some((group) => group.records.some((record) => record.recordId === recordId));
+
+/**
+ * ↑↓ move the highlight at once; the record opens once they settle (as in the search).
+ * Another way to a record (a click, a link) drops a pending ↑↓.
+ */
+function useArrowNavigation(
+  sortedRecords: DecryptedRecord[],
+  routeRecordId: string | undefined,
+  enabled: boolean,
+) {
   const [, navigate] = useLocation();
-  const { ready } = useGetRecords();
-  const {
-    searching,
-    searchPending,
-    vaultFilter,
-    categoryFilter,
-    tagFilters,
-    sortedRecords,
-    recordGroups,
-    hasGroupLabels,
-    noteOpened,
-    showVaultBadges,
-    toggleVaultFold,
-  } = useSortedRecords();
-  const { getVault } = useVaults();
-  const rowVault = (record: DecryptedRecord) =>
-    showVaultBadges ? getVault(record.vaultId) : undefined;
-  const isMobile = useIsMobile();
-  const panel = useSearchPanel(!isMobile);
-  const listboxId = useId();
-  const groupsId = useId();
   const recordRefs = useRef(new Map<string, HTMLAnchorElement>());
   const shouldFocusRef = useRef(false);
-  const listRef = useRef<HTMLDivElement>(null);
+  const [pendingId, setPendingId] = useState<string>();
+  const highlightedId = pendingId ?? routeRecordId;
 
   const registerRef = useCallback((id: string, el: HTMLAnchorElement | null) => {
     if (el) recordRefs.current.set(id, el);
     else recordRefs.current.delete(id);
   }, []);
 
-  // ↑↓ move the highlight at once; the record opens once they settle (as in the search).
-  const [pendingId, setPendingId] = useState<string>();
-  const highlightedId = pendingId ?? params?.recordId;
-
-  const navigateByOffset = useCallback(
-    (offset: number) => {
-      if (sortedRecords.length === 0) return;
-      const currentIndex = sortedRecords.findIndex((record) => record.recordId === highlightedId);
-      const nextIndex = Math.max(0, Math.min(sortedRecords.length - 1, currentIndex + offset));
-      const nextRecord = sortedRecords[nextIndex];
-      if (nextRecord) {
-        shouldFocusRef.current = true;
-        setPendingId(nextRecord.recordId);
-      }
-    },
-    [sortedRecords, highlightedId],
-  );
+  const navigateByOffset = (offset: number) => {
+    const currentIndex = sortedRecords.findIndex((record) => record.recordId === highlightedId);
+    const nextIndex = Math.max(0, Math.min(sortedRecords.length - 1, currentIndex + offset));
+    const nextRecord = sortedRecords[nextIndex];
+    if (nextRecord) {
+      shouldFocusRef.current = true;
+      setPendingId(nextRecord.recordId);
+    }
+  };
 
   useEffect(() => {
     if (!pendingId) return;
-    if (pendingId === params?.recordId) {
+    if (pendingId === routeRecordId) {
       setPendingId(undefined);
       return;
     }
     const timer = setTimeout(() => navigate(recordPaths.record(pendingId)), PREVIEW_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [pendingId, params?.recordId, navigate]);
+  }, [pendingId, routeRecordId, navigate]);
 
-  // Another way to a record (a click, a link) drops a pending ↑↓.
-  const routeRecordId = params?.recordId;
   const lastRouteRecordId = useRef(routeRecordId);
   if (lastRouteRecordId.current !== routeRecordId) {
     lastRouteRecordId.current = routeRecordId;
@@ -338,10 +327,33 @@ export default function RecordList() {
     }
   }, [highlightedId]);
 
-  // The list comes back when the search closes: bring the record it opened (or kept) into view.
+  useStepShortcuts(navigateByOffset, enabled && sortedRecords.length > 0);
+  return { highlightedId, registerRef, recordRefs };
+}
+
+function useStepShortcuts(step: (offset: number) => void, enabled: boolean) {
+  useShortcut(SHORTCUTS.nextRecord.key, () => step(1), {
+    description: SHORTCUTS.nextRecord.description,
+    enabled,
+    allowInInput: true,
+  });
+  useShortcut(SHORTCUTS.previousRecord.key, () => step(-1), {
+    description: SHORTCUTS.previousRecord.description,
+    enabled,
+    allowInInput: true,
+  });
+}
+
+/** The list comes back when the search closes: bring the record it opened (or kept) into view. */
+function useRevealAfterSearch(
+  searchOpen: boolean,
+  searchPending: boolean,
+  highlightedId: string | undefined,
+  recordRefs: RefObject<Map<string, HTMLAnchorElement>>,
+) {
   const searchWasOpen = useRef(false);
   useEffect(() => {
-    if (panel.open) {
+    if (searchOpen) {
       searchWasOpen.current = true;
       return;
     }
@@ -349,66 +361,86 @@ export default function RecordList() {
     if (!searchWasOpen.current || searchPending) return;
     searchWasOpen.current = false;
     if (highlightedId) recordRefs.current.get(highlightedId)?.scrollIntoView({ block: "center" });
-  }, [panel.open, highlightedId, searchPending]);
+  }, [searchOpen, highlightedId, searchPending, recordRefs]);
+}
 
-  // A filter that leaves the open record out of the list opens its first record
-  // instead, or the empty page. Only on a filter change: a record opened from
-  // "Search all items" may sit outside the filters on purpose.
-  const filtersKey = [vaultFilter, categoryFilter, ...tagFilters].join("\u0000");
+/**
+ * A filter that leaves the open record out of the list opens its first record
+ * instead, or the empty page. Only on a filter change: a record opened from
+ * "Search all items" may sit outside the filters on purpose.
+ */
+function useFilterRedirect(
+  active: boolean,
+  filtersKey: string,
+  openId: string | undefined,
+  { recordGroups, sortedRecords }: ListedRecords,
+) {
+  const [, navigate] = useLocation();
   const checkedFiltersKey = useRef(filtersKey);
   useEffect(() => {
-    if (isMobile || !ready || panel.open || searching) return;
-    if (checkedFiltersKey.current === filtersKey) return;
+    if (!active || checkedFiltersKey.current === filtersKey) return;
     checkedFiltersKey.current = filtersKey;
-    const openId = params?.recordId;
-    // Folded "By vault" groups still list theirs.
-    const listed = recordGroups.some((group) =>
-      group.records.some((record) => record.recordId === openId),
-    );
-    if (!openId || listed) return;
+    if (!openId || isListed(recordGroups, openId)) return;
     const first = sortedRecords[0];
     navigate(first ? recordPaths.record(first.recordId) : recordPaths.index, { replace: true });
-  }, [
-    isMobile,
-    ready,
-    panel.open,
-    searching,
-    filtersKey,
-    params?.recordId,
-    recordGroups,
-    sortedRecords,
-    navigate,
-  ]);
+  }, [active, filtersKey, openId, recordGroups, sortedRecords, navigate]);
+}
+
+/**
+ * Auto-select the first record, but only at the index — gating on
+ * `!params?.recordId` alone would also fire on any unmatched sub-route and
+ * eject the user out of it.
+ * The search stays: a create sheet open on the index (`?new`) must not lose its URL when the
+ * record it is saving becomes the first one, or its discard guard reads that as a dismissal.
+ */
+function useSelectFirst(active: boolean, sortedRecords: DecryptedRecord[]) {
+  const [isIndex] = useRoute(recordPaths.index);
+  const [, navigate] = useLocation();
+  const search = useSearch();
+  useEffect(() => {
+    const first = sortedRecords[0];
+    if (!active || !isIndex || !first) return;
+    const suffix = search ? `?${search}` : "";
+    navigate(`${recordPaths.record(first.recordId)}${suffix}`, { replace: true });
+  }, [active, isIndex, sortedRecords, navigate, search]);
+}
+
+type Sorted = ReturnType<typeof useSortedRecords>;
+
+/** Keeps the list in step with the route: arrow keys, filter changes, the search closing. */
+function useListRouting(sorted: Sorted, searchOpen: boolean) {
+  // Loose match: a record stays "in view" (highlighted, arrow-navigable) while
+  // one of its sub-route sheets — edit, versions — is open.
+  const [, params] = useRoute(recordPaths.detailAny);
+  const routeRecordId = params?.recordId;
+  const { ready } = useGetRecords();
+  const isMobile = useIsMobile();
+  const { searching, searchPending, vaultFilter, categoryFilter, tagFilters, noteOpened } = sorted;
+  const desktopList = !isMobile && ready;
+
+  const nav = useArrowNavigation(sorted.sortedRecords, routeRecordId, ready && !searchOpen);
+  useRevealAfterSearch(searchOpen, searchPending, nav.highlightedId, nav.recordRefs);
+  const filtersKey = [vaultFilter, categoryFilter, ...tagFilters].join("\u0000");
+  useFilterRedirect(desktopList && !searchOpen && !searching, filtersKey, routeRecordId, sorted);
 
   // Search previews don't count as opened.
   useEffect(() => {
-    if (params?.recordId && !panel.open) noteOpened(params.recordId);
-  }, [params?.recordId, panel.open, noteOpened]);
+    if (routeRecordId && !searchOpen) noteOpened(routeRecordId);
+  }, [routeRecordId, searchOpen, noteOpened]);
 
-  useShortcut(SHORTCUTS.nextRecord.key, () => navigateByOffset(1), {
-    description: SHORTCUTS.nextRecord.description,
-    enabled: ready && sortedRecords.length > 0 && !panel.open,
-    allowInInput: true,
-  });
+  useSelectFirst(desktopList, sorted.sortedRecords);
+  return nav;
+}
 
-  useShortcut(SHORTCUTS.previousRecord.key, () => navigateByOffset(-1), {
-    description: SHORTCUTS.previousRecord.description,
-    enabled: ready && sortedRecords.length > 0 && !panel.open,
-    allowInInput: true,
-  });
-
-  // Auto-select the first record, but only at the index — gating on
-  // `!params?.recordId` alone would also fire on any unmatched sub-route and
-  // eject the user out of it.
-  // The search stays: a create sheet open on the index (`?new`) must not lose its URL when the
-  // record it is saving becomes the first one, or its discard guard reads that as a dismissal.
-  const search = useSearch();
-  useEffect(() => {
-    if (!isMobile && ready && isIndex && sortedRecords.length > 0) {
-      const suffix = search ? `?${search}` : "";
-      navigate(`${recordPaths.record(sortedRecords[0].recordId)}${suffix}`, { replace: true });
-    }
-  }, [isMobile, ready, isIndex, sortedRecords, navigate, search]);
+export default function RecordList() {
+  const { ready } = useGetRecords();
+  const sorted = useSortedRecords();
+  const isMobile = useIsMobile();
+  const panel = useSearchPanel(!isMobile);
+  const listboxId = useId();
+  const listRef = useRef<HTMLDivElement>(null);
+  const { highlightedId, registerRef } = useListRouting(sorted, panel.open);
+  const { recordGroups } = sorted;
 
   // Firefox has no scroll-driven animations; this fades the group labels instead.
   useStickyLabelFade(listRef, ready ? recordGroups : null);
@@ -437,8 +469,7 @@ export default function RecordList() {
 
   // Folded "By vault" groups still count: they are listed, only collapsed.
   const listedCount = recordGroups.reduce((count, group) => count + group.records.length, 0);
-  const noResults = searching && listedCount === 0;
-  const filtered = activeFilterCount(categoryFilter, tagFilters) > 0;
+  const filtered = activeFilterCount(sorted.categoryFilter, sorted.tagFilters) > 0;
 
   return (
     <div
@@ -450,91 +481,148 @@ export default function RecordList() {
     >
       {isMobile ? (
         <>
-          <MobileListTitle title={listHeading(categoryFilter, searching)} count={listedCount} />
+          <MobileListTitle
+            title={listHeading(sorted.categoryFilter, sorted.searching)}
+            count={listedCount}
+          />
           <ActiveFilterChips />
         </>
       ) : (
-        <div
-          className={cn(
-            "sticky-bar flex h-(--list-bar-h) flex-col px-3 pt-3",
-            hasGroupLabels && "[--sticky-bar-extend:var(--list-label-h)]",
-          )}
-        >
-          <RecordSearch panel={panel} listboxId={listboxId} />
-          <div className="flex min-h-0 flex-1 items-center justify-between gap-2 px-1.5">
-            <h2 className="flex min-w-0 items-baseline gap-1.5 font-bold font-display text-lg tracking-[-0.02em]">
-              <span className="truncate">{listHeading(categoryFilter, searching)}</span>
-              <span className="font-normal font-sans text-muted-foreground text-sm tabular-nums tracking-normal">
-                {listedCount}
-              </span>
-            </h2>
-            <RecordSortMenu />
-          </div>
-          {filtered && (
-            <div className="pb-2">
-              <ActiveFilterChips variant="desktop" />
-            </div>
-          )}
-        </div>
+        desktopListBar(
+          sorted,
+          listedCount,
+          filtered,
+          <RecordSearch panel={panel} listboxId={listboxId} />,
+        )
       )}
-      {noResults ? (
-        // Phones search in `MobileSearch`, which has its own "no results" state.
-        !isMobile && <p className="px-4 py-4 text-muted-foreground text-sm">No results</p>
-      ) : listedCount === 0 ? (
-        <div className="px-3 max-sm:px-4 max-sm:pt-4">
-          <EmptyRecordList
-            categoryFilter={categoryFilter}
-            tagFilters={tagFilters}
-            isMobile={isMobile}
-          />
-        </div>
-      ) : (
-        <div
-          className={cn("flex flex-col gap-1 max-sm:gap-0", hasGroupLabels && "-mt-2 max-sm:mt-0")}
-        >
-          {recordGroups.map((recordGroup) => (
-            <section key={recordGroup.vault?.vaultId ?? recordGroup.label ?? "all"}>
-              {/* No frost of its own: the bar's reaches exactly --list-label-h
-                  under it; sticky-label fades it out as the next group pushes it into
-                  the bar. Pushed up there it overlaps the bar's buttons, faded but
-                  still hit-testable — hence pointer-events-none (the vault header:
-                  sticky-label-interactive). */}
-              {recordGroup.vault ? (
-                <VaultGroupHeader
-                  group={recordGroup}
-                  vault={recordGroup.vault}
-                  controls={`${groupsId}-${recordGroup.vault.vaultId}`}
-                  onToggle={toggleVaultFold}
-                />
-              ) : (
-                recordGroup.label && (
-                  <h3 className="sticky-label pointer-events-none z-bar-label h-(--list-label-h) px-5 pt-3 pb-2 font-semibold text-[0.7rem] text-muted-foreground uppercase leading-4 tracking-[0.12em] max-sm:z-page-label max-sm:px-5 max-sm:pt-5 max-sm:pb-1.5 max-sm:text-xs max-sm:leading-4 max-sm:tracking-[0.08em]">
-                    {recordGroup.label}
-                  </h3>
-                )
-              )}
-              {/* One wrapper per group, so each group's first row drops its hairline. */}
-              <ItemGroup
-                id={recordGroup.vault && `${groupsId}-${recordGroup.vault.vaultId}`}
-                hidden={recordGroup.folded}
-                className="gap-1 px-3 max-sm:gap-0 max-sm:px-0"
-              >
-                {!recordGroup.folded &&
-                  recordGroup.records.map((record) => (
-                    <RecordRow
-                      key={record.recordId}
-                      record={record}
-                      active={!isMobile && record.recordId === highlightedId}
-                      isMobile={isMobile}
-                      vault={rowVault(record)}
-                      registerRef={registerRef}
-                    />
-                  ))}
-              </ItemGroup>
-            </section>
-          ))}
+      <ListBody
+        sorted={sorted}
+        listedCount={listedCount}
+        highlightedId={highlightedId}
+        registerRef={registerRef}
+      />
+    </div>
+  );
+}
+
+/**
+ * A plain call, not a component: the search field must stay at the same place in the tree as in
+ * the open search's bar, so opening the search keeps it mounted and focused.
+ */
+function desktopListBar(sorted: Sorted, listedCount: number, filtered: boolean, search: ReactNode) {
+  return (
+    <div
+      className={cn(
+        "sticky-bar flex h-(--list-bar-h) flex-col px-3 pt-3",
+        sorted.hasGroupLabels && "[--sticky-bar-extend:var(--list-label-h)]",
+      )}
+    >
+      {search}
+      <div className="flex min-h-0 flex-1 items-center justify-between gap-2 px-1.5">
+        <h2 className="flex min-w-0 items-baseline gap-1.5 font-bold font-display text-lg tracking-[-0.02em]">
+          <span className="truncate">{listHeading(sorted.categoryFilter, sorted.searching)}</span>
+          <span className="font-normal font-sans text-muted-foreground text-sm tabular-nums tracking-normal">
+            {listedCount}
+          </span>
+        </h2>
+        <RecordSortMenu />
+      </div>
+      {filtered && (
+        <div className="pb-2">
+          <ActiveFilterChips variant="desktop" />
         </div>
       )}
     </div>
+  );
+}
+
+type ListBodyProps = {
+  sorted: Sorted;
+  listedCount: number;
+  highlightedId: string | undefined;
+  registerRef: RecordRowProps["registerRef"];
+};
+
+function ListBody({ sorted, listedCount, highlightedId, registerRef }: ListBodyProps) {
+  const isMobile = useIsMobile();
+  const groupsId = useId();
+  const { getVault } = useVaults();
+  const { recordGroups, hasGroupLabels, showVaultBadges, toggleVaultFold } = sorted;
+  const rowVault = (record: DecryptedRecord) =>
+    showVaultBadges ? getVault(record.vaultId) : undefined;
+
+  // Phones search in `MobileSearch`, which has its own "no results" state.
+  if (sorted.searching && listedCount === 0) {
+    return !isMobile && <p className="px-4 py-4 text-muted-foreground text-sm">No results</p>;
+  }
+  if (listedCount === 0) {
+    return (
+      <div className="px-3 max-sm:px-4 max-sm:pt-4">
+        <EmptyRecordList
+          categoryFilter={sorted.categoryFilter}
+          tagFilters={sorted.tagFilters}
+          isMobile={isMobile}
+        />
+      </div>
+    );
+  }
+  return (
+    <div className={cn("flex flex-col gap-1 max-sm:gap-0", hasGroupLabels && "-mt-2 max-sm:mt-0")}>
+      {recordGroups.map((recordGroup) => {
+        const groupId = recordGroup.vault && `${groupsId}-${recordGroup.vault.vaultId}`;
+        return (
+          <section key={recordGroup.vault?.vaultId ?? recordGroup.label ?? "all"}>
+            <GroupLabel group={recordGroup} controls={groupId} onToggle={toggleVaultFold} />
+            {/* One wrapper per group, so each group's first row drops its hairline. */}
+            <ItemGroup
+              id={groupId}
+              hidden={recordGroup.folded}
+              className="gap-1 px-3 max-sm:gap-0 max-sm:px-0"
+            >
+              {!recordGroup.folded &&
+                recordGroup.records.map((record) => (
+                  <RecordRow
+                    key={record.recordId}
+                    record={record}
+                    active={!isMobile && record.recordId === highlightedId}
+                    isMobile={isMobile}
+                    vault={rowVault(record)}
+                    registerRef={registerRef}
+                  />
+                ))}
+            </ItemGroup>
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * No frost of its own: the bar's reaches exactly --list-label-h under it; sticky-label fades it
+ * out as the next group pushes it into the bar. Pushed up there it overlaps the bar's buttons,
+ * faded but still hit-testable — hence pointer-events-none (the vault header:
+ * sticky-label-interactive).
+ */
+function GroupLabel({
+  group,
+  controls,
+  onToggle,
+}: {
+  group: RecordGroup;
+  controls: string | undefined;
+  onToggle: (vaultId: string) => void;
+}) {
+  if (group.vault && controls) {
+    return (
+      <VaultGroupHeader group={group} vault={group.vault} controls={controls} onToggle={onToggle} />
+    );
+  }
+  return (
+    group.label && (
+      <h3 className="sticky-label pointer-events-none z-bar-label h-(--list-label-h) px-5 pt-3 pb-2 font-semibold text-[0.7rem] text-muted-foreground uppercase leading-4 tracking-[0.12em] max-sm:z-page-label max-sm:px-5 max-sm:pt-5 max-sm:pb-1.5 max-sm:text-xs max-sm:leading-4 max-sm:tracking-[0.08em]">
+        {group.label}
+      </h3>
+    )
   );
 }

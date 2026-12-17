@@ -15,6 +15,16 @@ const FOOTNOTE =
 const deviceIcon = (label: string) =>
   /\b(iOS|iPadOS|Android)\b/.test(label) ? SmartphoneIcon : MonitorIcon;
 
+type Sessions = ReturnType<typeof useSessions>;
+
+function sessionsStatus(online: boolean, { isPending, error }: Sessions) {
+  if (!online) return "Not connected";
+  if (isPending) return "Loading devices…";
+  return error ? "Could not load your devices" : "No signed-in devices";
+}
+
+const signOutFailed = () => toast.error("Could not sign the device out. Try again.");
+
 /**
  * The account's signed-in devices (linked profiles, `online` only): end one,
  * or all but this one. A signed-out device locks (like Sign out); its local
@@ -23,36 +33,13 @@ const deviceIcon = (label: string) =>
 export default function SessionsSettings() {
   const { mode } = useContext(SessionContext);
   const { profile } = useStore();
-  const { sessions, isPending, error, revoke, revokeOthers, pending } = useSessions();
+  const sessionsState = useSessions();
+  const { sessions, error, pending } = sessionsState;
   if (profile?.mode !== "linked") return null;
+  const online = mode === "online";
 
-  const others = sessions.filter((s) => !s.current);
-  const failed = () => toast.error("Could not sign the device out. Try again.");
-
-  if (mode !== "online" || sessions.length === 0)
-    return (
-      <SettingsGroup label="Signed-in devices" footnote={FOOTNOTE}>
-        <SettingsRow
-          label={
-            mode !== "online"
-              ? "Not connected"
-              : isPending
-                ? "Loading devices…"
-                : error
-                  ? "Could not load your devices"
-                  : "No signed-in devices"
-          }
-          hint={
-            mode !== "online"
-              ? "Connect to your account to see where you are signed in."
-              : undefined
-          }
-          control={
-            mode === "online" && isPending ? <Spinner aria-label="Loading devices" /> : undefined
-          }
-        />
-      </SettingsGroup>
-    );
+  if (!online || sessions.length === 0)
+    return <SessionsStatus online={online} sessions={sessionsState} />;
 
   return (
     <div className="flex flex-col gap-3">
@@ -66,46 +53,21 @@ export default function SessionsSettings() {
         }
         list
       >
-        {sessions.map((session) => {
-          const label = sessionLabel(session);
-          return (
-            <li key={session.id}>
-              <SettingsRow
-                icon={deviceIcon(label)}
-                label={label}
-                hint={sessionDetail(session)}
-                control={
-                  session.current ? (
-                    <StatusPill tone="success">This device</StatusPill>
-                  ) : (
-                    <RemoveDialog
-                      title="Sign this device out?"
-                      description={`${label} locks and needs the password to sign in again. Its unsynced changes stay on it.`}
-                      removeTitle="Sign out"
-                      onRemove={() => void revoke(session.id).catch(failed)}
-                    >
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        disabled={pending}
-                        aria-label={`Sign out ${label}`}
-                      >
-                        Sign out
-                      </Button>
-                    </RemoveDialog>
-                  )
-                }
-              />
-            </li>
-          );
-        })}
+        {sessions.map((session) => (
+          <SessionRow
+            key={session.id}
+            session={session}
+            pending={pending}
+            onRevoke={() => void sessionsState.revoke(session.id).catch(signOutFailed)}
+          />
+        ))}
       </SettingsGroup>
-      {others.length > 0 && (
+      {sessions.some((s) => !s.current) && (
         <RemoveDialog
           title="Sign out all other devices?"
           description="Every other device locks and needs the password to sign in again. This device stays signed in."
           removeTitle="Sign out others"
-          onRemove={() => void revokeOthers().catch(failed)}
+          onRemove={() => void sessionsState.revokeOthers().catch(signOutFailed)}
         >
           <Button variant="outline" disabled={pending} className="self-start max-sm:self-stretch">
             Sign out other devices
@@ -113,5 +75,57 @@ export default function SessionsSettings() {
         </RemoveDialog>
       )}
     </div>
+  );
+}
+
+/** Offline, loading, failed or empty: one row says which. */
+function SessionsStatus({ online, sessions }: { online: boolean; sessions: Sessions }) {
+  return (
+    <SettingsGroup label="Signed-in devices" footnote={FOOTNOTE}>
+      <SettingsRow
+        label={sessionsStatus(online, sessions)}
+        hint={online ? undefined : "Connect to your account to see where you are signed in."}
+        control={
+          online && sessions.isPending ? <Spinner aria-label="Loading devices" /> : undefined
+        }
+      />
+    </SettingsGroup>
+  );
+}
+
+function SessionRow({
+  session,
+  pending,
+  onRevoke,
+}: {
+  session: Sessions["sessions"][number];
+  pending: boolean;
+  onRevoke: () => void;
+}) {
+  const label = sessionLabel(session);
+  return (
+    <li>
+      <SettingsRow
+        icon={deviceIcon(label)}
+        label={label}
+        hint={sessionDetail(session)}
+        control={
+          session.current ? (
+            <StatusPill tone="success">This device</StatusPill>
+          ) : (
+            <RemoveDialog
+              title="Sign this device out?"
+              description={`${label} locks and needs the password to sign in again. Its unsynced changes stay on it.`}
+              removeTitle="Sign out"
+              onRemove={onRevoke}
+            >
+              <Button variant="ghost" size="sm" disabled={pending} aria-label={`Sign out ${label}`}>
+                Sign out
+              </Button>
+            </RemoveDialog>
+          )
+        }
+      />
+    </li>
   );
 }

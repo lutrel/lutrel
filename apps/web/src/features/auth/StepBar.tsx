@@ -20,22 +20,7 @@ export default function StepBar({
   disabled: boolean;
 }) {
   const isMobile = useIsMobile();
-  const back = onBack && (
-    <Button
-      type="button"
-      variant={isMobile ? "ghost" : "outline"}
-      size={isMobile ? "sm" : "icon"}
-      className={
-        isMobile ? "-ml-2.5 h-12 text-muted-foreground text-sm" : "absolute top-0 -left-14"
-      }
-      aria-label="Back"
-      onClick={onBack}
-      disabled={disabled}
-    >
-      <ChevronLeftIcon data-icon={isMobile ? "inline-start" : undefined} />
-      {isMobile && "Back"}
-    </Button>
-  );
+  const back = onBack && <BackButton onBack={onBack} disabled={disabled} phone={isMobile} />;
 
   if (isMobile) {
     return (
@@ -55,6 +40,46 @@ export default function StepBar({
       )}
       {back && <div className="sticky top-18 z-10 -mb-6 h-0">{back}</div>}
     </>
+  );
+}
+
+function BackButton({
+  onBack,
+  disabled,
+  phone,
+}: {
+  onBack: () => void;
+  disabled: boolean;
+  phone: boolean;
+}) {
+  if (phone) {
+    return (
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="-ml-2.5 h-12 text-muted-foreground text-sm"
+        aria-label="Back"
+        onClick={onBack}
+        disabled={disabled}
+      >
+        <ChevronLeftIcon data-icon="inline-start" />
+        Back
+      </Button>
+    );
+  }
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="icon"
+      className="absolute top-0 -left-14"
+      aria-label="Back"
+      onClick={onBack}
+      disabled={disabled}
+    >
+      <ChevronLeftIcon />
+    </Button>
   );
 }
 

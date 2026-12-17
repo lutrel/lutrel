@@ -13,74 +13,80 @@ import { useContext } from "react";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./SettingsRow";
 
+type Activity = ReturnType<typeof useAccountActivity>;
+
+function activityStatus(online: boolean, { error, isPending }: Activity) {
+  if (!online) return "Not connected";
+  if (error) return "Could not load the activity";
+  return isPending ? "Loading activity…" : "No activity yet";
+}
+
+/** Older events on demand, and the error of the last page that failed. */
+function ActivityFootnote({ error, hasMore, loadMore, loadingMore }: Activity) {
+  if (!error && !hasMore) return null;
+  return (
+    <>
+      {error && <span className="text-destructive">Could not load more activity. </span>}
+      {hasMore && (
+        <Button
+          variant="link"
+          size="sm"
+          className="h-auto px-0"
+          disabled={loadingMore}
+          onClick={loadMore}
+        >
+          {loadingMore ? "Loading…" : "Show older activity"}
+        </Button>
+      )}
+    </>
+  );
+}
+
 /** The account's security activity (linked profiles, `online` only), newest first. */
 export default function ActivitySettings() {
   const { mode } = useContext(SessionContext);
   const { profile } = useStore();
-  const { events, isPending, error, hasMore, loadMore, loadingMore } = useAccountActivity();
+  const activity = useAccountActivity();
+  const { events } = activity;
   if (profile?.mode !== "linked") return null;
+  const online = mode === "online";
 
-  if (mode !== "online" || events.length === 0)
+  if (!online || events.length === 0)
     return (
       <SettingsGroup label="Account activity">
         <SettingsRow
-          label={
-            mode !== "online"
-              ? "Not connected"
-              : error
-                ? "Could not load the activity"
-                : isPending
-                  ? "Loading activity…"
-                  : "No activity yet"
-          }
-          hint={mode !== "online" ? "Connect to your account to see its activity." : undefined}
+          label={activityStatus(online, activity)}
+          hint={online ? undefined : "Connect to your account to see its activity."}
           control={
-            mode === "online" && isPending ? <Spinner aria-label="Loading activity" /> : undefined
+            online && activity.isPending ? <Spinner aria-label="Loading activity" /> : undefined
           }
         />
       </SettingsGroup>
     );
 
   return (
-    <SettingsGroup
-      label="Account activity"
-      list
-      footnote={
-        (error || hasMore) && (
-          <>
-            {error && <span className="text-destructive">Could not load more activity. </span>}
-            {hasMore && (
-              <Button
-                variant="link"
-                size="sm"
-                className="h-auto px-0"
-                disabled={loadingMore}
-                onClick={loadMore}
-              >
-                {loadingMore ? "Loading…" : "Show older activity"}
-              </Button>
-            )}
-          </>
-        )
-      }
-    >
-      {events.map((event) => {
-        const notable = isNotableAccountEvent(event);
-        return (
-          <li key={event.id}>
-            <SettingsRow
-              icon={notable ? TriangleAlertIcon : HistoryIcon}
-              iconTone={notable ? "warning" : "neutral"}
-              label={accountEventTitle(event)}
-              hint={
-                <span title={new Date(event.createdAt).toLocaleString()}>
-                  {accountEventDetail(event)}
-                </span>
-              }
-            />
-          </li>
-        );
-      })}
+    <SettingsGroup label="Account activity" list footnote={<ActivityFootnote {...activity} />}>
+      {events.map((event) => (
+        <ActivityRow key={event.id} event={event} />
+      ))}
     </SettingsGroup>
+  );
+}
+
+function ActivityRow({ event }: { event: Activity["events"][number] }) {
+  const notable = isNotableAccountEvent(event);
+  return (
+    <li>
+      <SettingsRow
+        icon={notable ? TriangleAlertIcon : HistoryIcon}
+        iconTone={notable ? "warning" : "neutral"}
+        label={accountEventTitle(event)}
+        hint={
+          <span title={new Date(event.createdAt).toLocaleString()}>
+            {accountEventDetail(event)}
+          </span>
+        }
+      />
+    </li>
   );
 }

@@ -114,6 +114,99 @@ export default function RecordForm<T extends RecordType>({
   return <RecordFormFields {...props} form={form} />;
 }
 
+type FieldRowsProps = {
+  specs: readonly FormFieldSpec[];
+  control: RecordFormInstance["control"];
+  setValue: RecordFormInstance["setValue"];
+  compact: boolean;
+  openGenerator?: boolean;
+};
+
+/** A phone row dissolves into the six-column grid on wider screens. */
+function FieldRows({ specs, ...fieldProps }: FieldRowsProps) {
+  const renderField = (spec: FormFieldSpec) => (
+    <div key={spec.key} className={cn("sm:col-span-6", spec.width && WIDTH_CLASSES[spec.width])}>
+      <RecordFormField spec={spec} {...fieldProps} />
+    </div>
+  );
+  return phoneRows(specs).map((row) =>
+    row.length === 1 ? (
+      renderField(row[0] as FormFieldSpec)
+    ) : (
+      <div
+        key={row.map((spec) => spec.key).join()}
+        className="grid gap-2 sm:contents"
+        style={{
+          gridTemplateColumns: row.map((spec) => `minmax(0, ${spec.phoneShare}fr)`).join(" "),
+        }}
+      >
+        {row.map(renderField)}
+      </div>
+    ),
+  );
+}
+
+function NoteField({ control, tall }: { control: RecordFormInstance["control"]; tall: boolean }) {
+  return (
+    <ControlledCodeBlock
+      control={control}
+      name="note"
+      label="Note"
+      hideLabel
+      placeholder="Add a note…"
+      autoComplete="off"
+      size={tall ? "tall" : "default"}
+      summary={noteSummary}
+    />
+  );
+}
+
+/** The target vault, where a create offers it, shares the tags' row. */
+function TitleAndTags({
+  control,
+  vaultField,
+}: {
+  control: RecordFormInstance["control"];
+  vaultField: ReactNode;
+}) {
+  return (
+    <>
+      <ControlledBoxedInput
+        control={control}
+        name="title"
+        label="Title"
+        autoComplete="off"
+        className="sm:col-span-6"
+      />
+      {vaultField && <div className="sm:col-span-3">{vaultField}</div>}
+      <RecordTagsField
+        control={control}
+        className={vaultField ? "sm:col-span-3" : "sm:col-span-6"}
+      />
+    </>
+  );
+}
+
+/** Websites beside the extra fields, or the extra fields alone where the type has them. */
+function ListFields({
+  layout,
+  control,
+  setValue,
+}: {
+  layout: (typeof RECORD_FORM_LAYOUT)[RecordType];
+  control: RecordFormInstance["control"];
+  setValue: RecordFormInstance["setValue"];
+}) {
+  if (layout.websites)
+    return (
+      <div className="grid items-start gap-8 sm:grid-cols-2 sm:gap-x-10">
+        <WebsiteFormFields control={control} setValue={setValue} />
+        <ExtraFormFields control={control} setValue={setValue} />
+      </div>
+    );
+  return !layout.fixedFields && <ExtraFormFields control={control} setValue={setValue} wide />;
+}
+
 /** The create / edit form of every type on a held `form`; `RECORD_FORM_LAYOUT` places the common parts. */
 export function RecordFormFields<T extends RecordType>({
   type,
@@ -135,39 +228,11 @@ export function RecordFormFields<T extends RecordType>({
   const sections = [...new Set(fields.flatMap((spec) => (spec.section ? [spec.section] : [])))];
   const TypeIcon: LucideIcon = RECORD_TYPE_ICONS[type];
 
+  const fieldProps = { control, setValue, compact: isMobile, openGenerator };
+
   useImperativeHandle(ref, () => ({
     triggerSubmit: () => formRef.current?.requestSubmit(),
   }));
-
-  const renderField = (spec: FormFieldSpec) => (
-    <div key={spec.key} className={cn("sm:col-span-6", spec.width && WIDTH_CLASSES[spec.width])}>
-      <RecordFormField
-        spec={spec}
-        control={control}
-        setValue={setValue}
-        compact={isMobile}
-        openGenerator={openGenerator}
-      />
-    </div>
-  );
-
-  // A phone row dissolves into the six-column grid on wider screens.
-  const renderFields = (specs: readonly FormFieldSpec[]) =>
-    phoneRows(specs).map((row) =>
-      row.length === 1 ? (
-        renderField(row[0] as FormFieldSpec)
-      ) : (
-        <div
-          key={row.map((spec) => spec.key).join()}
-          className="grid gap-2 sm:contents"
-          style={{
-            gridTemplateColumns: row.map((spec) => `minmax(0, ${spec.phoneShare}fr)`).join(" "),
-          }}
-        >
-          {row.map(renderField)}
-        </div>
-      ),
-    );
 
   const sshKeyActions = layout.actions === "sshKey" && (
     <SshKeyActions
@@ -177,18 +242,7 @@ export function RecordFormFields<T extends RecordType>({
     />
   );
 
-  const noteField = (
-    <ControlledCodeBlock
-      control={control}
-      name="note"
-      label="Note"
-      hideLabel
-      placeholder="Add a note…"
-      autoComplete="off"
-      size={layout.noteFirst ? "tall" : "default"}
-      summary={noteSummary}
-    />
-  );
+  const noteField = <NoteField control={control} tall={!!layout.noteFirst} />;
 
   return (
     <form
@@ -206,21 +260,10 @@ export function RecordFormFields<T extends RecordType>({
             actions={!isMobile && sshKeyActions}
           >
             <div className={gridClassName}>
-              <ControlledBoxedInput
-                control={control}
-                name="title"
-                label="Title"
-                autoComplete="off"
-                className="sm:col-span-6"
-              />
-              {vaultField && <div className="sm:col-span-3">{vaultField}</div>}
-              <RecordTagsField
-                control={control}
-                className={vaultField ? "sm:col-span-3" : "sm:col-span-6"}
-              />
+              <TitleAndTags control={control} vaultField={vaultField} />
               {layout.noteFirst && <div className="sm:col-span-6">{noteField}</div>}
               {isMobile && sshKeyActions}
-              {renderFields(fields.filter((spec) => !spec.section))}
+              <FieldRows specs={fields.filter((spec) => !spec.section)} {...fieldProps} />
             </div>
           </DetailSection>
 
@@ -231,19 +274,15 @@ export function RecordFormFields<T extends RecordType>({
               icon={SECTION_ICONS[section]}
             >
               <div className={gridClassName}>
-                {renderFields(fields.filter((spec) => spec.section === section))}
+                <FieldRows
+                  specs={fields.filter((spec) => spec.section === section)}
+                  {...fieldProps}
+                />
               </div>
             </DetailSection>
           ))}
 
-          {layout.websites ? (
-            <div className="grid items-start gap-8 sm:grid-cols-2 sm:gap-x-10">
-              <WebsiteFormFields control={control} setValue={setValue} />
-              <ExtraFormFields control={control} setValue={setValue} />
-            </div>
-          ) : (
-            !layout.fixedFields && <ExtraFormFields control={control} setValue={setValue} wide />
-          )}
+          <ListFields layout={layout} control={control} setValue={setValue} />
 
           {!layout.noteFirst && (
             <DetailSection title="Note" icon={<FileTextIcon />}>

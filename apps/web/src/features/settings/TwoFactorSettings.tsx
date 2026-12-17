@@ -108,6 +108,17 @@ function RegenerateBackupCodesDialog({ children }: { children: ReactElement }) {
   );
 }
 
+type TwoFactorStatus = ReturnType<typeof useTwoFactor>["status"];
+
+function twoFactorHint(blocked: boolean, status: TwoFactorStatus) {
+  if (blocked) return "Two-factor settings need a connection to the server.";
+  if (!status) return "Checking your account…";
+  if (!status.enabled)
+    return "Ask for a code from an authenticator app when you sign in. Unlocking this device stays password-only.";
+  const left = status.backupCodesLeft ?? 0;
+  return `Signing in asks for a code from your authenticator app. ${left === 1 ? "1 backup code" : `${left} backup codes`} left.`;
+}
+
 /**
  * Two-factor for the account's server login (TOTP + backup codes), opt-in: a
  * row of the account's sign-in group. Online accounts only; it guards the
@@ -117,11 +128,8 @@ export default function TwoFactorSettings() {
   const { profile } = useStore();
   const { status, blocked } = useTwoFactor();
   const [enabling, setEnabling] = useState(false);
-  const size = useSettingsButtonSize();
   if (profile?.mode !== "linked") return null;
-
   const enabled = status?.enabled === true;
-  const left = status?.backupCodesLeft ?? 0;
 
   return (
     <>
@@ -132,42 +140,53 @@ export default function TwoFactorSettings() {
           status &&
           (enabled ? { label: "On", tone: "success" } : { label: "Off", tone: "destructive" })
         }
-        hint={
-          blocked
-            ? "Two-factor settings need a connection to the server."
-            : !status
-              ? "Checking your account…"
-              : enabled
-                ? `Signing in asks for a code from your authenticator app. ${left === 1 ? "1 backup code" : `${left} backup codes`} left.`
-                : "Ask for a code from an authenticator app when you sign in. Unlocking this device stays password-only."
-        }
+        hint={twoFactorHint(blocked, status)}
         stackOnPhone={enabled}
         control={
-          enabled ? (
-            <>
-              <RegenerateBackupCodesDialog>
-                <Button variant="outline" size={size} disabled={blocked}>
-                  New backup codes
-                </Button>
-              </RegenerateBackupCodesDialog>
-              <DisableTwoFactorDialog>
-                <Button variant="outline" size={size} disabled={blocked}>
-                  Turn off
-                </Button>
-              </DisableTwoFactorDialog>
-            </>
-          ) : (
-            <Button
-              size={size}
-              disabled={blocked || status === undefined}
-              onClick={() => setEnabling(true)}
-            >
-              Turn on
-            </Button>
-          )
+          <TwoFactorControls
+            enabled={enabled}
+            disabled={blocked}
+            loading={status === undefined}
+            onEnable={() => setEnabling(true)}
+          />
         }
       />
       <EnableTwoFactorDialog open={enabling} onOpenChange={setEnabling} />
+    </>
+  );
+}
+
+function TwoFactorControls({
+  enabled,
+  disabled,
+  loading,
+  onEnable,
+}: {
+  enabled: boolean;
+  disabled: boolean;
+  loading: boolean;
+  onEnable: () => void;
+}) {
+  const size = useSettingsButtonSize();
+  if (!enabled) {
+    return (
+      <Button size={size} disabled={disabled || loading} onClick={onEnable}>
+        Turn on
+      </Button>
+    );
+  }
+  return (
+    <>
+      <RegenerateBackupCodesDialog>
+        <Button variant="outline" size={size} disabled={disabled}>
+          New backup codes
+        </Button>
+      </RegenerateBackupCodesDialog>
+      <DisableTwoFactorDialog>
+        <Button variant="outline" size={size} disabled={disabled}>
+          Turn off
+        </Button>
+      </DisableTwoFactorDialog>
     </>
   );
 }

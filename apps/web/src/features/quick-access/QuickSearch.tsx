@@ -29,6 +29,16 @@ const MISSING: Record<Action, string> = {
   website: "This login has no website to open.",
 };
 
+function copiedValue(
+  action: Exclude<Action, "website">,
+  record: QuickLogin,
+  totp: { isInvalid: boolean; token?: string },
+) {
+  if (action === "password") return record.password;
+  if (action === "username") return record.username;
+  return totp.isInvalid ? undefined : totp.token;
+}
+
 /** Search over the logins: title and username only, a secret never renders. `onDone` closes the panel. */
 export function QuickSearch({ onDone }: { onDone: () => void }) {
   const { records, ready } = useRecordsContext();
@@ -46,28 +56,22 @@ export function QuickSearch({ onDone }: { onDone: () => void }) {
   const totp = useTotp(selected?.totp || undefined);
   const copy = useHandOffCopySecret();
 
+  async function openWebsite(record: QuickLogin) {
+    const url = getPrimaryWebsite(record)?.url;
+    if (!url) return setMessage(MISSING.website);
+    try {
+      await openUrl(url);
+      onDone();
+    } catch {
+      setMessage("The website couldn't be opened.");
+    }
+  }
+
   async function run(action: Action, record: QuickLogin | undefined) {
     if (!record) return;
     setMessage(undefined);
-    if (action === "website") {
-      const url = getPrimaryWebsite(record)?.url;
-      if (!url) return setMessage(MISSING.website);
-      try {
-        await openUrl(url);
-        onDone();
-      } catch {
-        setMessage("The website couldn't be opened.");
-      }
-      return;
-    }
-    const value =
-      action === "password"
-        ? record.password
-        : action === "username"
-          ? record.username
-          : totp.isInvalid
-            ? undefined
-            : totp.token;
+    if (action === "website") return openWebsite(record);
+    const value = copiedValue(action, record, totp);
     if (!value) return setMessage(MISSING[action]);
     if (await copy(value)) onDone();
     else setMessage("Couldn't copy to the clipboard.");

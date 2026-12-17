@@ -6,7 +6,7 @@ import { TooltipProvider } from "@repo/ui/components/Tooltip";
 import { useIsMobile } from "@repo/ui/hooks/use-is-mobile";
 import { cn } from "@repo/ui/lib/utils";
 import { LockIcon } from "lucide-react";
-import { type ReactNode, useId, useState } from "react";
+import { type Dispatch, type ReactNode, type SetStateAction, useId, useState } from "react";
 import { useLocation } from "wouter";
 import { recordPaths } from "@/app/route-paths";
 import { AppShell, ShellPanel } from "@/components/AppShell";
@@ -68,8 +68,72 @@ function MainContent({ children, className }: { children: ReactNode; className?:
   );
 }
 
-export default function RecordLayout({ children }: RecordLayoutProps) {
+function useLayoutShortcuts(setHelpOpen: Dispatch<SetStateAction<boolean>>) {
   const [, navigate] = useLocation();
+  useShortcut(SHORTCUTS.createRecord.key, () => navigate(createSheetSearch()), {
+    description: SHORTCUTS.createRecord.description,
+  });
+  useShortcut(SHORTCUTS.showShortcuts.key, () => setHelpOpen((o) => !o), {
+    description: SHORTCUTS.showShortcuts.description,
+    allowInInput: false,
+  });
+}
+
+type SidebarCollapse = ReturnType<typeof useSidebarCollapsed>;
+
+/** Collapsed, the expand toggle moves from the header to the foot, above Lock. */
+function Sidebar({
+  id,
+  collapsed,
+  onCollapsedChange,
+  toggleRef,
+  onLock,
+}: {
+  id: string;
+  collapsed: boolean;
+  onCollapsedChange: SidebarCollapse[1];
+  toggleRef: SidebarCollapse[2];
+  onLock: () => void;
+}) {
+  return (
+    <ShellPanel
+      id={id}
+      surface="ground"
+      className="row-start-2"
+      viewportClassName={cn("flex flex-col gap-3 p-0.5", !collapsed && "pr-1.5")}
+    >
+      <TooltipProvider>
+        <SidebarHeader
+          collapsed={collapsed}
+          onCollapsedChange={onCollapsedChange}
+          controlsId={id}
+          toggleRef={toggleRef}
+        />
+        <CategorySidebar collapsed={collapsed} />
+        <SidebarTagsRow collapsed={collapsed} />
+        <div className={cn("mt-auto flex flex-col gap-2", collapsed && "items-center")}>
+          <SidebarFooter collapsed={collapsed} />
+          {collapsed && (
+            <>
+              {onCollapsedChange && (
+                <SidebarToggle
+                  ref={toggleRef}
+                  collapsed
+                  onCollapsedChange={onCollapsedChange}
+                  controlsId={id}
+                />
+              )}
+              <SidebarDivider collapsed />
+            </>
+          )}
+          <LockButton collapsed={collapsed} onLock={onLock} />
+        </div>
+      </TooltipProvider>
+    </ShellPanel>
+  );
+}
+
+export default function RecordLayout({ children }: RecordLayoutProps) {
   // Settings → Keyboard shortcuts asks for the list.
   const helpRequested = useOneShotParam(recordPaths.shortcutsParam);
   const [helpOpen, setHelpOpen] = useState(helpRequested);
@@ -79,14 +143,7 @@ export default function RecordLayout({ children }: RecordLayoutProps) {
   const [sidebarCollapsed, setSidebarCollapsed, toggleRef] = useSidebarCollapsed();
   const sidebarId = useId();
 
-  useShortcut(SHORTCUTS.createRecord.key, () => navigate(createSheetSearch()), {
-    description: SHORTCUTS.createRecord.description,
-  });
-
-  useShortcut(SHORTCUTS.showShortcuts.key, () => setHelpOpen((o) => !o), {
-    description: SHORTCUTS.showShortcuts.description,
-    allowInInput: false,
-  });
+  useLayoutShortcuts(setHelpOpen);
 
   // The siblings keep their place across the 640px breakpoint, so they don't remount.
   return (
@@ -104,42 +161,13 @@ export default function RecordLayout({ children }: RecordLayoutProps) {
               : "sm:grid-cols-[15rem_20rem_minmax(0,1fr)] xl:grid-cols-[15rem_24rem_minmax(0,1fr)]",
           )}
         >
-          <ShellPanel
+          <Sidebar
             id={sidebarId}
-            surface="ground"
-            className="row-start-2"
-            viewportClassName={cn("flex flex-col gap-3 p-0.5", !sidebarCollapsed && "pr-1.5")}
-          >
-            <TooltipProvider>
-              <SidebarHeader
-                collapsed={sidebarCollapsed}
-                onCollapsedChange={setSidebarCollapsed}
-                controlsId={sidebarId}
-                toggleRef={toggleRef}
-              />
-              <CategorySidebar collapsed={sidebarCollapsed} />
-              <SidebarTagsRow collapsed={sidebarCollapsed} />
-              <div
-                className={cn("mt-auto flex flex-col gap-2", sidebarCollapsed && "items-center")}
-              >
-                <SidebarFooter collapsed={sidebarCollapsed} />
-                {sidebarCollapsed && (
-                  <>
-                    {setSidebarCollapsed && (
-                      <SidebarToggle
-                        ref={toggleRef}
-                        collapsed
-                        onCollapsedChange={setSidebarCollapsed}
-                        controlsId={sidebarId}
-                      />
-                    )}
-                    <SidebarDivider collapsed />
-                  </>
-                )}
-                <LockButton collapsed={sidebarCollapsed} onLock={lockVault} />
-              </div>
-            </TooltipProvider>
-          </ShellPanel>
+            collapsed={sidebarCollapsed}
+            onCollapsedChange={setSidebarCollapsed}
+            toggleRef={toggleRef}
+            onLock={lockVault}
+          />
           <ShellPanel className="row-start-2" viewportClassName="scroll-pt-[10.25rem] scroll-pb-3">
             <RecordList />
           </ShellPanel>

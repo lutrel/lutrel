@@ -44,6 +44,7 @@ import PrivateWindowNote from "./PrivateWindowNote";
 import RecoveryKeyDialog from "./RecoveryKeyDialog";
 import StepBar from "./StepBar";
 import { useHoldUnlockRedirect } from "./unlock-redirect";
+import { useFormEdit } from "./use-form-edit";
 
 const emailSchema = z.object({ email: z.email() });
 type EmailValues = z.infer<typeof emailSchema>;
@@ -56,35 +57,22 @@ const SYNC_BENEFITS: { icon: LucideIcon; text: string }[] = [
   { icon: LockIcon, text: "The server never sees your password" },
 ];
 
-/** Create a vault: name + password, then optionally an account to sync it (`useCreateVault`). */
-export default function CreateVaultPage() {
-  const [, navigate] = useLocation();
+/** The steps and what they create: a local vault, or one with an account (`useCreateVault`). */
+function useCreateVaultFlow() {
   const [searchParams] = useSearchParams();
   const invite = searchParams.get("invite") ?? undefined;
   const { registrationEnabled } = useAppConfig();
-  const canSync = registrationEnabled || invite !== undefined;
-  const persistent = useStoragePersistent();
-
   const holdRedirect = useHoldUnlockRedirect();
-  const {
-    keepLocal: keepLocalVault,
-    createAccount: createAccountVault,
-    recoveryKeySaved,
-    created,
-    keyPending,
-    createError,
-    linkError,
-    clearLinkError,
-  } = useCreateVault({ onOpening: () => holdRedirect(true) });
-
+  const vaultCreation = useCreateVault({ onOpening: () => holdRedirect(true) });
+  const { keepLocal: keepLocalVault, createAccount: createAccountVault, created } = vaultCreation;
   const [step, setStep] = useState<Step>("vault");
-  const [visitedEmail, setVisitedEmail] = useState(false);
   const [vault, setVault] = useState<NewVaultValues>();
   const [loading, setLoading] = useState(false);
   const [shown, setShown] = useState<NewRecoveryKey>();
+  const canSync = registrationEnabled || invite !== undefined;
 
   // Closing the tab now would lose a created vault's only recovery key.
-  useWarnBeforeUnload(keyPending);
+  useWarnBeforeUnload(vaultCreation.keyPending);
 
   async function run(action: () => Promise<NewRecoveryKey | undefined>) {
     // This vault's only copy may live in OPFS (ADR 0001 D12). Asked before the
@@ -98,8 +86,7 @@ export default function CreateVaultPage() {
     }
   }
 
-  const keepLocal = ({ password, name }: NewVaultValues) =>
-    run(() => keepLocalVault(password, name));
+  const keepLocal = () => vault && void run(() => keepLocalVault(vault.password, vault.name));
 
   const createAccount = ({ email }: EmailValues) =>
     run(async () => vault && createAccountVault(vault.password, vault.name, email, invite));
@@ -107,20 +94,41 @@ export default function CreateVaultPage() {
   const onVaultSubmit = (values: NewVaultValues) => {
     setVault(values);
     if (canSync) setStep("sync");
-    else void keepLocal(values);
+    else void run(() => keepLocalVault(values.password, values.name));
   };
 
-  const home = useAuthHome();
-  const back = {
-    vault: () => navigate(home),
-    sync: created ? undefined : () => setStep("vault"),
-    email: () => {
-      clearLinkError();
-      setStep("sync");
-    },
-  }[step];
+  const onKeyStored = () => {
+    if (!shown) return;
+    setShown(undefined);
+    setVault(undefined);
+    // Either leaves the auth routes, unless the vault doesn't open.
+    void vaultCreation.recoveryKeySaved(shown);
+    holdRedirect(false);
+  };
 
-  const privateWindow = persistent === false;
+  return {
+    ...vaultCreation,
+    step,
+    setStep,
+    canSync,
+    vault,
+    loading,
+    shown,
+    keepLocal,
+    createAccount,
+    onVaultSubmit,
+    onKeyStored,
+  };
+}
+
+type CreateFlow = ReturnType<typeof useCreateVaultFlow>;
+
+/** Create a vault: name + password, then optionally an account to sync it (`useCreateVault`). */
+export default function CreateVaultPage() {
+  const flow = useCreateVaultFlow();
+  const [visitedEmail, setVisitedEmail] = useState(false);
+  const privateWindow = useStoragePersistent() === false;
+  const { step, canSync, createError } = flow;
   const createFailure = createError && <CreateErrorBox error={createError} />;
 
   return (
@@ -130,121 +138,149 @@ export default function CreateVaultPage() {
         description="Create a Lutrel vault. Encrypted on your device; sync it across devices whenever you want."
         canonicalPath={authPaths.create}
       />
-      <RecoveryKeyDialog
-        recoveryKey={shown?.recoveryKey ?? null}
-        email={shown?.email}
-        name={vault?.name || undefined}
-        onDone={() => {
-          if (!shown) return;
-          setShown(undefined);
-          setVault(undefined);
-          // Either leaves the auth routes, unless the vault doesn't open.
-          void recoveryKeySaved(shown);
-          holdRedirect(false);
-        }}
-      />
+      <CreatedKeyDialog flow={flow} />
 
       <div className="flex w-full flex-col sm:col-span-full sm:mx-auto sm:max-w-sm">
         <Card variant="plain">
-          <StepBar
-            onBack={back}
-            step={canSync ? (step === "vault" ? 1 : 2) : undefined}
-            disabled={loading}
-          />
+          <CreateStepBar flow={flow} />
 
           <div hidden={step !== "vault"} className="flex flex-col gap-6">
             <VaultStep
-              onSubmit={onVaultSubmit}
-              loading={loading}
+              onSubmit={flow.onVaultSubmit}
+              loading={flow.loading}
               single={!canSync}
-              note={
-                !canSync &&
-                privateWindow && (
-                  <PrivateWindowNote>
-                    This browser can&apos;t keep your vault (private window?). It&apos;s lost when
-                    you reload or close the tab. Use a normal window to keep it.
-                  </PrivateWindowNote>
-                )
-              }
+              note={!canSync && privateWindow && <LocalPrivateWindowNote />}
               error={step === "vault" && createFailure}
             />
           </div>
 
           {step === "sync" && (
-            <>
-              <AuthCardHeader
-                title="Sync across devices?"
-                description="Create an account to keep this vault on your other devices too. Still end-to-end encrypted."
-              />
-              <CardContent className="flex flex-col gap-6">
-                {privateWindow ? (
-                  <PrivateWindowNote>
-                    <strong className="font-semibold">
-                      This browser can&apos;t keep your vault
-                    </strong>{" "}
-                    (private window?). It only survives a reload or closing the tab if you create an
-                    online account.
-                  </PrivateWindowNote>
-                ) : (
-                  <ul className="flex flex-col gap-3">
-                    {SYNC_BENEFITS.map(({ icon: Icon, text }) => (
-                      <li key={text} className="flex items-center gap-3 text-sm">
-                        <span
-                          aria-hidden
-                          className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary-text"
-                        >
-                          <Icon className="size-4" />
-                        </span>
-                        {text}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                {createFailure}
-                <div className="flex flex-col gap-3">
-                  <Button
-                    type="button"
-                    size="lg"
-                    className="w-full"
-                    disabled={loading}
-                    onClick={() => {
-                      setVisitedEmail(true);
-                      setStep("email");
-                    }}
-                  >
-                    Yes, sync this vault
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="lg"
-                    className="w-full"
-                    disabled={loading}
-                    onClick={() => vault && void keepLocal(vault)}
-                  >
-                    Not now
-                    {loading && <Spinner data-icon="inline-end" />}
-                  </Button>
-                </div>
-                <SyncLaterNote />
-              </CardContent>
-            </>
+            <SyncStep
+              flow={flow}
+              privateWindow={privateWindow}
+              error={createFailure}
+              onSync={() => {
+                setVisitedEmail(true);
+                flow.setStep("email");
+              }}
+            />
           )}
 
           {visitedEmail && (
             <EmailStep
               visible={step === "email"}
-              password={vault?.password ?? ""}
-              onSubmit={createAccount}
-              onKeepLocal={() => vault && void keepLocal(vault)}
-              loading={loading}
-              linkError={linkError}
-              onEdit={clearLinkError}
+              password={flow.vault?.password ?? ""}
+              onSubmit={flow.createAccount}
+              onKeepLocal={flow.keepLocal}
+              loading={flow.loading}
+              linkError={flow.linkError}
+              onEdit={flow.clearLinkError}
               error={createFailure}
             />
           )}
         </Card>
       </div>
+    </>
+  );
+}
+
+function CreatedKeyDialog({ flow }: { flow: CreateFlow }) {
+  return (
+    <RecoveryKeyDialog
+      recoveryKey={flow.shown?.recoveryKey ?? null}
+      email={flow.shown?.email}
+      name={flow.vault?.name || undefined}
+      onDone={flow.onKeyStored}
+    />
+  );
+}
+
+function LocalPrivateWindowNote() {
+  return (
+    <PrivateWindowNote>
+      This browser can&apos;t keep your vault (private window?). It&apos;s lost when you reload or
+      close the tab. Use a normal window to keep it.
+    </PrivateWindowNote>
+  );
+}
+
+function CreateStepBar({ flow }: { flow: CreateFlow }) {
+  const [, navigate] = useLocation();
+  const home = useAuthHome();
+  const { step, setStep } = flow;
+  const back = {
+    vault: () => navigate(home),
+    sync: flow.created ? undefined : () => setStep("vault"),
+    email: () => {
+      flow.clearLinkError();
+      setStep("sync");
+    },
+  }[step];
+  const stepNumber = step === "vault" ? 1 : 2;
+  return (
+    <StepBar onBack={back} step={flow.canSync ? stepNumber : undefined} disabled={flow.loading} />
+  );
+}
+
+function SyncStep({
+  flow,
+  privateWindow,
+  error,
+  onSync,
+}: {
+  flow: CreateFlow;
+  privateWindow: boolean;
+  error: ReactNode;
+  onSync: () => void;
+}) {
+  const { loading } = flow;
+  return (
+    <>
+      <AuthCardHeader
+        title="Sync across devices?"
+        description="Create an account to keep this vault on your other devices too. Still end-to-end encrypted."
+      />
+      <CardContent className="flex flex-col gap-6">
+        {privateWindow ? (
+          <PrivateWindowNote>
+            <strong className="font-semibold">This browser can&apos;t keep your vault</strong>{" "}
+            (private window?). It only survives a reload or closing the tab if you create an online
+            account.
+          </PrivateWindowNote>
+        ) : (
+          <ul className="flex flex-col gap-3">
+            {SYNC_BENEFITS.map(({ icon: Icon, text }) => (
+              <li key={text} className="flex items-center gap-3 text-sm">
+                <span
+                  aria-hidden
+                  className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary-text"
+                >
+                  <Icon className="size-4" />
+                </span>
+                {text}
+              </li>
+            ))}
+          </ul>
+        )}
+        {error}
+        <div className="flex flex-col gap-3">
+          <Button type="button" size="lg" className="w-full" disabled={loading} onClick={onSync}>
+            Yes, sync this vault
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="lg"
+            className="w-full"
+            disabled={loading}
+            onClick={flow.keepLocal}
+          >
+            Not now
+            {loading && <Spinner data-icon="inline-end" />}
+          </Button>
+        </div>
+        <SyncLaterNote />
+      </CardContent>
     </>
   );
 }
@@ -327,12 +363,7 @@ function EmailStep({
     if (visible) setFocus("email");
   }, [visible, setFocus]);
 
-  useEffect(() => {
-    const subscription = watch((_, { type }) => {
-      if (type === "change") onEdit();
-    });
-    return () => subscription.unsubscribe();
-  }, [watch, onEdit]);
+  useFormEdit(watch, onEdit);
 
   return (
     <div hidden={!visible} className="flex flex-col gap-6">
@@ -364,34 +395,10 @@ function EmailStep({
                   !linkError && <p className="text-muted-foreground text-xs">Stored encrypted.</p>
                 }
               />
-              {linkError && (
-                <FieldError variant="box">
-                  {linkError === "unreachable" ? (
-                    <span>
-                      <strong className="font-semibold">Couldn&apos;t reach the server.</strong> Try
-                      again, or keep the vault on this device for now.
-                    </span>
-                  ) : (
-                    LINK_ACCOUNT_ERROR_MESSAGES[linkError]
-                  )}
-                </FieldError>
-              )}
+              {linkError && <LinkErrorBox error={linkError} />}
               {error}
               <div className="flex flex-col gap-3">
-                <Button type="submit" size="lg" className="w-full" disabled={loading}>
-                  {linkError ? (
-                    <>
-                      <RefreshCwIcon data-icon="inline-start" />
-                      Try again
-                    </>
-                  ) : (
-                    <>
-                      Create account
-                      {!loading && <ArrowRightIcon data-icon="inline-end" />}
-                    </>
-                  )}
-                  {loading && <Spinner data-icon="inline-end" />}
-                </Button>
+                <CreateAccountButton retry={!!linkError} loading={loading} />
                 {linkError && (
                   <Button
                     type="button"
@@ -412,6 +419,40 @@ function EmailStep({
         </form>
       </CardContent>
     </div>
+  );
+}
+
+function LinkErrorBox({ error }: { error: LinkAccountError }) {
+  return (
+    <FieldError variant="box">
+      {error === "unreachable" ? (
+        <span>
+          <strong className="font-semibold">Couldn&apos;t reach the server.</strong> Try again, or
+          keep the vault on this device for now.
+        </span>
+      ) : (
+        LINK_ACCOUNT_ERROR_MESSAGES[error]
+      )}
+    </FieldError>
+  );
+}
+
+function CreateAccountButton({ retry, loading }: { retry: boolean; loading: boolean }) {
+  return (
+    <Button type="submit" size="lg" className="w-full" disabled={loading}>
+      {retry ? (
+        <>
+          <RefreshCwIcon data-icon="inline-start" />
+          Try again
+        </>
+      ) : (
+        <>
+          Create account
+          {!loading && <ArrowRightIcon data-icon="inline-end" />}
+        </>
+      )}
+      {loading && <Spinner data-icon="inline-end" />}
+    </Button>
   );
 }
 

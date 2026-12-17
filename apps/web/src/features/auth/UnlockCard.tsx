@@ -21,6 +21,7 @@ import SecondFactorStep, { type SecondFactor } from "./SecondFactorStep";
 import SignInError from "./SignInError";
 import StoredAccountRow from "./StoredAccountRow";
 import { SignedOutNote } from "./signed-out";
+import { useFormEdit } from "./use-form-edit";
 
 const unlockSchema = z.object({ password: passwordSchema });
 type UnlockFormValues = z.infer<typeof unlockSchema>;
@@ -60,8 +61,6 @@ export default function UnlockCard({
   removeDescription,
   onRemove,
 }: UnlockCardProps) {
-  const [passwordOpen, setPasswordOpen] = useState(!biometrics);
-  const [biometricFailed, setBiometricFailed] = useState(false);
   const challenged = secondFactor.request !== null;
 
   return (
@@ -87,64 +86,105 @@ export default function UnlockCard({
 
         {/* Hidden, not unmounted: the typed password stays for the unlock that follows. */}
         <div hidden={challenged} className="flex flex-col gap-4">
-          {biometrics && (
-            <BiometricUnlockButton
-              loading={loading}
-              setLoading={setLoading}
-              variant={passwordOpen ? "outline" : "default"}
-              onFailed={() => {
-                setBiometricFailed(true);
-                setPasswordOpen(true);
-              }}
-            >
-              {biometricFailed ? `Try ${biometricName()} again` : `Unlock with ${biometricName()}`}
-            </BiometricUnlockButton>
-          )}
-          {biometricFailed && (
-            <FieldError variant="box">
-              Biometric unlock didn&apos;t work. Use your password instead.
-            </FieldError>
-          )}
-          {passwordOpen ? (
-            <PasswordForm
-              email={email}
-              onSubmit={onSubmit}
-              error={error}
-              loading={loading}
-              onEdit={onEdit}
-            />
-          ) : (
-            <Button
-              type="button"
-              variant="outline"
-              size="lg"
-              className="w-full"
-              onClick={() => setPasswordOpen(true)}
-            >
-              <LockIcon data-icon="inline-start" />
-              Use password
-            </Button>
-          )}
+          <UnlockMethods
+            email={email}
+            biometrics={biometrics}
+            onSubmit={onSubmit}
+            error={error}
+            loading={loading}
+            setLoading={setLoading}
+            onEdit={onEdit}
+          />
         </div>
 
-        {!challenged && (
-          <RemoveDialog
-            title="Remove vault"
-            description={removeDescription}
-            removeTitle="Remove vault"
-            onRemove={onRemove}
-          >
-            <button
-              type="button"
-              className="mx-auto flex cursor-pointer items-center gap-1.5 text-muted-foreground text-xs hover:text-foreground"
-            >
-              <TrashIcon className="size-3.5" aria-hidden />
-              Remove vault from this device
-            </button>
-          </RemoveDialog>
-        )}
+        {!challenged && <RemoveVaultButton description={removeDescription} onRemove={onRemove} />}
       </CardContent>
     </Card>
+  );
+}
+
+/** Biometrics first where set up; the password once asked for or once biometrics failed. */
+function UnlockMethods({
+  email,
+  biometrics,
+  onSubmit,
+  error,
+  loading,
+  setLoading,
+  onEdit,
+}: Pick<
+  UnlockCardProps,
+  "email" | "biometrics" | "onSubmit" | "error" | "loading" | "setLoading" | "onEdit"
+>) {
+  const [passwordOpen, setPasswordOpen] = useState(!biometrics);
+  const [biometricFailed, setBiometricFailed] = useState(false);
+
+  return (
+    <>
+      {biometrics && (
+        <BiometricUnlockButton
+          loading={loading}
+          setLoading={setLoading}
+          variant={passwordOpen ? "outline" : "default"}
+          onFailed={() => {
+            setBiometricFailed(true);
+            setPasswordOpen(true);
+          }}
+        >
+          {biometricFailed ? `Try ${biometricName()} again` : `Unlock with ${biometricName()}`}
+        </BiometricUnlockButton>
+      )}
+      {biometricFailed && (
+        <FieldError variant="box">
+          Biometric unlock didn&apos;t work. Use your password instead.
+        </FieldError>
+      )}
+      {passwordOpen ? (
+        <PasswordForm
+          email={email}
+          onSubmit={onSubmit}
+          error={error}
+          loading={loading}
+          onEdit={onEdit}
+        />
+      ) : (
+        <Button
+          type="button"
+          variant="outline"
+          size="lg"
+          className="w-full"
+          onClick={() => setPasswordOpen(true)}
+        >
+          <LockIcon data-icon="inline-start" />
+          Use password
+        </Button>
+      )}
+    </>
+  );
+}
+
+function RemoveVaultButton({
+  description,
+  onRemove,
+}: {
+  description: string;
+  onRemove: () => void;
+}) {
+  return (
+    <RemoveDialog
+      title="Remove vault"
+      description={description}
+      removeTitle="Remove vault"
+      onRemove={onRemove}
+    >
+      <button
+        type="button"
+        className="mx-auto flex cursor-pointer items-center gap-1.5 text-muted-foreground text-xs hover:text-foreground"
+      >
+        <TrashIcon className="size-3.5" aria-hidden />
+        Remove vault from this device
+      </button>
+    </RemoveDialog>
   );
 }
 
@@ -171,12 +211,7 @@ export function PasswordForm({
 
   useEffect(() => setFocus("password"), [setFocus]);
 
-  useEffect(() => {
-    const subscription = watch((_, { type }) => {
-      if (type === "change") onEdit();
-    });
-    return () => subscription.unsubscribe();
-  }, [watch, onEdit]);
+  useFormEdit(watch, onEdit);
 
   return (
     <form onSubmit={handleSubmit(({ password }) => onSubmit(password))}>

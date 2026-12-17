@@ -37,6 +37,47 @@ type PasswordStrengthMeterProps = (
   className?: string;
 };
 
+const filledSegments = (strength: PasswordStrength | null) =>
+  strength ? LEVELS.indexOf(strength.level) + 1 : 0;
+
+function Segments({ filled, inline }: { filled: number; inline: boolean }) {
+  return (
+    <div className={cn("grid grid-cols-4", inline ? "w-16 gap-1" : "gap-1.5")} aria-hidden>
+      {LEVELS.map((level, i) => (
+        <span
+          key={level}
+          className={cn(
+            "h-1 rounded-full transition-colors",
+            i < filled ? SEGMENT_COLOR[level] : "bg-foreground/10",
+          )}
+        />
+      ))}
+    </div>
+  );
+}
+
+type MeterProps = { strength: PasswordStrength | null; aside?: ReactNode; className?: string };
+
+/** Short segments with the label beside them in one line, `aside` at its end. */
+function InlineMeter({ strength, aside, className }: MeterProps) {
+  return (
+    <div className={cn("flex items-center gap-2.5", className)}>
+      <Segments filled={filledSegments(strength)} inline />
+      <span
+        aria-live="polite"
+        className={cn(
+          "font-semibold",
+          strength ? LABEL_COLOR[strength.level] : "text-muted-foreground",
+        )}
+      >
+        <span className="sr-only">Strength: </span>
+        {strength ? strength.label : "Checking…"}
+      </span>
+      {aside && <span className="ml-auto text-muted-foreground">{aside}</span>}
+    </div>
+  );
+}
+
 /** Four fixed-color segments filling with the password's estimated strength. */
 export default function PasswordStrengthMeter({
   password,
@@ -51,43 +92,11 @@ export default function PasswordStrengthMeter({
     userInputs,
   );
   const strength = givenStrength === undefined ? ownStrength : givenStrength;
-  const filled = strength ? LEVELS.indexOf(strength.level) + 1 : 0;
-  const segments = (
-    <div className={cn("grid grid-cols-4", inline ? "w-16 gap-1" : "gap-1.5")} aria-hidden>
-      {LEVELS.map((level, i) => (
-        <span
-          key={level}
-          className={cn(
-            "h-1 rounded-full transition-colors",
-            i < filled ? SEGMENT_COLOR[level] : "bg-foreground/10",
-          )}
-        />
-      ))}
-    </div>
-  );
-
-  if (inline) {
-    return (
-      <div className={cn("flex items-center gap-2.5", className)}>
-        {segments}
-        <span
-          aria-live="polite"
-          className={cn(
-            "font-semibold",
-            strength ? LABEL_COLOR[strength.level] : "text-muted-foreground",
-          )}
-        >
-          <span className="sr-only">Strength: </span>
-          {strength ? strength.label : "Checking…"}
-        </span>
-        {aside && <span className="ml-auto text-muted-foreground">{aside}</span>}
-      </div>
-    );
-  }
+  if (inline) return <InlineMeter strength={strength} aside={aside} className={className} />;
 
   return (
     <div className={cn("flex flex-col gap-1.5", className)}>
-      {segments}
+      <Segments filled={filledSegments(strength)} inline={false} />
       <div className="flex justify-between gap-2 text-muted-foreground text-xs">
         <span aria-live="polite">
           {strength ? (
@@ -98,7 +107,7 @@ export default function PasswordStrengthMeter({
               </span>
             </>
           ) : (
-            " "
+            " "
           )}
         </span>
         {aside}

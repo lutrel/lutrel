@@ -85,7 +85,10 @@ function trackStack(type: string, path: string) {
     undoDelta = undefined;
     return;
   }
-  if (type !== "popstate") return;
+  if (type === "popstate") trackPop(undone, path);
+}
+
+function trackPop(undone: number | undefined, path: string) {
   // An undo knows its step; guessing from the path would misread it when the path repeats.
   if (undone !== undefined && undone > 0 && undone <= ahead.length) return stepForward(undone);
   if (undone !== undefined && undone < 0 && -undone < stack.length) {

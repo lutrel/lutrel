@@ -45,6 +45,24 @@ function ProfileCard({ name }: { name: string }) {
   );
 }
 
+const COPY = {
+  linked: {
+    description:
+      "How you sign in, and how to remove the vault from this device or delete the account.",
+    password: "Changing it signs out your other devices. Your recovery key stays the same.",
+    passwordPhone: "Signs out your other devices",
+    remove: "Deletes the local copy. Your account and synced items stay on the server.",
+    removePhone: "Your account and synced items stay",
+  },
+  local: {
+    description: "How this vault unlocks, and how to remove it from this device.",
+    password: "Unlocks this vault on this device. Your recovery key stays the same.",
+    passwordPhone: "Unlocks this vault",
+    remove: "Deletes this vault. It has no account, so no copy of it is kept anywhere else.",
+    removePhone: "No copy is kept anywhere else",
+  },
+};
+
 /**
  * The vault on this device and its account (ADR 0001 D2): how it signs in
  * (password D10, two-factor; a local vault can become an online account, D9),
@@ -55,10 +73,6 @@ export default function AccountSettingsPage() {
   const { mode } = useContext(SessionContext);
   const { profile, active } = useStore();
   const { removeFromDevice, removing } = useRemoveFromDevice();
-  const pendingChanges = usePendingChangeCount();
-  const { required: verifyRequired } = useEmailVerification();
-  const [verifyOpen, setVerifyOpen] = useState(false);
-  const buttonSize = useSettingsButtonSize();
 
   if (!mode || !profile) return null;
   const linked = profile.mode === "linked";
@@ -66,100 +80,109 @@ export default function AccountSettingsPage() {
   const name = active ? profileLabel(active.entry) : (profile.email ?? "Vault on this device");
 
   return (
-    <SettingsPage
-      title="Account"
-      description={
-        linked
-          ? "How you sign in, and how to remove the vault from this device or delete the account."
-          : "How this vault unlocks, and how to remove it from this device."
-      }
-    >
+    <SettingsPage title="Account" description={COPY[linked ? "linked" : "local"].description}>
       {demo && <DemoVaultNotice />}
       <ProfileCard name={name} />
+      {!demo && <SignInGroup linked={linked} disabled={removing} />}
+      <LeaveGroup linked={linked} removing={removing} onRemove={removeFromDevice} />
+    </SettingsPage>
+  );
+}
 
-      {!demo && (
-        <SettingsGroup label="Sign-in">
-          {verifyRequired && (
-            <SettingsRow
-              label="Email"
-              status={{ label: "Not verified", tone: "warning" }}
-              hint="Nothing syncs until you enter the code we sent you."
-              control={
-                <Button size={buttonSize} onClick={() => setVerifyOpen(true)}>
-                  Verify email
-                </Button>
-              }
-            />
-          )}
-          {!linked && (
-            <SettingsActionRow
-              label="Online account"
-              hint="Back this vault up and use it on other devices."
-              dialog={(trigger) => <CreateAccountDialog>{trigger}</CreateAccountDialog>}
-              buttonLabel="Create online account"
-              phoneValue="Create"
-              disabled={removing}
-            />
-          )}
-          <SettingsActionRow
-            label="Password"
-            hint={
-              linked
-                ? "Changing it signs out your other devices. Your recovery key stays the same."
-                : "Unlocks this vault on this device. Your recovery key stays the same."
+function SignInGroup({ linked, disabled }: { linked: boolean; disabled: boolean }) {
+  const { required: verifyRequired } = useEmailVerification();
+  const [verifyOpen, setVerifyOpen] = useState(false);
+  const buttonSize = useSettingsButtonSize();
+  const copy = COPY[linked ? "linked" : "local"];
+
+  return (
+    <>
+      <SettingsGroup label="Sign-in">
+        {verifyRequired && (
+          <SettingsRow
+            label="Email"
+            status={{ label: "Not verified", tone: "warning" }}
+            hint="Nothing syncs until you enter the code we sent you."
+            control={
+              <Button size={buttonSize} onClick={() => setVerifyOpen(true)}>
+                Verify email
+              </Button>
             }
-            phoneHint={linked ? "Signs out your other devices" : "Unlocks this vault"}
-            dialog={(trigger) => (
-              <ChangePasswordDialog linked={linked}>{trigger}</ChangePasswordDialog>
-            )}
-            buttonLabel="Change password"
-            phoneValue="Change"
-            disabled={removing}
           />
-          <TwoFactorSettings />
-        </SettingsGroup>
-      )}
-
-      <SettingsGroup label="Leave or delete" variant="danger">
+        )}
+        {!linked && (
+          <SettingsActionRow
+            label="Online account"
+            hint="Back this vault up and use it on other devices."
+            dialog={(trigger) => <CreateAccountDialog>{trigger}</CreateAccountDialog>}
+            buttonLabel="Create online account"
+            phoneValue="Create"
+            disabled={disabled}
+          />
+        )}
         <SettingsActionRow
-          label="Remove from this device"
-          hint={
-            linked
-              ? "Deletes the local copy. Your account and synced items stay on the server."
-              : "Deletes this vault. It has no account, so no copy of it is kept anywhere else."
-          }
-          phoneHint={
-            linked ? "Your account and synced items stay" : "No copy is kept anywhere else"
-          }
+          label="Password"
+          hint={copy.password}
+          phoneHint={copy.passwordPhone}
           dialog={(trigger) => (
-            <RemoveDialog
-              title="Remove vault from this device?"
-              description={removeVaultDescription(linked, pendingChanges)}
-              removeTitle="Remove vault"
-              onRemove={() => void removeFromDevice().then(reload)}
-            >
-              {trigger}
-            </RemoveDialog>
+            <ChangePasswordDialog linked={linked}>{trigger}</ChangePasswordDialog>
           )}
-          buttonLabel="Remove"
+          buttonLabel="Change password"
+          phoneValue="Change"
+          disabled={disabled}
+        />
+        <TwoFactorSettings />
+      </SettingsGroup>
+      {verifyRequired && <VerifyEmailDialog open={verifyOpen} onOpenChange={setVerifyOpen} />}
+    </>
+  );
+}
+
+function LeaveGroup({
+  linked,
+  removing,
+  onRemove,
+}: {
+  linked: boolean;
+  removing: boolean;
+  onRemove: () => Promise<unknown>;
+}) {
+  const pendingChanges = usePendingChangeCount();
+  const copy = COPY[linked ? "linked" : "local"];
+
+  return (
+    <SettingsGroup label="Leave or delete" variant="danger">
+      <SettingsActionRow
+        label="Remove from this device"
+        hint={copy.remove}
+        phoneHint={copy.removePhone}
+        dialog={(trigger) => (
+          <RemoveDialog
+            title="Remove vault from this device?"
+            description={removeVaultDescription(linked, pendingChanges)}
+            removeTitle="Remove vault"
+            onRemove={() => void onRemove().then(reload)}
+          >
+            {trigger}
+          </RemoveDialog>
+        )}
+        buttonLabel="Remove"
+        buttonVariant="destructive"
+        disabled={removing}
+      />
+      {linked && (
+        <SettingsActionRow
+          label="Delete account"
+          hint="Deletes your account and everything stored for it. This can't be undone."
+          phoneHint="Deletes everything. Can't be undone."
+          dialog={(trigger) => (
+            <DeleteAccountDialog onDeleted={reload}>{trigger}</DeleteAccountDialog>
+          )}
+          buttonLabel="Delete account"
           buttonVariant="destructive"
           disabled={removing}
         />
-        {linked && (
-          <SettingsActionRow
-            label="Delete account"
-            hint="Deletes your account and everything stored for it. This can't be undone."
-            phoneHint="Deletes everything. Can't be undone."
-            dialog={(trigger) => (
-              <DeleteAccountDialog onDeleted={reload}>{trigger}</DeleteAccountDialog>
-            )}
-            buttonLabel="Delete account"
-            buttonVariant="destructive"
-            disabled={removing}
-          />
-        )}
-      </SettingsGroup>
-      {verifyRequired && <VerifyEmailDialog open={verifyOpen} onOpenChange={setVerifyOpen} />}
-    </SettingsPage>
+      )}
+    </SettingsGroup>
   );
 }

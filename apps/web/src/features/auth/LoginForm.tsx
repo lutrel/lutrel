@@ -9,7 +9,6 @@ import { ControlledPasswordInput } from "@repo/ui/components/form/ControlledPass
 import { FormLock } from "@repo/ui/components/form/FormLock";
 import { Spinner } from "@repo/ui/components/Spinner";
 import { ArrowRightIcon, LockIcon, MailIcon } from "lucide-react";
-import { useEffect } from "react";
 import { useWatch } from "react-hook-form";
 import z from "zod";
 import { authPaths } from "@/app/route-paths";
@@ -17,6 +16,7 @@ import AuthTextLink from "./AuthTextLink";
 import PasswordNote from "./PasswordNote";
 import type { RecoverState } from "./recover-email";
 import SignInError from "./SignInError";
+import { useFormEdit } from "./use-form-edit";
 
 const userCredentialsSchema = z.object({
   email: z.email(),
@@ -43,13 +43,7 @@ export default function LoginForm({ onSubmit, error, retry, loading, onEdit }: L
   const email = useWatch({ control, name: "email" });
   const recoverState: RecoverState | undefined = email ? { email } : undefined;
 
-  useEffect(() => {
-    if (!onEdit) return;
-    const subscription = watch((_, { type }) => {
-      if (type === "change") onEdit();
-    });
-    return () => subscription.unsubscribe();
-  }, [watch, onEdit]);
+  useFormEdit(watch, onEdit);
 
   return (
     <form onSubmit={handleSubmit(onSubmit)}>

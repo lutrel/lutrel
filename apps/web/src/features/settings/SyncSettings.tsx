@@ -16,6 +16,7 @@ export default function SyncSettings() {
   const lastSynced = useLastSyncedLabel(status.lastSyncedAt);
   const size = useSettingsButtonSize();
   const linked = profile?.mode === "linked";
+  const lastSyncedNote = linked && lastSynced ? ` ${lastSynced}.` : "";
 
   return (
     <SettingsGroup label="Sync">
@@ -26,7 +27,7 @@ export default function SyncSettings() {
         hint={
           <output>
             {summary.detail}
-            {linked && lastSynced && ` ${lastSynced}.`}
+            {lastSyncedNote}
           </output>
         }
         control={
@@ -37,7 +38,24 @@ export default function SyncSettings() {
           ) : undefined
         }
       />
-      {linked && status.vaultsMissing.length > 0 && (
+      {linked && (
+        <RepairRows status={status} retryParked={retryParked} confirmVaultLoss={confirmVaultLoss} />
+      )}
+    </SettingsGroup>
+  );
+}
+
+type Summary = ReturnType<typeof useSyncSummary>;
+
+/** What a manual nudge can fix: vaults the server stopped listing, changes it refused. */
+function RepairRows({
+  status,
+  retryParked,
+  confirmVaultLoss,
+}: Pick<Summary, "status" | "retryParked" | "confirmVaultLoss">) {
+  return (
+    <>
+      {status.vaultsMissing.length > 0 && (
         <SettingsRow
           label="Missing vaults"
           hint="Removes them from this device. The server no longer lists them."
@@ -49,7 +67,7 @@ export default function SyncSettings() {
           }
         />
       )}
-      {linked && status.parked > 0 && (
+      {status.parked > 0 && (
         <SettingsRow
           label="Failed changes"
           hint="Tries to upload them again."
@@ -61,6 +79,6 @@ export default function SyncSettings() {
           }
         />
       )}
-    </SettingsGroup>
+    </>
   );
 }

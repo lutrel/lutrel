@@ -54,36 +54,48 @@ self.addEventListener("message", (event) => {
   if (event.data?.type === "SKIP_WAITING") void self.skipWaiting();
 });
 
+const PASS_THROUGH = ["/api", "/trpc"];
+
+/** A same-origin GET the app's own files may answer: never the API. */
+function isAppRequest(request) {
+  if (request.method !== "GET") return false;
+  const url = new URL(request.url);
+  return (
+    url.origin === self.location.origin && !PASS_THROUGH.some((p) => url.pathname.startsWith(p))
+  );
+}
+
+function cacheKey(request) {
+  // SPA navigation (deep links like /settings/security): the cached shell.
+  if (request.mode === "navigate") return INDEX_URL;
+  const url = new URL(request.url);
+  url.search = "";
+  return PRECACHED.has(url.href) ? url.href : undefined;
+}
+
 self.addEventListener("fetch", (event) => {
   const { request } = event;
-  if (request.method !== "GET") return;
-
-  const url = new URL(request.url);
-  if (url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith("/api") || url.pathname.startsWith("/trpc")) return;
-
-  // SPA navigation (deep links like /settings/security): the cached shell.
-  if (request.mode === "navigate") {
-    event.respondWith(fromCache(INDEX_URL).then((cached) => cached ?? fetch(request)));
-    return;
-  }
-
-  url.search = "";
-  if (!PRECACHED.has(url.href)) return;
-  event.respondWith(fromCache(url.href).then((cached) => cached ?? fetch(request)));
+  if (!isAppRequest(request)) return;
+  const key = cacheKey(request);
+  if (!key) return;
+  event.respondWith(fromCache(key).then((cached) => cached ?? fetch(request)));
 });
 
 // A content-hashed file never changes under its URL, so the copy the page just loaded (HTTP cache)
 // will do. One that fails its hash there (a poisoned cache) is fetched again from the network, so it
 // can't block every install for as long as it is cached.
 async function fetchChecked(url, integrity) {
-  if (new URL(url).pathname.startsWith("/assets/")) {
-    const cached = await fetch(new Request(url, { integrity })).catch(() => null);
-    if (cached?.ok) return cached;
-  }
+  const cached = await fromHttpCache(url, integrity);
+  if (cached) return cached;
   const response = await fetch(new Request(url, { cache: "reload", integrity }));
   if (!response.ok) throw new Error(`precache: ${url} answered ${response.status}`);
   return response;
+}
+
+async function fromHttpCache(url, integrity) {
+  if (!new URL(url).pathname.startsWith("/assets/")) return null;
+  const cached = await fetch(new Request(url, { integrity })).catch(() => null);
+  return cached?.ok ? cached : null;
 }
 
 function fromCache(url) {

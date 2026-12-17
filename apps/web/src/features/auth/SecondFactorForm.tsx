@@ -16,6 +16,27 @@ type SecondFactorFormProps = {
   onCancel: () => void;
 };
 
+const CODE_FIELDS = {
+  totp: {
+    label: "Authentication code",
+    autoComplete: "one-time-code",
+    inputMode: "numeric",
+    placeholder: "123456",
+    icon: <ShieldCheckIcon />,
+    switchTo: "Use a backup code",
+    retry: "Each code works once: if you just used it, wait for the next one.",
+  },
+  backup: {
+    label: "Backup code",
+    autoComplete: "off",
+    inputMode: "text",
+    placeholder: "xxxxx-xxxxx",
+    icon: <KeyRoundIcon />,
+    switchTo: "Use the app's code",
+    retry: "Each backup code works once.",
+  },
+} as const;
+
 /**
  * The second login step of an account with two-factor on: the code from the
  * authenticator app, or one of the backup codes.
@@ -23,6 +44,8 @@ type SecondFactorFormProps = {
 export default function SecondFactorForm({ request, onSubmit, onCancel }: SecondFactorFormProps) {
   const { invalid, verifying } = request;
   const [backup, setBackup] = useState(false);
+  const mode = backup ? "backup" : "totp";
+  const field = CODE_FIELDS[mode];
   const { handleSubmit, control, reset } = useForm<SecondFactorFormValues>({
     resolver: zodResolver(secondFactorFormSchema),
     defaultValues: { code: "" },
@@ -39,14 +62,14 @@ export default function SecondFactorForm({ request, onSubmit, onCancel }: Second
         <FieldGroup className="gap-5">
           <ControlledInput
             // A new field per mode: the browser's one-time-code autofill only on the TOTP one.
-            key={backup ? "backup" : "totp"}
+            key={mode}
             control={control}
             name="code"
-            label={backup ? "Backup code" : "Authentication code"}
-            autoComplete={backup ? "off" : "one-time-code"}
-            inputMode={backup ? "text" : "numeric"}
-            placeholder={backup ? "xxxxx-xxxxx" : "123456"}
-            leadingIcon={backup ? <KeyRoundIcon /> : <ShieldCheckIcon />}
+            label={field.label}
+            autoComplete={field.autoComplete}
+            inputMode={field.inputMode}
+            placeholder={field.placeholder}
+            leadingIcon={field.icon}
             labelAction={
               <button
                 type="button"
@@ -56,16 +79,13 @@ export default function SecondFactorForm({ request, onSubmit, onCancel }: Second
                   setBackup(!backup);
                 }}
               >
-                {backup ? "Use the app's code" : "Use a backup code"}
+                {field.switchTo}
               </button>
             }
           />
           {invalid && !verifying && (
             <FieldError variant="box">
-              <strong className="font-semibold">That code didn&apos;t work.</strong>{" "}
-              {backup
-                ? "Each backup code works once."
-                : "Each code works once: if you just used it, wait for the next one."}
+              <strong className="font-semibold">That code didn&apos;t work.</strong> {field.retry}
             </FieldError>
           )}
           <div className="grid grid-cols-2 gap-3">

@@ -8,7 +8,8 @@ import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./SettingsRow";
 
 /** Decorative: the row above says how much is used. */
-function UsageBar({ usage, quota }: { usage: number; quota: number }) {
+function UsageBar({ usage, quota }: { usage: number | null; quota: number | null }) {
+  if (usage === null || quota === null || quota <= 0) return null;
   const percent = Math.min(100, (usage / quota) * 100);
   return (
     <div
@@ -21,6 +22,28 @@ function UsageBar({ usage, quota }: { usage: number; quota: number }) {
       />
     </div>
   );
+}
+
+function usageLabel(loaded: boolean, usage: number | null) {
+  if (!loaded) return "Checking…";
+  return usage === null ? "Usage unknown" : `${formatBytes(usage)} used`;
+}
+
+function PersistencePill({ persisted }: { persisted: boolean | null }) {
+  if (persisted === null) return null;
+  return persisted ? (
+    <StatusPill tone="success">Persistent</StatusPill>
+  ) : (
+    <StatusPill tone="warning">Not persistent</StatusPill>
+  );
+}
+
+/** What eviction costs: an account keeps a copy; a local vault, demo or not, is gone. */
+function keepDataHint(linked: boolean, demo: boolean) {
+  if (linked)
+    return "Without this the browser may delete your vault when space runs low. Items already synced can be downloaded again.";
+  if (demo) return "Without this the browser may delete this demo vault when space runs low.";
+  return "This vault exists only in this browser: if the browser clears its storage when space runs low, it is gone for good. Create an online account to keep a copy.";
 }
 
 /**
@@ -39,32 +62,18 @@ export default function StorageSettings() {
     <SettingsGroup label="Storage on this device">
       <div>
         <SettingsRow
-          label={
-            !loaded ? "Checking…" : usage === null ? "Usage unknown" : `${formatBytes(usage)} used`
-          }
+          label={usageLabel(loaded, usage)}
           hint={
             quota === null ? undefined : `of ${formatBytes(quota)} the browser allows for this site`
           }
-          control={
-            persisted === true ? (
-              <StatusPill tone="success">Persistent</StatusPill>
-            ) : persisted === false ? (
-              <StatusPill tone="warning">Not persistent</StatusPill>
-            ) : undefined
-          }
+          control={<PersistencePill persisted={persisted} />}
         />
-        {usage !== null && quota !== null && quota > 0 && <UsageBar usage={usage} quota={quota} />}
+        <UsageBar usage={usage} quota={quota} />
       </div>
       {persisted === false && (
         <SettingsRow
           label="Keep data on this device"
-          hint={
-            linked
-              ? "Without this the browser may delete your vault when space runs low. Items already synced can be downloaded again."
-              : demo
-                ? "Without this the browser may delete this demo vault when space runs low."
-                : "This vault exists only in this browser: if the browser clears its storage when space runs low, it is gone for good. Create an online account to keep a copy."
-          }
+          hint={keepDataHint(linked, demo)}
           stackOnPhone
           control={
             <Button disabled={requesting} onClick={() => void request()}>

@@ -75,31 +75,55 @@ type Pending =
   | { kind: "verify"; member: MemberInfo }
   | { kind: "leave" };
 
-/**
- * Who is in a shared vault (ADR 0001 D7), with their key fingerprints. Owners
- * and managers invite people, change roles (never above their own) and remove
- * members, which rotates the vault's key; owners hand the vault over. Anyone
- * but the last owner can leave.
- */
-export function VaultMembersDialog({ vault, open, onOpenChange, onLeft }: VaultMembersDialogProps) {
-  const {
-    members,
-    isPending,
-    error: loadError,
-  } = useVaultMembers(open ? vault.vaultId : undefined);
+type Sharing = ReturnType<typeof useVaultSharing>;
+
+/** What a confirmed `Pending` runs, with its messages. */
+function confirmAction(confirm: Pending, vault: VaultInfo, sharing: Sharing) {
+  switch (confirm.kind) {
+    case "remove": {
+      const { member } = confirm;
+      return {
+        action: () => sharing.removeMember(vault.vaultId, member.userId),
+        fallback: "They couldn't be removed. Try again.",
+        success:
+          member.status === "pending"
+            ? `Invite for ${member.email} withdrawn`
+            : `${member.email} removed. The vault gets a new key.`,
+      };
+    }
+    case "verify": {
+      const { member } = confirm;
+      return {
+        action: () => sharing.verifyMember(vault.vaultId, member.userId, member.publicKey),
+        fallback: VERIFY_FAILED_MESSAGE,
+        success: `${member.email} verified`,
+      };
+    }
+    case "transfer": {
+      const { member } = confirm;
+      return {
+        action: () => sharing.transferOwnership(vault.vaultId, member.userId),
+        fallback: "The vault couldn't be handed over. Try again.",
+        success: `${member.email} now owns “${vault.name}”`,
+        byCode: { PRECONDITION_FAILED: TRANSFER_REFUSED_MESSAGE },
+      };
+    }
+    case "leave":
+      return {
+        action: () => sharing.leaveVault(vault.vaultId),
+        fallback: "You couldn't leave the vault. Try again.",
+        success: `You left “${vault.name}”`,
+        byCode: { PRECONDITION_FAILED: LAST_OWNER_MESSAGE },
+      };
+  }
+}
+
+/** Role changes and the confirmed actions, with the error the dialog shows. */
+function useMemberActions(vault: VaultInfo, onLeave: () => void) {
   const sharing = useVaultSharing();
-  const rotationPending = useRotationPending(vault.vaultId);
-  const { pending } = sharing;
   const [error, setError] = useState<string>();
-  const [inviteOpen, setInviteOpen] = useState(false);
   const [confirm, setConfirm] = useState<Pending>();
   const [confirmOpen, setConfirmOpen] = useState(false);
-
-  const {
-    manage: manages,
-    lastOwner,
-    verifyPrompt,
-  } = vaultMembersRules(vault, loadError ? undefined : members);
 
   function ask(next: Pending) {
     setError(undefined);
@@ -142,43 +166,49 @@ export function VaultMembersDialog({ vault, open, onOpenChange, onLeft }: VaultM
   async function confirmed() {
     if (!confirm) return;
     setConfirmOpen(false);
-    if (confirm.kind === "remove") {
-      const { member } = confirm;
-      await run(
-        () => sharing.removeMember(vault.vaultId, member.userId),
-        "They couldn't be removed. Try again.",
-        member.status === "pending"
-          ? `Invite for ${member.email} withdrawn`
-          : `${member.email} removed. The vault gets a new key.`,
-      );
-    } else if (confirm.kind === "verify") {
-      const { member } = confirm;
-      await run(
-        () => sharing.verifyMember(vault.vaultId, member.userId, member.publicKey),
-        VERIFY_FAILED_MESSAGE,
-        `${member.email} verified`,
-      );
-    } else if (confirm.kind === "transfer") {
-      const { member } = confirm;
-      await run(
-        () => sharing.transferOwnership(vault.vaultId, member.userId),
-        "The vault couldn't be handed over. Try again.",
-        `${member.email} now owns “${vault.name}”`,
-        { PRECONDITION_FAILED: TRANSFER_REFUSED_MESSAGE },
-      );
-    } else {
-      const left = await run(
-        () => sharing.leaveVault(vault.vaultId),
-        "You couldn't leave the vault. Try again.",
-        `You left “${vault.name}”`,
-        { PRECONDITION_FAILED: LAST_OWNER_MESSAGE },
-      );
-      if (left) {
-        onOpenChange(false);
-        onLeft?.();
-      }
-    }
+    const { action, fallback, success, byCode } = confirmAction(confirm, vault, sharing);
+    const done = await run(action, fallback, success, byCode);
+    if (done && confirm.kind === "leave") onLeave();
   }
+
+  return {
+    pending: sharing.pending,
+    error,
+    clearError: () => setError(undefined),
+    confirm,
+    confirmOpen,
+    setConfirmOpen,
+    ask,
+    changeRole,
+    confirmed,
+  };
+}
+
+type MemberActions = ReturnType<typeof useMemberActions>;
+
+/**
+ * Who is in a shared vault (ADR 0001 D7), with their key fingerprints. Owners
+ * and managers invite people, change roles (never above their own) and remove
+ * members, which rotates the vault's key; owners hand the vault over. Anyone
+ * but the last owner can leave.
+ */
+export function VaultMembersDialog({ vault, open, onOpenChange, onLeft }: VaultMembersDialogProps) {
+  const membersQuery = useVaultMembers(open ? vault.vaultId : undefined);
+  const { members, isPending, error: loadError } = membersQuery;
+  const rotationPending = useRotationPending(vault.vaultId);
+  const actions = useMemberActions(vault, () => {
+    onOpenChange(false);
+    onLeft?.();
+  });
+  const { pending, error, confirm, ask } = actions;
+  const [inviteOpen, setInviteOpen] = useState(false);
+
+  const {
+    manage: manages,
+    lastOwner,
+    verifyPrompt,
+  } = vaultMembersRules(vault, loadError ? undefined : members);
+  const loaded = !isPending;
 
   return (
     <>
@@ -189,7 +219,7 @@ export function VaultMembersDialog({ vault, open, onOpenChange, onLeft }: VaultM
           onOpenChange(next);
         }}
         onOpenChangeComplete={(next) => {
-          if (!next) setError(undefined);
+          if (!next) actions.clearError();
         }}
       >
         <DialogContent className="sm:max-w-lg">
@@ -209,30 +239,8 @@ export function VaultMembersDialog({ vault, open, onOpenChange, onLeft }: VaultM
                 {ROTATION_PENDING_NOTICE}
               </Note>
             )}
-            {isPending ? (
-              <div className="flex flex-col gap-2" aria-busy>
-                <Skeleton className="h-16 w-full rounded-xl" />
-                <Skeleton className="h-16 w-full rounded-xl" />
-              </div>
-            ) : loadError ? (
-              <FieldError variant="box">The members couldn't be loaded. Try again.</FieldError>
-            ) : (
-              <ItemGroup>
-                {members.map((member) => (
-                  <MemberRow
-                    key={member.userId}
-                    member={member}
-                    actorRole={vault.role}
-                    disabled={pending}
-                    onRoleChange={(role) => changeRole(member, role)}
-                    onVerify={() => ask({ kind: "verify", member })}
-                    onRemove={() => ask({ kind: "remove", member })}
-                    onTransfer={() => ask({ kind: "transfer", member })}
-                  />
-                ))}
-              </ItemGroup>
-            )}
-            {verifyPrompt && !isPending && (
+            <MemberList query={membersQuery} vault={vault} actions={actions} />
+            {verifyPrompt && loaded && (
               <p className="text-muted-foreground text-xs">{UNVERIFIED_MEMBERS_NOTICE}</p>
             )}
             {error && <FieldError variant="box">{error}</FieldError>}
@@ -255,7 +263,7 @@ export function VaultMembersDialog({ vault, open, onOpenChange, onLeft }: VaultM
               </Button>
             )}
           </DialogFooter>
-          {lastOwner && !isPending && (
+          {lastOwner && loaded && (
             <p className="text-muted-foreground text-xs">{LAST_OWNER_MESSAGE}</p>
           )}
         </DialogContent>
@@ -266,13 +274,52 @@ export function VaultMembersDialog({ vault, open, onOpenChange, onLeft }: VaultM
       )}
       {confirm && (
         <RemoveDialog
-          open={confirmOpen}
-          onOpenChange={setConfirmOpen}
-          onRemove={() => void confirmed()}
+          open={actions.confirmOpen}
+          onOpenChange={actions.setConfirmOpen}
+          onRemove={() => void actions.confirmed()}
           {...confirmText(confirm, vault)}
         />
       )}
     </>
+  );
+}
+
+function MemberList({
+  query: { members, isPending, error },
+  vault,
+  actions,
+}: {
+  query: ReturnType<typeof useVaultMembers>;
+  vault: VaultInfo;
+  actions: MemberActions;
+}) {
+  if (isPending) {
+    return (
+      <div className="flex flex-col gap-2" aria-busy>
+        <Skeleton className="h-16 w-full rounded-xl" />
+        <Skeleton className="h-16 w-full rounded-xl" />
+      </div>
+    );
+  }
+  if (error) {
+    return <FieldError variant="box">The members couldn't be loaded. Try again.</FieldError>;
+  }
+  const { ask } = actions;
+  return (
+    <ItemGroup>
+      {members.map((member) => (
+        <MemberRow
+          key={member.userId}
+          member={member}
+          actorRole={vault.role}
+          disabled={actions.pending}
+          onRoleChange={(role) => actions.changeRole(member, role)}
+          onVerify={() => ask({ kind: "verify", member })}
+          onRemove={() => ask({ kind: "remove", member })}
+          onTransfer={() => ask({ kind: "transfer", member })}
+        />
+      ))}
+    </ItemGroup>
   );
 }
 
@@ -339,17 +386,13 @@ function MemberRow({
     transfer: canTransfer,
     verify: unverified,
   } = memberActions(actorRole, member);
-  const invited = member.status === "pending";
 
   return (
     <Item variant="outline" size="sm" className="flex-nowrap">
       <ItemContent className="min-w-0 gap-1">
         <ItemTitle className="flex w-full min-w-0 items-center gap-2">
           <span className="truncate">{member.email}</span>
-          {member.isSelf && <Badge variant="secondary">You</Badge>}
-          {invited && <Badge variant="outline">Invited</Badge>}
-          {!member.keyTrusted && <Badge variant="warning">Key changed</Badge>}
-          {unverified && member.keyTrusted && <Badge variant="outline">Not verified</Badge>}
+          <MemberBadges member={member} unverified={unverified} />
         </ItemTitle>
         <ItemDescription className="font-mono text-xs tracking-wide">
           {member.fingerprint}
@@ -390,34 +433,69 @@ function MemberRow({
           </span>
         )}
         {manageable && (
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={`More for ${member.email}`}
-                  disabled={disabled}
-                >
-                  <EllipsisIcon />
-                </Button>
-              }
-            />
-            <DropdownMenuContent align="end">
-              {canTransfer && (
-                <DropdownMenuItem onClick={onTransfer}>
-                  <CrownIcon />
-                  Make owner
-                </DropdownMenuItem>
-              )}
-              <DropdownMenuItem variant="destructive" onClick={onRemove}>
-                <UserMinusIcon />
-                {invited ? "Withdraw invite" : "Remove"}
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <MemberMenu
+            member={member}
+            canTransfer={canTransfer}
+            disabled={disabled}
+            onRemove={onRemove}
+            onTransfer={onTransfer}
+          />
         )}
       </ItemActions>
     </Item>
+  );
+}
+
+function MemberBadges({ member, unverified }: { member: MemberInfo; unverified: boolean }) {
+  return (
+    <>
+      {member.isSelf && <Badge variant="secondary">You</Badge>}
+      {member.status === "pending" && <Badge variant="outline">Invited</Badge>}
+      {!member.keyTrusted && <Badge variant="warning">Key changed</Badge>}
+      {unverified && member.keyTrusted && <Badge variant="outline">Not verified</Badge>}
+    </>
+  );
+}
+
+function MemberMenu({
+  member,
+  canTransfer,
+  disabled,
+  onRemove,
+  onTransfer,
+}: {
+  member: MemberInfo;
+  canTransfer: boolean;
+  disabled: boolean;
+  onRemove: () => void;
+  onTransfer: () => void;
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={`More for ${member.email}`}
+            disabled={disabled}
+          >
+            <EllipsisIcon />
+          </Button>
+        }
+      />
+      <DropdownMenuContent align="end">
+        {canTransfer && (
+          <DropdownMenuItem onClick={onTransfer}>
+            <CrownIcon />
+            Make owner
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuItem variant="destructive" onClick={onRemove}>
+          <UserMinusIcon />
+          {member.status === "pending" ? "Withdraw invite" : "Remove"}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

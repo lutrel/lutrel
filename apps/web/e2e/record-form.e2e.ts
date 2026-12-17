@@ -158,6 +158,17 @@ test("reorders websites and extra fields by dragging, generates a hidden field's
   });
 });
 
+async function boxOf(locator: Locator) {
+  const box = await locator.boundingBox();
+  if (!box) throw new Error("not laid out");
+  return box;
+}
+
+function scrollsSideways(sheet: Element) {
+  const scroller = sheet.querySelector('[data-slot="drawer-content"]') ?? sheet;
+  return scroller.scrollWidth > scroller.clientWidth;
+}
+
 test("phone: the form stacks in the 16px gutter and tags wrap onto more lines", async ({
   page,
 }) => {
@@ -175,19 +186,16 @@ test("phone: the form stacks in the 16px gutter and tags wrap onto more lines", 
     await tagInput.fill(tag);
     await tagInput.press("Enter");
   }
-  const first = await sheet.getByLabel(tags[0] as string, { exact: true }).boundingBox();
-  const last = await sheet.getByLabel(tags.at(-1) as string, { exact: true }).boundingBox();
-  expect(last?.y).toBeGreaterThan(first?.y ?? Number.POSITIVE_INFINITY);
+  const first = await boxOf(sheet.getByLabel(tags[0] as string, { exact: true }));
+  const last = await boxOf(sheet.getByLabel(tags.at(-1) as string, { exact: true }));
+  expect(last.y).toBeGreaterThan(first.y);
 
-  const box = await sheet
-    .locator('[data-slot="field-box"]', { has: page.getByRole("combobox", { name: "Tags" }) })
-    .boundingBox();
-  expect(box?.x).toBeCloseTo(16, 0);
-  expect((box?.x ?? 0) + (box?.width ?? 0)).toBeCloseTo(390 - 16, 0);
-  const overflows = await sheet.evaluate((el) => {
-    const scroller = el.querySelector('[data-slot="drawer-content"]') ?? el;
-    return scroller.scrollWidth > scroller.clientWidth;
-  });
+  const box = await boxOf(
+    sheet.locator('[data-slot="field-box"]', { has: page.getByRole("combobox", { name: "Tags" }) }),
+  );
+  expect(box.x).toBeCloseTo(16, 0);
+  expect(box.x + box.width).toBeCloseTo(390 - 16, 0);
+  const overflows = await sheet.evaluate(scrollsSideways);
   expect(overflows).toBe(false);
   await expectAccessible(page);
 

@@ -57,6 +57,28 @@ function ReusedDetail({ records }: { records: DecryptedRecord[] }) {
   );
 }
 
+/** Reused in one other record: a link to it. */
+function ShowReused({ records }: { records: DecryptedRecord[] }) {
+  const [only] = records;
+  if (records.length !== 1 || !only) return null;
+  return (
+    <WouterLink href={recordPaths.record(only.recordId)} className={actionClass}>
+      Show
+    </WouterLink>
+  );
+}
+
+/** The site's own setup guide where known, else adding the code here. */
+function twoFactorAction(documentation: string | undefined, recordId: string, writable: boolean) {
+  if (documentation)
+    return (
+      <ExternalLink href={documentation} className={cn(actionClass, "no-underline")}>
+        Set up
+      </ExternalLink>
+    );
+  return writable && <EditAction recordId={recordId}>Add code</EditAction>;
+}
+
 type IssueView = { title: string; detail: ReactNode; action?: ReactNode };
 
 function issueView(issue: PasswordIssue, recordId: string, writable: boolean): IssueView {
@@ -67,29 +89,14 @@ function issueView(issue: PasswordIssue, recordId: string, writable: boolean): I
     case "weak":
     case "old":
       return { ...view, action: change };
-    case "reused": {
-      const [only] = issue.records;
+    case "reused":
       return {
         ...view,
         detail: <ReusedDetail records={issue.records} />,
-        action: issue.records.length === 1 && only && (
-          <WouterLink href={recordPaths.record(only.recordId)} className={actionClass}>
-            Show
-          </WouterLink>
-        ),
+        action: <ShowReused records={issue.records} />,
       };
-    }
     case "missing-two-factor":
-      return {
-        ...view,
-        action: issue.site.documentation ? (
-          <ExternalLink href={issue.site.documentation} className={cn(actionClass, "no-underline")}>
-            Set up
-          </ExternalLink>
-        ) : (
-          writable && <EditAction recordId={recordId}>Add code</EditAction>
-        ),
-      };
+      return { ...view, action: twoFactorAction(issue.site.documentation, recordId, writable) };
   }
 }
 

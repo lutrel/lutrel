@@ -27,6 +27,62 @@ type OpenBackupFormProps = {
   initialFile?: File;
 };
 
+type KeyFile = { name: string; bytes: Uint8Array };
+type LockedFile = NonNullable<ReturnType<typeof useOpenImportFile>["locked"]>;
+
+/** A locked file's password, and a KeePass database's optional key file. */
+function UnlockFields({
+  locked,
+  password,
+  onPassword,
+  keyFile,
+  onKeyFile,
+  disabled,
+}: {
+  locked: LockedFile;
+  password: string;
+  onPassword: (password: string) => void;
+  keyFile: KeyFile | undefined;
+  onKeyFile: (keyFile: KeyFile | undefined) => void;
+  disabled: boolean;
+}) {
+  const passwordId = useId();
+  const kdbx = locked === "kdbx";
+  return (
+    <>
+      <Field>
+        <FieldLabel htmlFor={passwordId}>
+          {kdbx ? "Database password" : "Backup password"}
+        </FieldLabel>
+        <InputGroup>
+          <InputGroupAddon>
+            <KeyRoundIcon />
+          </InputGroupAddon>
+          <InputGroupInput
+            id={passwordId}
+            type="password"
+            autoComplete="off"
+            value={password}
+            disabled={disabled}
+            onChange={(e) => onPassword(e.target.value)}
+          />
+        </InputGroup>
+      </Field>
+      {kdbx && (
+        <Field>
+          <KeyFileButton keyFile={keyFile} onKeyFile={onKeyFile} disabled={disabled} />
+        </Field>
+      )}
+    </>
+  );
+}
+
+function pickerCopy(foreign: boolean) {
+  return foreign
+    ? { accept: IMPORT_FILE_ACCEPT, label: "Export file", empty: "Choose an export file…" }
+    : { accept: ".json,application/json", label: "Backup file", empty: "Choose a backup file…" };
+}
+
 /**
  * Pick an export file (ADR 0001 D12) and open it: an encrypted backup asks for
  * its backup password, a plain JSON export opens as is. With `onForeignOpened`,
@@ -37,11 +93,10 @@ export default function OpenBackupForm({
   onOpened,
   onForeignOpened,
   children,
-  renderActions,
+  renderActions = (submit) => submit,
   initialFile,
 }: OpenBackupFormProps) {
-  const passwordId = useId();
-  const [keyFile, setKeyFile] = useState<{ name: string; bytes: Uint8Array }>();
+  const [keyFile, setKeyFile] = useState<KeyFile>();
   const [password, setPassword] = useState("");
   const importFile = useOpenImportFile(
     (opened) => {
@@ -51,6 +106,7 @@ export default function OpenBackupForm({
     { foreign: !!onForeignOpened },
   );
   const { file, locked, opening, error } = importFile;
+  const picker = pickerCopy(!!onForeignOpened);
 
   const pickFile = (picked: File) => {
     setKeyFile(undefined);
@@ -62,64 +118,47 @@ export default function OpenBackupForm({
     if (initialFile) pickInitialFile(initialFile);
   }, [initialFile]);
 
+  // A KeePass database may have an empty password.
+  const canOpen = locked === "kdbx" || (locked === "backup" && !!password);
+
   function open(event: React.SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (canOpen) void importFile.open(password, keyFile?.bytes);
   }
-
-  // A KeePass database may have an empty password.
-  const canOpen = locked === "kdbx" || (locked === "backup" && !!password);
-  const submit = (
-    <Button type="submit" disabled={!canOpen || opening}>
-      Continue
-      {opening ? <Spinner data-icon="inline-end" /> : <ArrowRightIcon data-icon="inline-end" />}
-    </Button>
-  );
 
   return (
     <form onSubmit={open}>
       <FieldGroup className="my-4 gap-4">
         <FilePickerButton
           onFile={pickFile}
-          accept={onForeignOpened ? IMPORT_FILE_ACCEPT : ".json,application/json"}
-          label={onForeignOpened ? "Export file" : "Backup file"}
+          accept={picker.accept}
+          label={picker.label}
           icon={<FileUpIcon />}
           disabled={opening}
         >
-          {file?.name ?? (onForeignOpened ? "Choose an export file…" : "Choose a backup file…")}
+          {file?.name ?? picker.empty}
         </FilePickerButton>
 
         {locked && (
-          <Field>
-            <FieldLabel htmlFor={passwordId}>
-              {locked === "kdbx" ? "Database password" : "Backup password"}
-            </FieldLabel>
-            <InputGroup>
-              <InputGroupAddon>
-                <KeyRoundIcon />
-              </InputGroupAddon>
-              <InputGroupInput
-                id={passwordId}
-                type="password"
-                autoComplete="off"
-                value={password}
-                disabled={opening}
-                onChange={(e) => setPassword(e.target.value)}
-              />
-            </InputGroup>
-          </Field>
-        )}
-
-        {locked === "kdbx" && (
-          <Field>
-            <KeyFileButton keyFile={keyFile} onKeyFile={setKeyFile} disabled={opening} />
-          </Field>
+          <UnlockFields
+            locked={locked}
+            password={password}
+            onPassword={setPassword}
+            keyFile={keyFile}
+            onKeyFile={setKeyFile}
+            disabled={opening}
+          />
         )}
 
         {error && <FieldError variant="box">{IMPORT_ERROR_MESSAGES[error]}</FieldError>}
         {children}
       </FieldGroup>
-      {renderActions ? renderActions(submit) : submit}
+      {renderActions(
+        <Button type="submit" disabled={!canOpen || opening}>
+          Continue
+          {opening ? <Spinner data-icon="inline-end" /> : <ArrowRightIcon data-icon="inline-end" />}
+        </Button>,
+      )}
     </form>
   );
 }
