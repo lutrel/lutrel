@@ -1,5 +1,6 @@
+import { generateMlDsa44Seed, mlDsa44Pkcs8 } from "@repo/crypto";
 import type { DecryptedRecord } from "@repo/schema";
-import { fromBase64 } from "@repo/util";
+import { fromBase64, toBase64 } from "@repo/util";
 import { describe, expect, it } from "vitest";
 import { fromBase64Url, toBase64Url } from "../shared/base64url";
 import type { PasskeyCreateRequest, PasskeyGetRequest } from "../shared/webauthn-bridge";
@@ -12,6 +13,7 @@ import {
   encodeCbor,
   holdsExcluded,
   passkeyAccount,
+  passkeyAlgorithmOf,
   passkeysFor,
   type SigningPasskey,
   signPasskey,
@@ -409,5 +411,154 @@ describe("passkeysFor", () => {
       credentialId: "AAECAwQFBgcICQoLDA0ODw",
       title: "Example",
     });
+  });
+});
+
+describe("ML-DSA-44 passkeys", () => {
+  const ML_DSA = { name: "ML-DSA-44" } as unknown as AlgorithmIdentifier;
+  const GET: PasskeyGetRequest = {
+    challenge: toBase64Url(new Uint8Array(32).fill(3)),
+    allowCredentials: [],
+  };
+  const create = (algorithms: number[]) =>
+    createPasskey({
+      request: { ...REQUEST, algorithms },
+      rpId: "example.com",
+      origin: "https://example.com",
+    });
+  const coseKeyOf = (credential: { authenticatorData: string }) => {
+    const authData = bytes(credential.authenticatorData);
+    return decodeCbor(authData.slice(55 + 16)) as Map<Cbor, Cbor>;
+  };
+
+  it.each([
+    ["both, ES256 first", [-7, -48], -48],
+    ["only ML-DSA-44", [-48], -48],
+    ["only ES256", [-7, -257], -7],
+    ["none (WebAuthn's default)", [], -7],
+  ])("makes the key for a site listing %s", async (_label, algorithms, expected) => {
+    const { record, credential } = await create(algorithms);
+    expect(credential.algorithm).toBe(expected);
+    expect(record).toMatchObject({ algorithm: expected });
+    expect(coseKeyOf(credential).get(3)).toBe(expected);
+  });
+
+  it("refuses a request that lists neither", async () => {
+    await expect(create([-8, -257])).rejects.toThrow(/no algorithm/);
+  });
+
+  it("attests the AKP COSE key and saves its seed as PKCS8, the public key as SPKI", async () => {
+    const { record, credential } = await create([-48]);
+
+    const coseKey = coseKeyOf(credential);
+    expect([...coseKey.keys()]).toEqual([1, 3, -1]);
+    expect(coseKey.get(1)).toBe(7);
+    const publicKey = coseKey.get(-1) as Uint8Array;
+    expect(publicKey.length).toBe(1312);
+    const spki = bytes(credential.publicKey);
+    expect(spki.slice(-1312)).toEqual(publicKey);
+
+    const privateKey = fromBase64((record as { privateKey: string }).privateKey);
+    expect(privateKey.length).toBe(54);
+    expect(JSON.stringify(credential)).not.toContain((record as { privateKey: string }).privateKey);
+    // WebCrypto takes both encodings, and the private key signs for the attested public key.
+    const signer = await crypto.subtle.importKey(
+      "pkcs8",
+      privateKey as BufferSource,
+      ML_DSA,
+      false,
+      ["sign"],
+    );
+    const verifier = await crypto.subtle.importKey("spki", spki as BufferSource, ML_DSA, false, [
+      "verify",
+    ]);
+    const message = new TextEncoder().encode("assertion");
+    const signature = await crypto.subtle.sign(ML_DSA, signer, message);
+    expect(await crypto.subtle.verify(ML_DSA, verifier, signature, message)).toBe(true);
+  });
+
+  async function saved(fields: Record<string, unknown> = {}) {
+    const made = await create([-48]);
+    const passkey = passkeyRecord({ ...made.record, ...fields }) as SigningPasskey;
+    return { passkey, credential: made.credential };
+  }
+
+  async function verifies(
+    credential: { publicKey: string },
+    assertion: { authenticatorData: string; clientDataJSON: string; signature: string },
+  ) {
+    const verifier = await crypto.subtle.importKey(
+      "spki",
+      bytes(credential.publicKey) as BufferSource,
+      ML_DSA,
+      false,
+      ["verify"],
+    );
+    const clientDataHash = new Uint8Array(
+      await crypto.subtle.digest("SHA-256", bytes(assertion.clientDataJSON) as BufferSource),
+    );
+    const signed = Uint8Array.from([...bytes(assertion.authenticatorData), ...clientDataHash]);
+    return crypto.subtle.verify(
+      ML_DSA,
+      verifier,
+      bytes(assertion.signature) as BufferSource,
+      signed as BufferSource,
+    );
+  }
+
+  it("signs a sign-in with ML-DSA-44, the raw 2420-byte signature", async () => {
+    const { passkey, credential } = await saved();
+    const { assertion, signCount } = await signPasskey({
+      request: GET,
+      origin: "https://example.com",
+      passkey,
+    });
+
+    expect(signCount).toBe(1);
+    expect(bytes(assertion.signature).length).toBe(2420);
+    expect(await verifies(credential, assertion)).toBe(true);
+  });
+
+  it("still signs with ML-DSA-44 when an older app's edit dropped the algorithm", async () => {
+    const { passkey, credential } = await saved();
+    const { algorithm: _, ...edited } = passkey;
+
+    expect(passkeyAlgorithmOf(edited)).toBe(-48);
+    const { assertion } = await signPasskey({
+      request: GET,
+      origin: "https://example.com",
+      passkey: edited as SigningPasskey,
+    });
+    expect(await verifies(credential, assertion)).toBe(true);
+  });
+
+  it("signs a passkey stored without an algorithm with ES256, as before", async () => {
+    const made = await create([-7]);
+    const { algorithm: _, ...old } = made.record as { algorithm?: number };
+    const passkey = passkeyRecord(old) as SigningPasskey;
+
+    expect(passkeyAlgorithmOf(passkey)).toBe(-7);
+    const { assertion } = await signPasskey({
+      request: GET,
+      origin: "https://example.com",
+      passkey,
+    });
+    expect(bytes(assertion.signature)[0]).toBe(0x30);
+  });
+
+  it("leaves a passkey of an algorithm it doesn't know alone: not listed, never signed", async () => {
+    const { passkey } = await saved({ algorithm: -50 });
+
+    expect(passkeysFor([passkey], "example.com", [])).toEqual([]);
+    await expect(
+      signPasskey({ request: GET, origin: "https://example.com", passkey }),
+    ).rejects.toThrow(/Unknown passkey algorithm -50/);
+  });
+
+  it("reads the algorithm from the key only for an ML-DSA-44 seed", () => {
+    const seed = toBase64(mlDsa44Pkcs8(generateMlDsa44Seed()));
+    expect(passkeyAlgorithmOf({ privateKey: seed })).toBe(-48);
+    expect(passkeyAlgorithmOf({ privateKey: seed, algorithm: -7 })).toBe(-7);
+    expect(passkeyAlgorithmOf({ privateKey: "not base64!" })).toBe(-7);
   });
 });

@@ -9,8 +9,19 @@ export const BRIDGE_PAGE = "lutrel:webauthn-page";
 /** Marks a message from the content script to the page-world wrapper. */
 export const BRIDGE_CONTENT = "lutrel:webauthn-content";
 
-/** ES256 (ECDSA P-256, SHA-256), the one algorithm the provider makes keys for. */
+/** ES256 (ECDSA P-256, SHA-256): the provider's key when the site doesn't list ML-DSA-44. */
 export const ES256 = -7;
+/** ML-DSA-44 (FIPS 204; COSE, RFC 9964): the post-quantum key, made whenever the site lists it. */
+export const ML_DSA_44 = -48;
+
+/**
+ * The algorithm the provider makes a passkey with for a request's `algorithms`: ML-DSA-44 when
+ * listed, else ES256 (none listed: WebAuthn's default, which has it); undefined: neither.
+ */
+export function passkeyAlgorithm(algorithms: readonly number[]): number | undefined {
+  if (algorithms.includes(ML_DSA_44)) return ML_DSA_44;
+  return algorithms.length === 0 || algorithms.includes(ES256) ? ES256 : undefined;
+}
 
 /**
  * A `navigator.credentials.create` request's `publicKey` options as the extension reads them,
@@ -64,7 +75,7 @@ export type PasskeyAssertion = {
   credentialId: string;
   clientDataJSON: string;
   authenticatorData: string;
-  /** ECDSA over `authenticatorData || SHA-256(clientDataJSON)`, DER-encoded as WebAuthn wants. */
+  /** Over `authenticatorData || SHA-256(clientDataJSON)`: ES256 DER-encoded, ML-DSA-44 raw. */
   signature: string;
   /** The record's user handle; absent when it holds none. */
   userHandle?: string;

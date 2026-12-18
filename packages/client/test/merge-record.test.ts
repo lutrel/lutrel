@@ -19,6 +19,13 @@ function at(minute: number, data: Partial<RecordData>, deleted = false): MergeVe
 }
 
 describe("mergeRecord", () => {
+  it("keeps a field this version doesn't know, as either side wrote it", () => {
+    const unknown = { futureField: { kept: true } } as Partial<RecordData>;
+    const merged = mergeRecord(base, [at(0, { note: "A" })], [at(5, unknown)]);
+
+    expect(merged.data).toEqual({ ...base, note: "A", futureField: { kept: true } });
+  });
+
   it("takes each side's own changes", () => {
     const merged = mergeRecord(base, [at(0, { note: "A" })], [at(5, { username: "bob" })]);
 

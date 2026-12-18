@@ -175,6 +175,37 @@ describe("importExportData", () => {
     expect(await vault.countPendingChanges()).toBe(2);
   });
 
+  it.each(["json", "encrypted"])(
+    "keeps a passkey's algorithm, its key and fields this version doesn't know (%s backup)",
+    async (kind) => {
+      const passkey = {
+        type: "passkey",
+        title: "Example",
+        rpId: "example.com",
+        credentialId: "q0VTn8kq3vL0Yb2dE5xwRg",
+        privateKey: "fake-ml-dsa-private-key",
+        algorithm: -48,
+        // A field a newer app version added: kept as written, never dropped.
+        futureField: { kept: true },
+      } as RecordData;
+      const created = await repository.create(passkey);
+      const data = await exported();
+      const file =
+        kind === "json" ? exportToJson(data) : await encryptExport(data, BACKUP_PASSWORD);
+      await vault.destroy();
+      vault = new Vault(createTestDriver());
+      repository = new RecordRepository(vault);
+
+      const read = readExportFile(file);
+      const restored = read.encrypted
+        ? await openExportEnvelope(read.envelope, BACKUP_PASSWORD)
+        : read.data;
+      expect(await runImport(restored, options())).toEqual({ created: 1, updated: 0, skipped: 0 });
+      const imported = await repository.getById(created.recordId);
+      expect(decryptRecord(imported!)).toEqual({ schemaVersion: 1, ...passkey });
+    },
+  );
+
   it("re-encrypts a record mapped to another vault as a new record", async () => {
     const mail = await repository.create(login("Mail"));
     const data = await exported();

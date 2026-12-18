@@ -114,16 +114,22 @@ a background alarm, armed before a password or TOTP code is handed to the popup,
 ## Passkeys
 
 A `passkey` record (`recordTypeSchema("passkey", …)`, ADR 0001 D4) holds one WebAuthn credential: `rpId`,
-`credentialId`, `userHandle`, `userName`, `displayName`, `privateKey` (PKCS8, base64), `signCount`,
+`credentialId`, `userHandle`, `userName`, `displayName`, `privateKey` (PKCS8, base64; ML-DSA-44: the 32-byte seed in
+RFC 9881's seed form), `algorithm` (COSE: -48 ML-DSA-44, -7 ES256; a record without one is ES256), `signCount`,
 `credentialCreatedAt`, `lastUsedAt`. Only the extension's WebAuthn provider makes one and signs in with it, raising
 `signCount` and setting `lastUsedAt` on each sign-in (`apps/extension/CLAUDE.md`,
-Passkeys: ES256, discoverable, in the personal vault; `RECORD_FORM_LAYOUT`
+Passkeys: ML-DSA-44 when the site lists it, else ES256; discoverable, in the personal vault; `RECORD_FORM_LAYOUT`
 `fixedFields`): the type picker, the empty list's "New" button and Duplicate leave it out (`CREATABLE_RECORD_TYPES`;
 `useDuplicateSource` refuses a passkey source, so a hand-made `?duplicate=` link closes too), and so do the importers
 from other managers and the own CSV import (a CSV row of it is skipped). Encrypted and JSON backups keep passkeys: their
 import (`importExportData`) restores them. Web and mobile list it with its site as the subtitle (search
 matches the site and the username) and show site, username, created and last used; the private key is never shown
 or copied. Its form edits title, note and tags only; `recordFromForm` keeps the credential and extra fields.
+An existing passkey keeps its algorithm: an ES256 one can't become ML-DSA, the user makes a new one on the site.
+Unknown fields (a newer version's) survive decrypt, sync merge, export and import as written; the passkey form keeps
+only the fields its version knows. So a version from before `algorithm` drops it on an edit: the provider then reads
+the algorithm from the key's PKCS8 (`passkeyAlgorithmOf`). A passkey of an algorithm the provider doesn't know is not
+listed and never signed.
 
 ## Duplicate
 

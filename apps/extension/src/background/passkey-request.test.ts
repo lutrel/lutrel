@@ -67,8 +67,14 @@ describe("servesPasskeyRequest", () => {
     expect(servesPasskeyRequest({ ...legacy, requireResidentKey: true })).toBe(true);
   });
 
-  it("leaves algorithms without ES256 to the browser", () => {
+  it("serves a site that lists ML-DSA-44, with ES256 or alone", () => {
+    expect(servesPasskeyRequest({ ...REQUEST, algorithms: [-48, -7] })).toBe(true);
+    expect(servesPasskeyRequest({ ...REQUEST, algorithms: [-48] })).toBe(true);
+  });
+
+  it("leaves algorithms without ES256 or ML-DSA-44 to the browser", () => {
     expect(servesPasskeyRequest({ ...REQUEST, algorithms: [-8, -257] })).toBe(false);
+    expect(servesPasskeyRequest({ ...REQUEST, algorithms: [-49] })).toBe(false);
     expect(servesPasskeyRequest({ ...REQUEST, algorithms: [0] })).toBe(false);
   });
 

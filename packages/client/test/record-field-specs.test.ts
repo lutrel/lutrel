@@ -27,6 +27,7 @@ const passkey: RecordData = {
   userName: "octo",
   displayName: "Octo Cat",
   privateKey: "fake-passkey-private-key",
+  algorithm: -48,
   signCount: 7,
   credentialCreatedAt: "2026-09-14T08:12:00.000Z",
   lastUsedAt: "2026-12-01T19:40:00.000Z",

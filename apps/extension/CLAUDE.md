@@ -357,7 +357,8 @@ is a separate wrapper.
   (`loginFrameOf`) and answers `native` (the browser's own `create`) for: a frame of another origin than the top page
   (the permissions policy for cross-origin frames is the browser's to check), a page that is neither https nor http
   on `localhost`, a page on an IP address, an rpId that isn't the frame's host or a domain above it of at least two
-  labels (`passkeyRpId`; no public suffix list, as for the save prompt), algorithms without ES256, a request that
+  labels (`passkeyRpId`; no public suffix list, as for the save prompt), algorithms without ES256 or ML-DSA-44
+  (`passkeyAlgorithm`), a request that
   isn't for a discoverable credential (`residentKey` `required` or `preferred`, or `requireResidentKey`) and one for a
   `cross-platform` authenticator. Otherwise it keeps one pending request (`storage.session`, `PASSKEY_REQUEST_MS`,
   10 min; the newest wins, the older one is cancelled) and answers a random token, locked or not.
@@ -372,11 +373,16 @@ is a separate wrapper.
   is user activation for the page too).
 - **Create.** Save counts under the inline menu's clickjacking checks (trusted click, `MIN_VISIBLE_MS`,
   IntersectionObserver v2 on Chrome, the bound frame, the requesting frame's content script check with
-  `frameShown` page `passkey`). The host (`host/passkeys.ts` `createPasskey`) makes an ES256 key pair (WebCrypto),
-  a 16-byte credential id, the client data (`webauthn.create`, the frame's origin, `crossOrigin: false`) and a
-  `none` attestation (rpId hash; flags UP, UV, BE, BS, AT: unlocked and confirming counts as user verification, a
-  synced record as backed up; sign count 0; zero AAGUID; COSE EC2 key), saves the record (`privateKey`: PKCS8,
-  base64) and only then answers. The background sends the response to the requesting frame
+  `frameShown` page `passkey`). The host (`host/passkeys.ts` `createPasskey`) makes the key pair of
+  `passkeyAlgorithm`: ML-DSA-44 (COSE -48) whenever the page's `pubKeyCredParams` list it, else ES256 (-7; none
+  listed is WebAuthn's default). ML-DSA-44 is `@repo/crypto` `ml-dsa.ts` (@noble/post-quantum: WebCrypto has no
+  ML-DSA in every browser; not audited, no constant-time claim), ES256 WebCrypto. Then a 16-byte credential id,
+  the client data (`webauthn.create`, the frame's origin, `crossOrigin: false`) and a `none` attestation (rpId
+  hash; flags UP, UV, BE, BS, AT: unlocked and confirming counts as user verification, a
+  synced record as backed up; sign count 0; zero AAGUID; COSE key EC2, or AKP for ML-DSA-44 with the raw 1312-byte
+  key as `pub`, RFC 9964), saves the record (`privateKey`: PKCS8, base64, for ML-DSA-44 the 32-byte seed form of
+  RFC 9881; `algorithm`) and only then answers. `getPublicKey()` gives SPKI and `getPublicKeyAlgorithm()` the
+  algorithm. The background sends the response to the requesting frame
   (`PasskeyResultMessage`, `tabs.sendMessage` with its frame id); the content script closes the prompt and hands it
   to the page world, which resolves with an object of the page's `PublicKeyCredential` prototype. The private key
   never leaves the host. A save restarts the auto-lock; an offer doesn't.
@@ -390,7 +396,9 @@ is a separate wrapper.
   prompt lists them ("Sign in as …"); a click on one (the clickjacking checks of Create) sends `sign` with its
   credential id. The host (`signPasskey`) builds the authenticator data (rpId hash; flags UP, UV, BE, BS; the
   record's `signCount` plus one), the client data (`webauthn.get`, the frame's origin, `crossOrigin: false`) and
-  signs `authenticatorData || SHA-256(clientDataJSON)` with the record's key (ES256, DER-encoded), saves the new sign
+  signs `authenticatorData || SHA-256(clientDataJSON)` with the record's key and algorithm (`passkeyAlgorithmOf`:
+  ES256 DER-encoded, ML-DSA-44 the raw 2420 bytes; a record without `algorithm` is ES256 unless its key is an
+  ML-DSA-44 seed; an unknown algorithm is never listed or signed), saves the new sign
   count and `lastUsedAt` on the record (they sync; a read-only shared vault's record signs with its count as is) and
   only then answers. The page resolves with a `PublicKeyCredential` whose response is of its
   `AuthenticatorAssertionResponse` prototype (`userHandle`: the record's). A sign-in restarts the auto-lock.

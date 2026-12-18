@@ -1,4 +1,13 @@
 import {
+  generateMlDsa44Seed,
+  mlDsa44Pkcs8,
+  mlDsa44PublicKey,
+  mlDsa44SeedFromPkcs8,
+  mlDsa44Spki,
+  signMlDsa44,
+  wipe,
+} from "@repo/crypto";
+import {
   type DecryptedRecord,
   isRecordType,
   MAX_FIELD_LENGTH,
@@ -10,10 +19,12 @@ import { fromBase64Url, toBase64Url } from "../shared/base64url";
 import type { PasskeyAccount } from "../shared/protocol";
 import {
   ES256,
+  ML_DSA_44,
   type PasskeyAssertion,
   type PasskeyCreateRequest,
   type PasskeyCredential,
   type PasskeyGetRequest,
+  passkeyAlgorithm,
 } from "../shared/webauthn-bridge";
 
 /** Authenticator data flags (WebAuthn § 6.1). */
@@ -102,6 +113,20 @@ export function es256CoseKey(point: Uint8Array): Uint8Array {
   );
 }
 
+/** COSE key type AKP (RFC 9964): a key of one byte string, `pub` (label -1). */
+const COSE_KTY_AKP = 7;
+
+/** The COSE_Key (RFC 9964) of a raw ML-DSA-44 public key. */
+export function mlDsa44CoseKey(publicKey: Uint8Array): Uint8Array {
+  return encodeCbor(
+    new Map<Cbor, Cbor>([
+      [1, COSE_KTY_AKP],
+      [3, ML_DSA_44],
+      [-1, publicKey],
+    ]),
+  );
+}
+
 /** Authenticator data (WebAuthn § 6.1), with the attested credential data when one is made. */
 export function authenticatorData(
   rpIdHash: Uint8Array,
@@ -153,15 +178,10 @@ export type NewPasskey = { record: RecordData; credential: PasskeyCredential };
 
 const limited = (text: string, max: number) => text.trim().slice(0, max);
 
-/**
- * A new discoverable ES256 credential for `rpId` and the page at `origin`, with "none"
- * attestation: the key pair, its `passkey` record (PKCS8 private key) and the page's response.
- * Only for a request the background checked (`passkeyRpId`, `servesPasskeyRequest`).
- */
-export async function createPasskey(
-  { request, rpId, origin }: { request: PasskeyCreateRequest; rpId: string; origin: string },
-  now = new Date(),
-): Promise<NewPasskey> {
+/** A new key pair as a passkey holds it: the COSE key to attest, SPKI and the PKCS8 private key. */
+type PasskeyKeys = { coseKey: Uint8Array; spki: Uint8Array; privateKey: string };
+
+async function es256Keys(): Promise<PasskeyKeys> {
   const keys = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, [
     "sign",
     "verify",
@@ -169,12 +189,46 @@ export async function createPasskey(
   const point = new Uint8Array(await crypto.subtle.exportKey("raw", keys.publicKey));
   const spki = new Uint8Array(await crypto.subtle.exportKey("spki", keys.publicKey));
   const pkcs8 = new Uint8Array(await crypto.subtle.exportKey("pkcs8", keys.privateKey));
+  const privateKey = toBase64(pkcs8);
+  wipe(pkcs8);
+  return { coseKey: es256CoseKey(point), spki, privateKey };
+}
+
+function mlDsa44Keys(): PasskeyKeys {
+  const seed = generateMlDsa44Seed();
+  const pkcs8 = mlDsa44Pkcs8(seed);
+  try {
+    const publicKey = mlDsa44PublicKey(seed);
+    return {
+      coseKey: mlDsa44CoseKey(publicKey),
+      spki: mlDsa44Spki(publicKey),
+      privateKey: toBase64(pkcs8),
+    };
+  } finally {
+    wipe(seed);
+    wipe(pkcs8);
+  }
+}
+
+/**
+ * A new discoverable credential for `rpId` and the page at `origin`, with "none" attestation:
+ * ML-DSA-44 when the request lists it, else ES256 (`passkeyAlgorithm`). The key pair, its
+ * `passkey` record (PKCS8 private key and its algorithm) and the page's response. Only for a
+ * request the background checked (`passkeyRpId`, `servesPasskeyRequest`).
+ */
+export async function createPasskey(
+  { request, rpId, origin }: { request: PasskeyCreateRequest; rpId: string; origin: string },
+  now = new Date(),
+): Promise<NewPasskey> {
+  const algorithm = passkeyAlgorithm(request.algorithms);
+  if (algorithm === undefined) throw new Error("The request lists no algorithm the provider makes");
+  const { coseKey, spki, privateKey } = algorithm === ML_DSA_44 ? mlDsa44Keys() : await es256Keys();
   const credentialId = crypto.getRandomValues(new Uint8Array(CREDENTIAL_ID_BYTES));
   const authData = authenticatorData(
     await sha256(new TextEncoder().encode(rpId)),
     CREATE_FLAGS,
     0,
-    { credentialId, coseKey: es256CoseKey(point) },
+    { credentialId, coseKey },
   );
   const challenge = toBase64Url(fromBase64Url(request.challenge) ?? new Uint8Array());
   // Same-origin frames only (the background sends cross-origin ones to the browser): crossOrigin is false.
@@ -197,11 +251,11 @@ export async function createPasskey(
     userHandle: request.userId,
     ...(userName && { userName }),
     ...(displayName && { displayName }),
-    privateKey: toBase64(pkcs8),
+    privateKey,
+    algorithm,
     signCount: 0,
     credentialCreatedAt: now.toISOString(),
   };
-  pkcs8.fill(0);
   return {
     record,
     credential: {
@@ -210,7 +264,7 @@ export async function createPasskey(
       attestationObject: toBase64Url(attestationObject),
       authenticatorData: toBase64Url(authData),
       publicKey: toBase64Url(spki),
-      algorithm: ES256,
+      algorithm,
       transports: [...TRANSPORTS],
     },
   };
@@ -224,11 +278,40 @@ export type SigningPasskey = DecryptedRecord & {
   privateKey: string;
 };
 
+/** The seed of an ML-DSA-44 key in PKCS8 (base64); undefined for any other key. */
+function mlDsa44Seed(privateKey: string): Uint8Array | undefined {
+  let pkcs8: Uint8Array;
+  try {
+    pkcs8 = fromBase64(privateKey);
+  } catch {
+    return undefined;
+  }
+  const seed = mlDsa44SeedFromPkcs8(pkcs8);
+  wipe(pkcs8);
+  return seed;
+}
+
+/**
+ * The algorithm a passkey signs with: the record's. Without one an ES256 key, or ML-DSA-44 when
+ * the key is one: an app version from before `algorithm` drops the field when it edits the record.
+ */
+export function passkeyAlgorithmOf(passkey: { algorithm?: number; privateKey: string }): number {
+  if (passkey.algorithm !== undefined) return passkey.algorithm;
+  const seed = mlDsa44Seed(passkey.privateKey);
+  if (!seed) return ES256;
+  wipe(seed);
+  return ML_DSA_44;
+}
+
+const SIGNING_ALGORITHMS = new Set([ES256, ML_DSA_44]);
+
+// A passkey of an algorithm this version doesn't know (a newer one made it) is left alone.
 const canSign = (record: DecryptedRecord): record is SigningPasskey =>
   isRecordType(record, "passkey") &&
   record.rpId !== undefined &&
   record.credentialId !== undefined &&
-  record.privateKey !== undefined;
+  record.privateKey !== undefined &&
+  SIGNING_ALGORITHMS.has(passkeyAlgorithmOf(record as SigningPasskey));
 
 /**
  * The vault's passkeys for exactly `rpId` (never one of a domain above or below it: each was made
@@ -278,20 +361,8 @@ export function derSignature(raw: Uint8Array): Uint8Array {
 /** A signed sign-in and the record's new sign count and last use, to save before the page gets it. */
 export type SignedPasskey = { assertion: PasskeyAssertion; signCount: number; lastUsedAt: string };
 
-/**
- * The assertion of `passkey` for the page at `origin`: authenticator data (rpId hash; UP, UV,
- * BE, BS; the record's sign count plus one) and the ES256 signature over it and the client data
- * hash. Only for a request the background checked (`passkeyRpId`) and a passkey of `passkeysFor`.
- */
-export async function signPasskey(
-  {
-    request,
-    origin,
-    passkey,
-  }: { request: PasskeyGetRequest; origin: string; passkey: SigningPasskey },
-  now = new Date(),
-): Promise<SignedPasskey> {
-  const pkcs8 = fromBase64(passkey.privateKey);
+async function signEs256(privateKey: string, signed: Uint8Array): Promise<Uint8Array> {
+  const pkcs8 = fromBase64(privateKey);
   let key: CryptoKey;
   try {
     key = await crypto.subtle.importKey(
@@ -302,8 +373,40 @@ export async function signPasskey(
       ["sign"],
     );
   } finally {
-    pkcs8.fill(0);
+    wipe(pkcs8);
   }
+  const raw = new Uint8Array(
+    await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, signed as BufferSource),
+  );
+  return derSignature(raw);
+}
+
+function signMlDsa44Passkey(privateKey: string, signed: Uint8Array): Uint8Array {
+  const seed = mlDsa44Seed(privateKey);
+  if (!seed) throw new Error("Not an ML-DSA-44 key");
+  try {
+    return signMlDsa44(seed, signed);
+  } finally {
+    wipe(seed);
+  }
+}
+
+/**
+ * The assertion of `passkey` for the page at `origin`: authenticator data (rpId hash; UP, UV,
+ * BE, BS; the record's sign count plus one) and the signature over it and the client data hash,
+ * with the record's algorithm (`passkeyAlgorithmOf`: ES256 DER-encoded, ML-DSA-44 raw). Only for a
+ * request the background checked (`passkeyRpId`) and a passkey of `passkeysFor`.
+ */
+export async function signPasskey(
+  {
+    request,
+    origin,
+    passkey,
+  }: { request: PasskeyGetRequest; origin: string; passkey: SigningPasskey },
+  now = new Date(),
+): Promise<SignedPasskey> {
+  const algorithm = passkeyAlgorithmOf(passkey);
+  if (!SIGNING_ALGORITHMS.has(algorithm)) throw new Error(`Unknown passkey algorithm ${algorithm}`);
   const signCount = Math.min((passkey.signCount ?? 0) + 1, MAX_SIGN_COUNT);
   const authData = authenticatorData(
     await sha256(new TextEncoder().encode(passkey.rpId)),
@@ -315,16 +418,17 @@ export async function signPasskey(
   const clientData = { type: "webauthn.get", challenge, origin, crossOrigin: false };
   const clientDataJSON = new TextEncoder().encode(JSON.stringify(clientData));
   const signed = Uint8Array.from([...authData, ...(await sha256(clientDataJSON))]);
-  const raw = new Uint8Array(
-    await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, signed as BufferSource),
-  );
+  const signature =
+    algorithm === ML_DSA_44
+      ? signMlDsa44Passkey(passkey.privateKey, signed)
+      : await signEs256(passkey.privateKey, signed);
   const userHandle = passkey.userHandle && fromBase64Url(passkey.userHandle);
   return {
     assertion: {
       credentialId: canonicalId(passkey.credentialId),
       clientDataJSON: toBase64Url(clientDataJSON),
       authenticatorData: toBase64Url(authData),
-      signature: toBase64Url(derSignature(raw)),
+      signature: toBase64Url(signature),
       ...(userHandle && userHandle.length > 0 && { userHandle: toBase64Url(userHandle) }),
     },
     signCount,

@@ -60,6 +60,13 @@ account key's is purpose-only (`lutrel/account-key/v1`, same wrap on every devic
 rewrap only the account key; the keypair is created once and `generateUserKeys` never touches it. A public key
 is verified out of band by its `publicKeyFingerprint` (30 digits, over both halves).
 
+## Passkey keys (ML-DSA-44)
+
+`ml-dsa.ts`: the extension's post-quantum passkeys (`apps/extension/CLAUDE.md`, Passkeys). `ml_dsa44` from
+`@noble/post-quantum/ml-dsa.js`, pure ML-DSA, empty context. The private key is the 32-byte seed, stored as PKCS8 in
+RFC 9881's seed form (`mlDsa44Pkcs8`), the public key as SPKI; the test checks both against Node's WebCrypto. The
+expanded secret key exists only inside one call and is wiped after it.
+
 ## Sharing keypair and seals (ADR 0006)
 
 Public key `X-Wing (1216 bytes) ‖ X25519 sender key (32)`, private key the two 32-byte seeds (64). X-Wing is

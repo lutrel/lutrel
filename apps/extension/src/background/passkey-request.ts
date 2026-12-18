@@ -1,7 +1,7 @@
 import {
-  ES256,
   type PasskeyCreateRequest,
   type PasskeyGetRequest,
+  passkeyAlgorithm,
 } from "../shared/webauthn-bridge";
 import type { LoginFrame } from "./frames";
 
@@ -30,13 +30,13 @@ export function passkeyRpId(request: { rpId?: string }, origin: string): string 
 }
 
 /**
- * Whether the provider serves the request: ES256 among its algorithms (none listed: WebAuthn's
- * default, which has it), a discoverable credential asked for (`required` or `preferred`),
+ * Whether the provider serves the request: ML-DSA-44 or ES256 among its algorithms (none listed:
+ * WebAuthn's default, which has ES256), a discoverable credential asked for (`required` or `preferred`),
  * and no demand for a roaming authenticator (a security key).
  */
 export function servesPasskeyRequest(request: PasskeyCreateRequest): boolean {
   const { algorithms, residentKey, requireResidentKey, attachment } = request;
-  if (algorithms.length > 0 && !algorithms.includes(ES256)) return false;
+  if (passkeyAlgorithm(algorithms) === undefined) return false;
   const discoverable =
     residentKey === "required" ||
     residentKey === "preferred" ||

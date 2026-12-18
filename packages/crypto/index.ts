@@ -5,6 +5,7 @@ export * from "./src/export-envelope";
 export * from "./src/hash";
 export * from "./src/kdbx";
 export * from "./src/keyring";
+export * from "./src/ml-dsa";
 export * from "./src/native-pairing";
 export * from "./src/opaque";
 export * from "./src/password-generator";

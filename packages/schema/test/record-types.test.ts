@@ -98,6 +98,7 @@ const RECORDS: { [T in RecordType]: RecordOfType<T> } = {
     userName: "octo",
     displayName: "Octo Cat",
     privateKey: "fake-passkey-private-key",
+    algorithm: -48,
     signCount: 7,
     credentialCreatedAt: "2026-09-14T08:12:00.000Z",
     lastUsedAt: "2026-12-01T19:40:00.000Z",
@@ -127,6 +128,12 @@ describe("recordDataSchema", () => {
     for (const signCount of [-1, 1.5]) {
       expect(recordDataSchema.safeParse({ ...RECORDS.passkey, signCount }).success).toBe(false);
     }
+  });
+
+  it("takes a passkey without an algorithm (ES256), refuses one that isn't a whole number", () => {
+    const { algorithm: _, ...es256 } = RECORDS.passkey;
+    expect(recordDataSchema.safeParse(es256).success).toBe(true);
+    expect(recordDataSchema.safeParse({ ...RECORDS.passkey, algorithm: 1.5 }).success).toBe(false);
   });
 
   it("rejects an unknown type", () => {
@@ -176,6 +183,15 @@ describe("upgradeRecordPayload", () => {
     expect(upgradeRecordPayload(payload)).toBe(payload);
   });
 
+  it("keeps a field this version doesn't know, so a newer version's record opens whole", () => {
+    const payload = {
+      schemaVersion: CURRENT_SCHEMA_VERSION,
+      ...RECORDS.passkey,
+      futureField: { kept: true },
+    };
+    expect(upgradeRecordPayload(JSON.parse(JSON.stringify(payload)))).toEqual(payload);
+  });
+
   it.each([
     ["a newer version", { schemaVersion: CURRENT_SCHEMA_VERSION + 1, ...MIN_LOGIN }],
     ["no version", MIN_LOGIN],
@@ -212,6 +228,7 @@ describe("upgradeRecordPayload", () => {
     ["a string favorite", { ...MIN_LOGIN, favorite: "yes" }],
     ["a numeric wifi security", { type: "wifi", title: "x", security: 2 }],
     ["a string passkey sign count", { type: "passkey", title: "x", signCount: "7" }],
+    ["a string passkey algorithm", { type: "passkey", title: "x", algorithm: "ML-DSA-44" }],
   ])("rejects a payload with %s", (_label, data) => {
     const payload = { schemaVersion: CURRENT_SCHEMA_VERSION, ...data };
     expect(() => upgradeRecordPayload(payload)).toThrow(InvalidRecordPayloadError);

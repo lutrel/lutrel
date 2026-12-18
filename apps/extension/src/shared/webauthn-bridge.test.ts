@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { toBase64Url } from "./base64url";
-import { bufferOf, toCreateRequest, toGetRequest } from "./webauthn-bridge";
+import { bufferOf, passkeyAlgorithm, toCreateRequest, toGetRequest } from "./webauthn-bridge";
 
 const bytes = (...values: number[]) => new Uint8Array(values);
 
@@ -64,6 +64,20 @@ describe("toCreateRequest", () => {
     expect(request).toMatchObject({ requireResidentKey: true });
     expect(request).not.toHaveProperty("rpId");
     expect(request).not.toHaveProperty("residentKey");
+  });
+});
+
+describe("passkeyAlgorithm", () => {
+  it("takes ML-DSA-44 whenever the site lists it, ES256 otherwise", () => {
+    expect(passkeyAlgorithm([-7, -48, -257])).toBe(-48);
+    expect(passkeyAlgorithm([-48])).toBe(-48);
+    expect(passkeyAlgorithm([-7, -257])).toBe(-7);
+    expect(passkeyAlgorithm([])).toBe(-7);
+  });
+
+  it("has none for a site that lists neither", () => {
+    expect(passkeyAlgorithm([-8, -257])).toBeUndefined();
+    expect(passkeyAlgorithm([0])).toBeUndefined();
   });
 });
 

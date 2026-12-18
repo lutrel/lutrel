@@ -117,15 +117,17 @@ const apiKeyFields = {
   host: text,
 };
 
-// Made by the extension's WebAuthn provider (ES256, discoverable credentials), never by a form.
+// Made by the extension's WebAuthn provider (ML-DSA-44 or ES256, discoverable credentials), never by a form.
 const passkeyFields = {
   rpId: text,
   credentialId: text,
   userHandle: text,
   userName: text,
   displayName: text,
-  // PKCS8, base64. Never shown or copied: only the provider signs with it.
+  // PKCS8, base64 (ML-DSA-44: its 32-byte seed form). Never shown or copied: only the provider signs.
   privateKey: longText,
+  // The key's COSE algorithm (-7 ES256, -48 ML-DSA-44); absent: ES256, as before it was stored.
+  algorithm: z.number().int().optional(),
   signCount: z.number().int().nonnegative().optional(),
   // ISO. Not `createdAt`: an export puts the record's own `createdAt` next to these fields.
   credentialCreatedAt: z.string().optional(),

@@ -204,7 +204,7 @@ can't be shared or rotated like any other vault.
 ### D4 — Record payload: typed, versioned, inside the ciphertext
 
 - The decrypted payload is a discriminated union on **`type`**: `login | card | identity |
-  note | ssh_key | api_key | wifi | passkey` (extensible). A `passkey` (ES256, discoverable) is made by the
+  note | ssh_key | api_key | wifi | passkey` (extensible). A `passkey` (ML-DSA-44 or ES256, discoverable) is made by the
   extension's WebAuthn provider, never by a form, a duplicate or an import from another manager or the own CSV
   (those skip it). Encrypted and JSON backups keep it, so restoring one brings it back. Its private key (PKCS8,
   base64) is never shown or copied, and its form edits only title, note and tags. Its creation time is
