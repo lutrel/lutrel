@@ -36,8 +36,8 @@ const LINK = { encryptedVaultKey: b64(48), vaultKeyEncryptionNonce: b64(24) };
 
 const VALID_USER_KEY_PAIR = {
   keyVersion: 1,
-  publicKey: b64(32),
-  encryptedPrivateKey: b64(48),
+  publicKey: b64(1248),
+  encryptedPrivateKey: b64(80),
   privateKeyEncryptionNonce: b64(24),
 };
 
@@ -168,8 +168,8 @@ describe("finishRegistrationInputSchema composes key-schema", () => {
 
   it.each([
     ["keyVersion 2 (a new keypair starts at 1)", { keyVersion: 2 }],
-    ["a truncated public key", { publicKey: b64(32).slice(0, -1) }],
-    ["a truncated wrapped private key", { encryptedPrivateKey: b64(48).slice(0, -1) }],
+    ["a truncated public key", { publicKey: b64(1248).slice(0, -1) }],
+    ["a truncated wrapped private key", { encryptedPrivateKey: b64(80).slice(0, -1) }],
     ["a wrong-length nonce", { privateKeyEncryptionNonce: b64(12) }],
   ])("rejects a keypair with %s", (_label, override) => {
     expect(() =>

@@ -28,7 +28,7 @@ export const finishRegistrationInputSchema = z.object({
   // The default vault: created together with the account (first key version, no
   // earlier keys), or a linked local vault's as it is (ADR 0001 D9).
   personalVault: linkedVaultInputSchema,
-  // The X25519 keypair for sharing (first key version).
+  // The sharing keypair (X-Wing + X25519, first key version).
   userKeyPair: userKeyPairSchema.extend({ keyVersion: z.literal(1) }),
   // Linking a local vault (ADR 0001 D9): its other vaults, uploaded with their keys as they are.
   vaults: z.array(linkedVaultInputSchema).max(MAX_REGISTRATION_VAULTS).optional(),

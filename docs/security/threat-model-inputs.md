@@ -17,7 +17,7 @@ copy does (the table below: records and keys stay encrypted, the plaintext metad
 | Data | Protection |
 | --- | --- |
 | Record payloads, vault name/icon/colour | XChaCha20-Poly1305 under the vault key, AAD binds `cryptoVersion/stage/vaultId/recordId` and, for a synced (sealed) version, its `version/keyVersion/state` (records), or `vaultId` (meta). Unsent versions (drafts) bind only record and vault; the stage follows from `syncState`, never from the server |
-| Vault keys, X25519 private key | wrapped by the account key (AAD: `vaultId` + `keyVersion` / `keyVersion`) |
+| Vault keys, sharing private key (X-Wing seed + X25519 sender key) | wrapped by the account key (AAD: `vaultId` + `keyVersion` / `keyVersion`) |
 | Earlier vault keys (after a rotation) | each wrapped by the key that replaced it (AAD: `vaultId` + `keyVersion`); whoever holds the current key opens them all |
 | Vaults lost or left with unsent changes (`revoked_vaults` / `revoked_records`) | the vault's last wrap and chain (as above) and the latest unsent version of each record, under the vault key, until the user copies or discards them |
 | Pinned peer keys (`peerKey:<userId>`), removed members (`removedPeer:<vaultId>:<userId>`) in `key_material` | plaintext public keys of other users this device shared with, and whom it removed from which vault (who you share with is visible) |
@@ -407,6 +407,11 @@ or another extension can and cannot do:
   online does. Until then the server takes puts under the old key; the removed member has no server
   access, so only a server leaking ciphertext to them exposes that window. History versions keep the
   old key, so a rotation protects what is written after it, not what was read before.
+- Sealed vault keys and device names (ADR 0006): hybrid X-Wing (X25519 + ML-KEM-768), so a box the
+  server or a backup keeps can't be opened later by breaking X25519 alone. The sender check stays
+  X25519: a quantum attacker could forge a sender at the time of the attack (not later from a
+  recording). The library (`@noble/post-quantum`, pinned) has no independent audit and doesn't
+  claim constant-time execution; X-Wing is an Internet-Draft, pinned by its test vectors.
 - Public keys come from the server. Each device pins the key it first used for another user
   (TOFU; the inviter's and invitee's after comparing fingerprints out of band) and refuses a
   different one later. A malicious server can still substitute keys on first contact if users

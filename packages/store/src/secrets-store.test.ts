@@ -238,7 +238,7 @@ describe("loadUserKeyPair", () => {
     secretsStore.loadUserKeyPair(keyPair);
 
     expect(secretsStore.userPublicKey).toBe(keyPair.publicKey);
-    expect(peekBuffers().userPrivateKey).toHaveLength(32);
+    expect(peekBuffers().userPrivateKey).toHaveLength(64);
   });
 
   it("rejects a keypair whose public key was swapped, and keeps nothing", () => {
@@ -895,7 +895,8 @@ describe("sharing (ADR 0001 D7)", () => {
   function otherUser() {
     const accountKey = genKey();
     const keyPair = createUserKeyPair(accountKey);
-    return { keyPair, privateKey: unwrapUserPrivateKey(accountKey, keyPair) };
+    const privateKey = unwrapUserPrivateKey(accountKey, keyPair);
+    return { keyPair, secret: { privateKey, publicKey: keyPair.publicKey } };
   }
 
   function unlockAsMember() {
@@ -913,7 +914,7 @@ describe("sharing (ADR 0001 D7)", () => {
 
     expect(keyVersion).toBe(1);
     expect(
-      await openSealedVaultKey(bob.privateKey, keyPair.publicKey, sealedVaultKey, WORK_ID, 1),
+      await openSealedVaultKey(bob.secret, keyPair.publicKey, sealedVaultKey, WORK_ID, 1),
     ).toEqual(workKey);
   });
 
@@ -927,7 +928,7 @@ describe("sharing (ADR 0001 D7)", () => {
 
     expect(rotated.memberKeys).toMatchObject([{ userId: "bob", recipientKeyVersion: 1 }]);
     const opened = await openSealedVaultKey(
-      bob.privateKey,
+      bob.secret,
       keyPair.publicKey,
       rotated.memberKeys[0]!.sealedVaultKey,
       WORK_ID,
@@ -967,7 +968,7 @@ describe("sharing (ADR 0001 D7)", () => {
         role: "write",
         keyVersion: 1,
         recipientKeyVersion: 1,
-        sealedVaultKey: await sealVaultKey(sender.privateKey, keyPair, vaultKey, vaultId, 1),
+        sealedVaultKey: await sealVaultKey(sender.secret, keyPair, vaultKey, vaultId, 1),
         sender: { userId: "alice", email: "alice@example.com", ...sender.keyPair },
         ...encryptVaultMeta(vaultKey, vaultId, { name: "Team" }),
       };
@@ -1033,7 +1034,7 @@ describe("sharing (ADR 0001 D7)", () => {
         keyVersion,
         recipientKeyVersion: 1,
         sealedVaultKey: await sealVaultKey(
-          sender.privateKey,
+          sender.secret,
           secretsStore.userPublicKey!,
           key,
           WORK_ID,

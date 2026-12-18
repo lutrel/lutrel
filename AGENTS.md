@@ -63,7 +63,7 @@ apps/
   desktop/   macOS desktop app: Tauri 2 shell around the bundled web build, tray icon, lock on close
 packages/
   client/    Shared React hooks for auth (useLogin, useRegistration) + tRPC client setup
-  crypto/    All cryptographic primitives (@noble/hashes, @noble/ciphers)
+  crypto/    All cryptographic primitives (@noble/hashes, @noble/ciphers, @noble/post-quantum)
   db/        Drizzle ORM schema + migrations (PostgreSQL)
   schema/    Zod schemas shared between client and server
   store/     On-device SQLite (one DB per profile) + secretsStore
@@ -87,7 +87,7 @@ Nested `CLAUDE.md` files load when you work in their directory:
 - `apps/desktop/CLAUDE.md` — Tauri shell, bundled web build, capabilities and CSP, tray, lock on close
 - `packages/store/CLAUDE.md` — on-device SQLite, migrations, transactions
 - `packages/db/CLAUDE.md` — Postgres dev reset, Drizzle beta
-- `packages/crypto/CLAUDE.md` — password KEK params, Argon2, wrap AADs
+- `packages/crypto/CLAUDE.md` — password KEK params, Argon2, wrap AADs, sharing keypair and seals
 
 Cross-cutting flows (client + store + server + UI) are in `docs/architecture/`. **Read the matching file before
 changing one of these flows:**
@@ -102,7 +102,8 @@ changing one of these flows:**
 - `records.md` — Pass Monitor, security score, breach check, login email, favorites, duplicate, tags and search
 
 Design decisions ("ADR 0001 Dn"): `docs/adr/0001-offline-first-local-vaults.md`; OPAQUE library choice:
-`docs/adr/0002-opaque-library.md`. Sync cursor: `docs/architecture/sync-cursor.md`.
+`docs/adr/0002-opaque-library.md`; post-quantum sharing seal (X-Wing):
+`docs/adr/0006-hybrid-post-quantum-sharing.md`. Sync cursor: `docs/architecture/sync-cursor.md`.
 
 ### Key Hierarchy
 
@@ -112,9 +113,11 @@ recoveryKey ──HKDF──► recoveryKEK ──wrap──► accountKey (back
 recoveryKey ──HKDF──► recoveryAuthKey ──SHA-256──► recoveryVerifier (server, recovery proof)
 accountKey ──wrap──► vaultKey[vaultId] ──encrypt──► records
 vaultKey[v] ──wrap──► vaultKey[v-1]     (rotation chain, `previousKeys`; opens the history)
-accountKey ──wrap──► x25519PrivateKey   (sharing; public key published, `user.publicKey`)
-senderPrivKey + memberPublicKey ──seal──► vaultKey   (invites, rotated keys: `sealVaultKey`, authenticated
-                                                    by the sender; the member rewraps it, `vault.acceptKey`)
+accountKey ──wrap──► sharing private key   (X-Wing seed + X25519 sender key; public key published,
+                                            `user.publicKey`; ADR 0006)
+X-Wing(memberPublicKey) + X25519(senderPrivKey, memberPublicKey) ──HKDF──► seal ──► vaultKey
+                         (invites, rotated keys: `sealVaultKey`, authenticated by the sender;
+                          the member rewraps it, `vault.acceptKey`)
 (biometric KEK / mobile and desktop login bundle also hold the accountKey, never a vault key;
  mobile autofill entries hold decrypted login passwords, under a biometric-gated device key)
 

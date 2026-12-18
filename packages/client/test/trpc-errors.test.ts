@@ -13,7 +13,7 @@ describe("parseServerResponse", () => {
     email: "a@example.com",
     role: "read",
     status: "active",
-    publicKey: { keyVersion: 1, publicKey: btoa("k".repeat(32)) },
+    publicKey: { keyVersion: 1, publicKey: btoa("k".repeat(1248)) },
   };
 
   it("hands back the parsed answer, unknown fields stripped", () => {

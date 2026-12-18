@@ -163,7 +163,7 @@ Settings → Vaults (`VaultMembersDialog`, `InviteMemberDialog`, `VaultInvitatio
 `settings/members` page + `member` / `invite` sheets; errors via `sharingErrorMessage`, per-call by tRPC code):
 `vault.invite` (owners / managers, never above their own role (`canAssignRole`), never the personal vault) stores a
 `pending` `vault_members` row with the vault key sealed to the invitee's current public key from the inviter's
-(`sealVaultKey`: ephemeral + static X25519, so it opens only as from that sender). The invitee lists
+(`sealVaultKey`: X-Wing + the sender's static X25519, so it opens only as from that sender; ADR 0006). The invitee lists
 `vault.invitations`, compares the inviter's fingerprint, and `vault.acceptKey` stores their own wrap (row → `active`).
 After someone else's rotation a member's row keeps their old wrap plus the sealed new key; `record.sync` returns it in
 `keyUpdates` (with the links down to the held key) and `SyncManager`'s `onSharingTasks` (`runSharingTasks`) opens it,

@@ -88,7 +88,7 @@ function decodeServerSession(server: ServerSessionBundle) {
 /** The request-signing keys of a server session, set and wiped together. */
 type ServerKeys = { authKey: Uint8Array; authSalt: Uint8Array; sessionSecret?: Uint8Array };
 
-/** The X25519 keypair (ADR 0001 D7), its private key checked against the public one on load. */
+/** The sharing keypair (ADR 0006), its private key checked against the public one on load. */
 type LoadedKeyPair = { privateKey: Uint8Array; publicKey: string; keyVersion: number };
 
 function wipeServerKeys(keys: ServerKeys) {
@@ -240,7 +240,7 @@ class SecretsStore {
   }
 
   /**
-   * Unwrap the user's X25519 private key with the account key and keep it with
+   * Unwrap the user's sharing private key with the account key and keep it with
    * its public key. Throws (leaving none loaded) when the wrap doesn't open or
    * doesn't belong to the public key: the server handed out a keypair that
    * isn't the user's, and a fingerprint shown for it would vouch for a key the
@@ -738,13 +738,7 @@ class SecretsStore {
     { vaultId, keyVersion }: { vaultId: string; keyVersion: number },
   ): Promise<string> {
     if (!this.keyPair) throw new SessionLockedError();
-    return await sealVaultKey(
-      this.keyPair.privateKey,
-      recipientPublicKey,
-      vaultKey,
-      vaultId,
-      keyVersion,
-    );
+    return await sealVaultKey(this.keyPair, recipientPublicKey, vaultKey, vaultId, keyVersion);
   }
 
   private async openSealed(
@@ -757,7 +751,7 @@ class SecretsStore {
       throw new Error("Sealed to another keypair");
     }
     return await openSealedVaultKey(
-      this.keyPair.privateKey,
+      this.keyPair,
       box.sender.publicKey,
       box.sealedVaultKey,
       vaultId,
@@ -773,11 +767,7 @@ class SecretsStore {
     if (!this.keyPair) throw new SessionLockedError();
     if (keyVersion !== this.keyPair.keyVersion) return null;
     try {
-      const name = await openAnonymousSeal(
-        this.keyPair.privateKey,
-        sealed,
-        ACCOUNT_EVENT_DEVICE_AAD,
-      );
+      const name = await openAnonymousSeal(this.keyPair, sealed, ACCOUNT_EVENT_DEVICE_AAD);
       return new TextDecoder().decode(name);
     } catch {
       return null;

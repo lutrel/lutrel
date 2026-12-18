@@ -27,7 +27,7 @@ const VALID = {
     {
       userId: "0199a3c4-5b6d-7e8f-9a0b-1c2d3e4f5a6c",
       recipientKeyVersion: 1,
-      sealedVaultKey: b64(104),
+      sealedVaultKey: b64(1192),
     },
   ],
 };
@@ -51,7 +51,7 @@ describe("rotateVaultKeyInputSchema", () => {
     ["two seals for one member", { memberKeys: [VALID.memberKeys[0], VALID.memberKeys[0]] }],
     [
       "a seal that isn't a sealed 32-byte key",
-      { memberKeys: [{ ...VALID.memberKeys[0], sealedVaultKey: b64(100) }] },
+      { memberKeys: [{ ...VALID.memberKeys[0], sealedVaultKey: b64(1188) }] },
     ],
     ["no sender keypair version", { senderKeyVersion: undefined }],
   ])("rejects %s", (_label, override) => {
@@ -61,7 +61,7 @@ describe("rotateVaultKeyInputSchema", () => {
 
 describe("canonical base64 vault fields", () => {
   it.each([
-    ["sealedVaultKeySchema", sealedVaultKeySchema, b64(104)],
+    ["sealedVaultKeySchema", sealedVaultKeySchema, b64(1192)],
     ["encryptedMeta", encryptedVaultMetaSchema.shape.encryptedMeta, b64(40)],
     ["metaEncryptionNonce", encryptedVaultMetaSchema.shape.metaEncryptionNonce, b64(23)],
   ])("%s takes only the canonical spelling", (_name, schema, canonical) => {
@@ -72,7 +72,7 @@ describe("canonical base64 vault fields", () => {
   });
 
   it("rejects a non-canonical seal inside a key rotation", () => {
-    const memberKeys = [{ ...VALID.memberKeys[0], sealedVaultKey: nonCanonicalBase64(b64(104)) }];
+    const memberKeys = [{ ...VALID.memberKeys[0], sealedVaultKey: nonCanonicalBase64(b64(1192)) }];
     expect(rotateVaultKeyInputSchema.safeParse({ ...VALID, memberKeys }).success).toBe(false);
   });
 });
@@ -104,7 +104,7 @@ describe("inviteMemberInputSchema", () => {
     keyVersion: 1,
     recipientKeyVersion: 1,
     senderKeyVersion: 1,
-    sealedVaultKey: b64(104),
+    sealedVaultKey: b64(1192),
   };
 
   it("takes an invite and normalises the email", () => {

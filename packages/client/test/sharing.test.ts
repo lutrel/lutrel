@@ -40,7 +40,8 @@ let vault: Vault;
 function otherUser() {
   const accountKey = crypto.getRandomValues(new Uint8Array(32));
   const keyPair = createUserKeyPair(accountKey);
-  return { keyPair, privateKey: unwrapUserPrivateKey(accountKey, keyPair) };
+  const privateKey = unwrapUserPrivateKey(accountKey, keyPair);
+  return { keyPair, secret: { privateKey, publicKey: keyPair.publicKey } };
 }
 
 const previousParams = getPasswordKekParams();
@@ -101,7 +102,7 @@ async function rotatedByAlice(alice = otherUser(), sealer = alice) {
     keyVersion: 2,
     recipientKeyVersion: 1,
     sealedVaultKey: await sealVaultKey(
-      sealer.privateKey,
+      sealer.secret,
       local.material.userKeyPair.publicKey,
       newKey,
       work.vaultId,

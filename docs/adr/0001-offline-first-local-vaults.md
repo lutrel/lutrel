@@ -425,6 +425,10 @@ the history must not leak into the target.
 >   it into a vault they still have (new records) or discards it.
 > - **Organisations** (team-wide vault collections, admins) stay a later stage on this model.
 
+> **Amended 2026-12-18** (post-quantum seal): the X25519-only seal above is replaced by a hybrid one. X-Wing
+> (X25519 + ML-KEM-768) takes the ephemeral step, the sender's static X25519 key still authenticates, and the
+> keypair holds both. Decision, format and library: ADR 0006.
+
 ### D8 — Sync protocol
 
 - **Outbox** (local table): every write is a single SQLite transaction that writes the record

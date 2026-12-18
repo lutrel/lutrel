@@ -3,7 +3,7 @@ import { integer, pgTable, primaryKey, timestamp, varchar } from "drizzle-orm/pg
 import { usersTable } from "./users";
 
 /**
- * A user's X25519 keypair for sharing (ADR 0001 D7). The public key is handed
+ * A user's sharing keypair (X-Wing + X25519, ADR 0006). The public key is handed
  * to other users so they can seal a vault key to it; the private key is wrapped
  * under the user's account key (opaque to the server). Rows are append-only:
  * a rotation adds the next `keyVersion`, the highest one is current.

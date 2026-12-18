@@ -131,14 +131,11 @@ export function isCompleteKeyChain(
   );
 }
 
-/**
- * The user's X25519 keypair (ADR 0001 D7). The private key is wrapped by the
- * account key (AAD: key version) and checked against `publicKey` on unwrap.
- */
+/** Sharing keypair (ADR 0006): X-Wing ‖ X25519 public key; both private seeds wrapped by the account key. */
 export const userKeyPairSchema = z.object({
   keyVersion: z.int32().positive(),
-  publicKey: canonicalBase64().length(44),
-  encryptedPrivateKey: canonicalBase64().length(64),
+  publicKey: canonicalBase64().length(1664),
+  encryptedPrivateKey: canonicalBase64().length(108),
   privateKeyEncryptionNonce: canonicalBase64().length(32),
 });
 

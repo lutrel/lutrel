@@ -52,10 +52,22 @@ base64 text (what the server derives from) from a wiped buffer, never a string.
 
 Wraps are XChaCha20-Poly1305 with AAD (`packages/crypto/src/user-keys.ts`, `user-key-pair.ts`): the
 account key's is purpose-only (`lutrel/account-key/v1`, same wrap on every device), a vault key's binds
-`vaultId` + `keyVersion`, the private key's its `keyVersion` (`unwrapUserPrivateKey` also checks it
-against the public key). Password change / rekey / recovery rewrap only the account key; the keypair
-is created once and `generateUserKeys` never touches it. A public key is verified out of band by its
-`publicKeyFingerprint` (30 digits).
+`vaultId` + `keyVersion`, the private key's its `keyVersion` (`lutrel/user-private-key/v2`;
+`unwrapUserPrivateKey` also checks both halves against the public key). Password change / rekey / recovery
+rewrap only the account key; the keypair is created once and `generateUserKeys` never touches it. A public key
+is verified out of band by its `publicKeyFingerprint` (30 digits, over both halves).
+
+## Sharing keypair and seals (ADR 0006)
+
+Public key `X-Wing (1216 bytes) ‖ X25519 sender key (32)`, private key the two 32-byte seeds (64). X-Wing is
+`ml_kem768_x25519` from `@noble/post-quantum/hybrid.js`, pinned to an exact version and checked against the draft's
+test vectors (`test/fixtures/xwing-draft-11.json`): an upgrade that changes the output fails it, and a new draft
+means new `v3` strings, not a silent change. Never use X-Wing's internal X25519 key for the sender check.
+`sealVaultKey` / `sealToPublicKey`: X-Wing to the recipient + sender × recipient X25519, both into HKDF
+(`sealKey`) salted with the KEM ciphertext and both whole public keys; box `kemCiphertext ‖ nonce ‖ ciphertext`.
+`sealAnonymous` (account event device names, sealed by the server): X-Wing alone. The seal and open functions take
+the loaded keypair (`UserSecretKeyPair`: private key + the public key `unwrapUserPrivateKey` checked), so a seal
+doesn't derive the sender's ML-KEM key again per member. The X25519-only v1 sizes are refused everywhere.
 
 Records: the AAD binds `cryptoVersion/stage/vaultId/recordId` (`src/vault-data.ts`), so a record never opens in another
 vault; a `sealed` one also `version/keyVersion/state` (`recordCipherContext(row, stage)`). `cryptoVersion` is the format

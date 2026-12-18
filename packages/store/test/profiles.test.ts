@@ -26,8 +26,8 @@ const material: AccountKeyMaterial = {
   accountKeyEncryptionNonce: "nonce",
   userKeyPair: {
     keyVersion: 1,
-    publicKey: toBase64(new Uint8Array(32).fill(1)),
-    encryptedPrivateKey: toBase64(new Uint8Array(48).fill(2)),
+    publicKey: toBase64(new Uint8Array(1248).fill(1)),
+    encryptedPrivateKey: toBase64(new Uint8Array(80).fill(2)),
     privateKeyEncryptionNonce: toBase64(new Uint8Array(24).fill(3)),
   },
 };

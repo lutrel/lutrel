@@ -34,8 +34,8 @@ export const MAX_PENDING_INVITES_FROM_ONE_SENDER = 5;
 /** The most invites one user has sent that nobody has accepted or declined yet. */
 export const MAX_PENDING_INVITES_PER_SENDER = 200;
 
-/** `sealVaultKey`'s box: ephemeral key ‖ nonce ‖ 32-byte key + tag (104 bytes). */
-export const sealedVaultKeySchema = canonicalBase64().length(140);
+/** `sealVaultKey`'s box: X-Wing ciphertext ‖ nonce ‖ 32-byte key + tag (1192 bytes). */
+export const sealedVaultKeySchema = canonicalBase64().length(1592);
 
 /** A vault key sealed to one member's public key (ADR 0001 D7). */
 export const memberKeySealSchema = z.object({

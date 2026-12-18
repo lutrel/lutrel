@@ -50,7 +50,10 @@ async function listActivity(session: Session, before?: number) {
     input,
   );
   const page = await caller.activity.list(input);
-  const privateKey = unwrapUserPrivateKey(accountKey, session.userKeyPair);
+  const recipient = {
+    privateKey: unwrapUserPrivateKey(accountKey, session.userKeyPair),
+    publicKey: session.userKeyPair.publicKey,
+  };
   const events = await Promise.all(
     page.events.map(async ({ sealedDeviceName, deviceKeyVersion, ...event }) => ({
       ...event,
@@ -58,7 +61,7 @@ async function listActivity(session: Session, before?: number) {
         sealedDeviceName === null
           ? null
           : new TextDecoder().decode(
-              await openAnonymousSeal(privateKey, sealedDeviceName, ACCOUNT_EVENT_DEVICE_AAD),
+              await openAnonymousSeal(recipient, sealedDeviceName, ACCOUNT_EVENT_DEVICE_AAD),
             ),
       deviceKeyVersion,
     })),

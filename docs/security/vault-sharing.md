@@ -1,16 +1,23 @@
 # Vault sharing
 
-How a vault is shared between accounts (ADR 0001 D7). The server stores who is a member of a vault
+How a vault is shared between accounts (ADR 0001 D7, ADR 0006). The server stores who is a member of a vault
 and with which role. It never sees a vault key.
 
 ## Keys
 
-- Every user has an X25519 keypair. The public key is published; the private key is wrapped by the
-  account key.
+- Every user has a sharing keypair: an X-Wing key (X25519 + ML-KEM-768) that others seal to, and a
+  separate X25519 key that proves who sealed. The public key (both halves) is published; both private
+  keys are wrapped by the account key. Unlocking checks both against the public key.
 - A vault key travels to another member **sealed** to their public key (`sealVaultKey`). The seal
-  combines an ephemeral key with the sender's own key, so a box opens only as coming from the
-  person who sealed it. Someone without the sender's private key (including the server) can't
-  forge one in their name.
+  combines an X-Wing encapsulation to the recipient with the sender's own X25519 key, and both
+  secrets go into the key derivation. So a box opens only as coming from the person who sealed it:
+  someone without the sender's private key (including the server) can't forge one in their name.
+- A recorded box stays closed as long as either X25519 or ML-KEM holds: a box kept by the server (a
+  pending invite, a backup) can't be opened later by breaking X25519 with a quantum computer.
+  Proving the sender is classical (X25519): forging one needs a quantum computer at the time of
+  the attack (ADR 0006).
+- The fingerprint covers the whole public key, so swapping either half changes it. Keys and boxes
+  of the earlier X25519-only format are refused.
 - The recipient opens the box and stores their own copy of the key, wrapped under their account
   key (`vault.acceptKey`). From then on it unlocks like any other vault.
 
@@ -83,4 +90,4 @@ they can still edit, or discard them. Leaving a vault keeps unsent edits the sam
 - Server: `apps/server/src/vault/sharing.ts`, `vault/router.ts` (`rotateKey`), `vault/access.ts`
 - Client: `packages/client/src/vaults/sharing.ts`, `vaults/revoked.ts`,
   `hooks/use-vault-sharing.ts`; key handling in `packages/store/src/secrets-store.ts`
-- Background: ADR 0001 D7, `threat-model-inputs.md`
+- Background: ADR 0001 D7, ADR 0006 (post-quantum seal), `threat-model-inputs.md`

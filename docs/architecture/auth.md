@@ -104,7 +104,7 @@ Registration:
 
 1. Client: `OpaqueClient.registerInit` → sends `registrationRequest` to server
 2. Server: `opaqueServer.registerInit` → returns `registrationResponse`
-3. Client: `registerFinish` → generates `registrationRecord` + key hierarchy: a new account key wrapped twice (password KEK, recovery KEK), the personal vault (`createVault`: client-generated `vaultId` + vault key wrapped by the account key) and the X25519 keypair (`createUserKeyPair`: private key wrapped by the account key)
+3. Client: `registerFinish` → generates `registrationRecord` + key hierarchy: a new account key wrapped twice (password KEK, recovery KEK), the personal vault (`createVault`: client-generated `vaultId` + vault key wrapped by the account key) and the sharing keypair (`createUserKeyPair`: X-Wing + X25519, private key wrapped by the account key)
 4. Server: stores `registrationRecord`, the key set, the keypair (`user_key_pairs`) and the personal vault (`vaults` + owner row in `vault_members`) in one transaction
 
 Login:
@@ -274,7 +274,7 @@ was right); both failures are written without awaiting, so the answer takes as l
 `email_verified`, two-factor on / off / new backup codes, biometric device credential added / removed, `session_revoked`
 (the device is the one signed out), `other_sessions_revoked`, and the administrator's `account_disabled` /
 `account_enabled` (`ADMIN_ACCOUNT_EVENT_TYPES`, no device; shown as "Administrator"). Each row holds only type, device name and time: no
-IP, nothing secret. The device name is sealed to the user's current X25519 public key (`sealAnonymous`, no sender key,
+IP, nothing secret. The device name is sealed to the user's current public key (`sealAnonymous`: X-Wing, no sender key,
 `deviceKeyVersion`), so the server writes it but can't read it back, and a copy of Postgres doesn't show which
 devices someone uses (`device_credentials` keeps no device name either; only a live Redis session holds it in clear); the client opens it in `useAccountActivity` (`secretsStore.openAccountEventDeviceName`; another
 keypair version shows as an unknown device). `newDevice` compares `deviceNameHash` (`hashDeviceName`: HMAC under the

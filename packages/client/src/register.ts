@@ -36,7 +36,7 @@ export type RegistrationKeyring = Pick<
 /**
  * Drive a full OPAQUE registration handshake + key derivation: a new account
  * key, wrapped under the password and a fresh recovery key, plus the personal
- * vault key and the X25519 private key, both wrapped under the account key.
+ * vault key and the sharing private key, both wrapped under the account key.
  *
  * Throws RegistrationStartFailedError or RegistrationFinishFailedError on tRPC failure;
  * on the finish-failure path the recoveryKey buffer has already been wiped.

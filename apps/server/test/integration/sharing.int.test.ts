@@ -3,6 +3,7 @@ import {
   openSealedVaultKey,
   rotateVaultKey,
   sealVaultKey,
+  type UserSecretKeyPair,
   unwrapPreviousVaultKey,
   unwrapUserPrivateKey,
   unwrapVaultKey,
@@ -34,7 +35,7 @@ type User = Awaited<ReturnType<typeof loginAndGetAuthKey>> & {
   email: string;
   userId: string;
   accountKey: Uint8Array;
-  privateKey: Uint8Array;
+  secretKeyPair: UserSecretKeyPair;
   personalVaultId: string;
 };
 
@@ -51,7 +52,10 @@ async function signUp(email: string): Promise<User> {
     email,
     userId: vault!.ownerId,
     accountKey,
-    privateKey: unwrapUserPrivateKey(accountKey, session.userKeyPair),
+    secretKeyPair: {
+      privateKey: unwrapUserPrivateKey(accountKey, session.userKeyPair),
+      publicKey: session.userKeyPair.publicKey,
+    },
     personalVaultId,
   };
 }
@@ -124,7 +128,7 @@ async function invite(inviter: User, vaultId: string, invitee: User, role: Vault
     recipientKeyVersion: invitee.userKeyPair.keyVersion,
     senderKeyVersion: inviter.userKeyPair.keyVersion,
     sealedVaultKey: await sealVaultKey(
-      inviter.privateKey,
+      inviter.secretKeyPair,
       invitee.userKeyPair.publicKey,
       vaultKey,
       vaultId,
@@ -140,7 +144,7 @@ async function accept(invitee: User, vaultId: string): Promise<VaultInvitation> 
   const invitation = (await api.invitations(invitee)).find((i) => i.vaultId === vaultId);
   if (!invitation) throw new Error("no invitation");
   const vaultKey = await openSealedVaultKey(
-    invitee.privateKey,
+    invitee.secretKeyPair,
     invitation.sender.publicKey,
     invitation.sealedVaultKey,
     vaultId,
@@ -174,7 +178,7 @@ async function rotate(user: User, vaultId: string, skip: string[] = []) {
       userId: member.userId,
       recipientKeyVersion: member.publicKey.keyVersion,
       sealedVaultKey: await sealVaultKey(
-        user.privateKey,
+        user.secretKeyPair,
         member.publicKey.publicKey,
         newKey,
         vaultId,
@@ -406,14 +410,14 @@ describe("invites", () => {
 
     // Sealed by Mallory but claimed to be from Alice.
     const forged = await sealVaultKey(
-      mallory.privateKey,
+      mallory.secretKeyPair,
       bob.userKeyPair.publicKey,
       crypto.getRandomValues(new Uint8Array(32)),
       team.vaultId,
       1,
     );
     await expect(
-      openSealedVaultKey(bob.privateKey, invitation.sender.publicKey, forged, team.vaultId, 1),
+      openSealedVaultKey(bob.secretKeyPair, invitation.sender.publicKey, forged, team.vaultId, 1),
     ).rejects.toThrow();
   });
 
@@ -459,7 +463,7 @@ describe("rotation with members", () => {
       sender: { userId: alice.userId, publicKey: alice.userKeyPair.publicKey },
     });
     const opened = await openSealedVaultKey(
-      bob.privateKey,
+      bob.secretKeyPair,
       update.sender.publicKey,
       update.sealedVaultKey,
       team.vaultId,
@@ -533,7 +537,7 @@ describe("rotation with members", () => {
       userId: mallory.userId,
       recipientKeyVersion: 1,
       sealedVaultKey: await sealVaultKey(
-        alice.privateKey,
+        alice.secretKeyPair,
         mallory.userKeyPair.publicKey,
         unwrapVaultKey(alice.accountKey, rotated),
         team.vaultId,

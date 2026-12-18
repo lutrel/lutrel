@@ -39,8 +39,8 @@ describe("user.publicKey (real Postgres + Redis)", () => {
     const rotated = {
       ...current!,
       keyVersion: 2,
-      publicKey: toBase64(crypto.getRandomValues(new Uint8Array(32))),
-      encryptedPrivateKey: "C".repeat(64),
+      publicKey: toBase64(crypto.getRandomValues(new Uint8Array(1248))),
+      encryptedPrivateKey: "C".repeat(108),
       privateKeyEncryptionNonce: "D".repeat(32),
     };
     await db.insert(userKeyPairsTable).values(rotated);

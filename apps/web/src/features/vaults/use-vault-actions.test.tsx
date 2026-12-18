@@ -216,7 +216,7 @@ describe("useVaultActions", () => {
       email: "bob@x.y",
       role: "write",
       status: "active",
-      publicKey: { keyVersion: 1, publicKey: btoa("b".repeat(32)) },
+      publicKey: { keyVersion: 1, publicKey: btoa("b".repeat(1248)) },
     };
     const sealed = { userId: BOB_ID, recipientKeyVersion: 1, sealedVaultKey: "sealed" };
 

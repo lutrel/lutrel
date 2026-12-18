@@ -44,7 +44,7 @@ describe("generateLocalVault", () => {
     const [personal] = vaults;
     expect(memberVaultSchema.parse(personal)).toMatchObject({ kind: "personal", role: "owner" });
     expect(unwrapVaultKey(accountKey, personal!)).toHaveLength(32);
-    expect(unwrapUserPrivateKey(accountKey, material.userKeyPair)).toHaveLength(32);
+    expect(unwrapUserPrivateKey(accountKey, material.userKeyPair)).toHaveLength(64);
   });
 
   it("wraps the same account key under the recovery key, with a matching verifier", async () => {

@@ -88,7 +88,7 @@ describe("registerNewUser", () => {
     const accountKey = await unwrapAccountKeyWithPassword(PASSWORD, userKeys);
 
     expect(userKeyPair.keyVersion).toBe(1);
-    expect(unwrapUserPrivateKey(accountKey, userKeyPair)).toHaveLength(32);
+    expect(unwrapUserPrivateKey(accountKey, userKeyPair)).toHaveLength(64);
     expect(unwrapVaultKey(accountKey, personalVault)).toHaveLength(32);
   });
 

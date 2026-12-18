@@ -9,7 +9,7 @@ const PERSONAL_VAULT_META = { name: "Personal" };
 
 /**
  * A complete new keyring (ADR 0001 D3): a fresh account key wrapped under the
- * password and a fresh recovery key, the personal vault and the X25519 keypair,
+ * password and a fresh recovery key, the personal vault and the sharing keypair,
  * both wrapped under the account key.
  *
  * The caller owns (and wipes) `accountKey` and `recoveryKey`; the recovery key

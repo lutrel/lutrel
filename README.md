@@ -34,7 +34,7 @@ password ──Argon2id──► passwordKEK ──wrap──► accountKey
 recoveryKey ──HKDF──► recoveryKEK ──wrap──► accountKey  (backup)
 recoveryKey ──HKDF──► recoveryAuthKey ──SHA-256──► recoveryVerifier  (server, recovery proof)
 accountKey ──wrap──► vaultKey[vaultId] ──encrypt──► records
-accountKey ──wrap──► x25519PrivateKey  (vault sharing)
+accountKey ──wrap──► sharing private key  (vault sharing: X-Wing + X25519, ADR 0006)
 
 sessionKey ──HKDF──► sessionSecret ──HKDF(+salt)──► authKey  (HMAC request signing)
 ```

@@ -25,10 +25,10 @@ describe("protocol strings", () => {
       mailDomain,
     ].map(toString);
     expect(actual).toEqual([
-      "lutrel/seal/auth/v1",
+      "lutrel/seal/auth/v2",
       "lutrel/opaque-password/v1",
       "lutrel/device-session/v1",
-      "lutrel/seal/anonymous/v1",
+      "lutrel/seal/anonymous/v2",
       "lutrel/device-name-hash/v1",
       "lutrel/email-code/v1",
       "lutrel/mail-domain/v1",
@@ -36,7 +36,7 @@ describe("protocol strings", () => {
   });
 
   it("pins the account event device AAD", () => {
-    expect(toString(ACCOUNT_EVENT_DEVICE_AAD)).toBe("lutrel/account-event-device/v1");
+    expect(toString(ACCOUNT_EVENT_DEVICE_AAD)).toBe("lutrel/account-event-device/v2");
   });
 
   // The remaining AADs are module-private: pin the literals in the source.
@@ -53,9 +53,9 @@ describe("protocol strings", () => {
     [
       "user-key-pair.ts",
       [
-        "lutrel/user-private-key/v1/${keyVersion}",
-        "lutrel/public-key-fingerprint/v1",
-        "lutrel/vault-key-seal/v1/${vaultId}/${keyVersion}",
+        "lutrel/user-private-key/v2/${keyVersion}",
+        "lutrel/public-key-fingerprint/v2",
+        "lutrel/vault-key-seal/v2/${vaultId}/${keyVersion}",
       ],
     ],
     ["device-login.ts", ["lutrel/device-login/v1"]],

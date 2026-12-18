@@ -25,8 +25,8 @@ export const SUCCESS = {
   vaultKeys: [],
   userKeyPair: {
     keyVersion: 1,
-    publicKey: zeros(32),
-    encryptedPrivateKey: zeros(48),
+    publicKey: zeros(1248),
+    encryptedPrivateKey: zeros(80),
     privateKeyEncryptionNonce: zeros(24),
   },
 };

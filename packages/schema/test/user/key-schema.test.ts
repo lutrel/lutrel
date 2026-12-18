@@ -90,8 +90,8 @@ const KEY_FIELDS: [string, string, z.ZodObject, number][] = [
   ["vaultKeyWrapSchema", "vaultKeyEncryptionNonce", vaultKeyWrapSchema, 32],
   ["vaultKeyLinkSchema", "encryptedVaultKey", vaultKeyLinkSchema, 64],
   ["vaultKeyLinkSchema", "vaultKeyEncryptionNonce", vaultKeyLinkSchema, 32],
-  ["userKeyPairSchema", "publicKey", userKeyPairSchema, 44],
-  ["userKeyPairSchema", "encryptedPrivateKey", userKeyPairSchema, 64],
+  ["userKeyPairSchema", "publicKey", userKeyPairSchema, 1664],
+  ["userKeyPairSchema", "encryptedPrivateKey", userKeyPairSchema, 108],
   ["userKeyPairSchema", "privateKeyEncryptionNonce", userKeyPairSchema, 32],
 ];
 
