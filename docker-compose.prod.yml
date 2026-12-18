@@ -24,9 +24,11 @@ services:
     labels:
       caddy_0: ${PUBLIC_HOSTNAME:?PUBLIC_HOSTNAME is required}
       caddy_0.reverse_proxy: "{{upstreams 8080}}"
+      caddy_0.tls.curves: x25519mlkem768 secp384r1
       caddy_0.header.Strict-Transport-Security: "max-age=31536000"
       caddy_1: ${LANDING_HOSTNAMES:?LANDING_HOSTNAMES is required}
       caddy_1.reverse_proxy: "{{upstreams 8081}}"
+      caddy_1.tls.curves: x25519mlkem768 secp384r1
       # One address for search engines: a www. landing hostname redirects to the bare one.
       caddy_1.@www.header_regexp: "www Host ^www\\.(.+)"
       caddy_1.redir: "@www https://{re.www.1}{uri} permanent"
@@ -34,6 +36,7 @@ services:
       # Former hosts of the app: their origin's local vaults and passkeys stay behind (no migration).
       # /sw.js answers 200: browsers drop a worker update that redirects, so the old app would stay.
       caddy_2: ${LEGACY_HOSTNAMES:?LEGACY_HOSTNAMES is required}
+      caddy_2.tls.curves: x25519mlkem768 secp384r1
       caddy_2.handle_0: /sw.js
       caddy_2.handle_0.reverse_proxy: "{{upstreams 8082}}"
       caddy_2.handle_1.redir: "https://${PUBLIC_HOSTNAME}{uri} permanent"
