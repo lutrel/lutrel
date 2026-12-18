@@ -196,7 +196,7 @@ CI split across `.github/workflows/ci.yml` (audit) and `.github/workflows/securi
 - **gitleaks** (pinned release, checksum-verified install) — scans the full git history
   on every run, docs-only changes included. The same tool runs locally as the Lefthook
   pre-commit hook (`gitleaks git --pre-commit --staged`).
-- **Semgrep** (image pinned in `.github/semgrep/Dockerfile`) with `p/owasp-top-ten` +
+- **Semgrep** (image pinned in `infra/semgrep/Dockerfile`) with `p/owasp-top-ten` +
   `p/javascript` + `p/typescript` rule packs; skipped on docs-only changes.
 - **CodeQL** — *not enabled*.
 
