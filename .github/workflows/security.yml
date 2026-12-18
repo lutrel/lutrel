@@ -51,11 +51,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          sparse-checkout: .github/semgrep
+          sparse-checkout: infra/semgrep
           sparse-checkout-cone-mode: false
 
       - id: ref
-        run: echo "image=$(sed -n 's/^FROM //p' .github/semgrep/Dockerfile)" >> "$GITHUB_OUTPUT"
+        run: echo "image=$(sed -n 's/^FROM //p' infra/semgrep/Dockerfile)" >> "$GITHUB_OUTPUT"
 
   semgrep:
     name: semgrep
