@@ -1,5 +1,6 @@
 import { type AuthClient, KE2, OpaqueClient } from "@cloudflare/opaque-ts";
 import {
+  opaqueConfig as config,
   type DeviceAssertion,
   deriveOpaquePassword,
   deviceLoginChallenge,
@@ -25,7 +26,7 @@ import {
 import type { AppRouter } from "@repo/types";
 import { fromBase64, toBase64 } from "@repo/util";
 import { type TRPCClient, TRPCClientError } from "@trpc/client";
-import { b64ToBytes, bytesToB64, opaqueConfig as config, opaqueInput } from "./opaque";
+import { b64ToBytes, bytesToB64, opaqueInput } from "./opaque";
 import {
   noSecondFactor,
   SecondFactorCancelledError,
@@ -135,7 +136,7 @@ export async function loginWithOpaquePassword(
   const email = normalizeEmail(rawEmail);
   const client: AuthClient = new OpaqueClient(config, opaqueKsf);
 
-  const ke1 = await timed("opaque client.authInit (P256)", () =>
+  const ke1 = await timed("opaque client.authInit", () =>
     client.authInit(opaqueInput(opaquePassword)),
   );
   if (ke1 instanceof Error) throw new OpaqueLoginFailedError();
@@ -162,7 +163,7 @@ export async function loginWithOpaquePassword(
     throw new OpaqueLoginFailedError();
   }
 
-  const finished = await timed("opaque client.authFinish (P256)", () =>
+  const finished = await timed("opaque client.authFinish", () =>
     client.authFinish(ke2, OPAQUE_SERVER_IDENTITY, email),
   );
   if (finished instanceof Error) throw new OpaqueLoginFailedError();

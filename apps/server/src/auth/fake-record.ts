@@ -1,6 +1,6 @@
 import { RegistrationRecord } from "@cloudflare/opaque-ts";
-import { hkdf, normalizeEmail, signHmac } from "@repo/crypto";
-import { opaqueConfig, serverKey } from "../opaque";
+import { hkdf, normalizeEmail, opaqueConfig, signHmac } from "@repo/crypto";
+import { serverKey } from "../opaque";
 import { memoizeAsync } from "../util/general";
 
 /**
@@ -17,15 +17,18 @@ const getFakeRecordKey = memoizeAsync(() => hkdf(serverKey, "opaqueFakeRecordKey
 export async function fakeRegistrationRecord(email: string): Promise<RegistrationRecord> {
   const emailSecret = await signHmac(await getFakeRecordKey(), normalizeEmail(email));
 
-  const keySeed = await hkdf(emailSecret, "opaqueFakeKeySeed");
-  const maskingKey = await hkdf(emailSecret, "opaqueFakeMaskingKey");
-  if (
-    keySeed.length !== opaqueConfig.constants.Nseed ||
-    maskingKey.length !== opaqueConfig.hash.Nh
-  ) {
-    throw new Error("fake record: key size mismatch with OPAQUE config");
-  }
-
+  const keySeed = await hkdf(
+    emailSecret,
+    "opaqueFakeKeySeed",
+    undefined,
+    opaqueConfig.constants.Nseed,
+  );
+  const maskingKey = await hkdf(
+    emailSecret,
+    "opaqueFakeMaskingKey",
+    undefined,
+    opaqueConfig.hash.Nh,
+  );
   const { public_key } = await opaqueConfig.ake.deriveAuthKeyPair(keySeed);
 
   // `Envelope` isn't exported; like createFake, use an all-zero envelope

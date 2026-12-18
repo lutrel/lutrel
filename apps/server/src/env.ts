@@ -1,8 +1,8 @@
+import { opaqueConfig } from "@repo/crypto";
 import { isReleaseVersion } from "@repo/schema";
 import { fromBase64, fromString } from "@repo/util";
 import { z } from "zod";
 
-const OPAQUE_SECRET_BYTES = 32;
 const MIN_SERVER_KEY_BYTES = 32;
 const DEFAULT_STORAGE_QUOTA_MB = 100;
 const DEFAULT_KEY_SET_RETENTION_DAYS = 14;
@@ -51,17 +51,18 @@ const releaseVersion = z
 
 const normalizeVersion = (version: string) => version.replace(/^v/, "");
 
-const opaqueSecret = z
-  .string()
-  .refine(
-    isBase64OfLength(OPAQUE_SECRET_BYTES),
-    `must be base64 of ${OPAQUE_SECRET_BYTES} bytes (bun apps/server/scripts/opaque-cf-bootstrap.ts)`,
-  );
+const opaqueSecret = (bytes: number) =>
+  z
+    .string()
+    .refine(
+      isBase64OfLength(bytes),
+      `must be base64 of ${bytes} bytes (bun apps/server/scripts/opaque-cf-bootstrap.ts)`,
+    );
 
 const envFields = z.object({
   NODE_ENV: z.string().optional(),
-  OPAQUE_OPRF_SEED: opaqueSecret,
-  OPAQUE_AKE_PRIVATE_KEY: opaqueSecret,
+  OPAQUE_OPRF_SEED: opaqueSecret(opaqueConfig.hash.Nh),
+  OPAQUE_AKE_PRIVATE_KEY: opaqueSecret(opaqueConfig.ake.Nsk),
   // Used as raw UTF-8 bytes, never trimmed or decoded: any change to the string re-keys every email hash,
   // email-at-rest, TOTP and backup-code ciphertext. Unset, it used to key them with an empty, public key.
   SERVER_DATA_KEY: z

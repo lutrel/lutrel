@@ -826,6 +826,9 @@ importers:
 
   packages/crypto:
     dependencies:
+      '@cloudflare/opaque-ts':
+        specifier: 'catalog:'
+        version: 0.7.5(patch_hash=0b50342a18a86000b7ed24798c2975e3c6c0a5a03d3ee70d8cf75a8aa110dbb4)
       '@noble/ciphers':
         specifier: ^2.2.0
         version: 2.2.0

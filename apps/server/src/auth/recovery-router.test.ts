@@ -1,5 +1,5 @@
-import { nonCanonicalBase64 } from "@repo/schema/testing/non-canonical";
-import { fromBase64, toBase64 } from "@repo/util";
+import { nonCanonicalBase64, withSpareBits } from "@repo/schema/testing/non-canonical";
+import { toBase64 } from "@repo/util";
 import { beforeEach, describe, expect, it } from "vitest";
 import { truncateAll } from "../../test/setup/db-helpers";
 import { clientStartRegistration } from "../../test/setup/opaque-client";
@@ -10,12 +10,6 @@ import { appRouter } from "../router";
 import { createCallerFactory } from "../trpc";
 
 const createCaller = createCallerFactory(appRouter);
-
-// P-256 registration requests (33 bytes) and records (129) use every bit of their last digit;
-// one byte short, the last digit has unused bits a client could set.
-function shortened(b64: string): string {
-  return toBase64(fromBase64(b64).slice(0, -1));
-}
 
 beforeEach(async () => {
   await truncateAll();
@@ -30,7 +24,7 @@ describe("recoveryRouter — input encoding", () => {
     const caller = createCaller(buildTestContext(undefined));
     const { registrationRequest } = await clientStartRegistration(password, email);
     const input = { email, recoveryAuthKey: toBase64(new Uint8Array(32)) };
-    const canonical = shortened(registrationRequest);
+    const canonical = withSpareBits(registrationRequest);
 
     await expect(
       caller.recovery.startRecovery({
@@ -54,7 +48,7 @@ describe("recoveryRouter — input encoding", () => {
     const { registrationRecord } = await started.finish(registrationResponse);
     const { recoveryKey: _, ...userKeys } = await buildUserKeys(password);
     const input = { email, attemptId: crypto.randomUUID(), userKeys };
-    const canonical = shortened(registrationRecord);
+    const canonical = withSpareBits(registrationRecord);
 
     await expect(
       caller.recovery.finishRecovery({

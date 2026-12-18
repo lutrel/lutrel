@@ -7,8 +7,8 @@ import {
 } from "../../src/user/recovery-schema";
 import { nonCanonicalBase64 as nonCanonical } from "../../testing/non-canonical";
 
-// 98 bytes, the size of a P-256 KE1: the last digit before "=" has unused low bits.
-const MESSAGE = Buffer.from(new Uint8Array(98).fill(7)).toString("base64");
+// 130 bytes, the size of a P-384 KE1: the last digit before "=" has unused low bits.
+const MESSAGE = Buffer.from(new Uint8Array(130).fill(7)).toString("base64");
 
 describe("opaqueMessageSchema", () => {
   it("accepts canonical base64", () => {

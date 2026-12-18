@@ -3,14 +3,9 @@ import { config } from "dotenv";
 // The server env: DATABASE_URL and the OPAQUE_* / SERVER_DATA_KEY secrets.
 config({ path: "../../apps/server/.env", quiet: true });
 
+import { type AKEExportKeyPair, OpaqueClient, OpaqueServer } from "@cloudflare/opaque-ts";
 import {
-  type AKEExportKeyPair,
-  getOpaqueConfig,
-  OpaqueClient,
-  OpaqueID,
-  OpaqueServer,
-} from "@cloudflare/opaque-ts";
-import {
+  opaqueConfig as cfg,
   createUserKeyPair,
   createVault,
   deriveOpaquePassword,
@@ -20,6 +15,7 @@ import {
   genKey,
   hashEmail,
   OPAQUE_SERVER_IDENTITY,
+  opaqueKsfInThread,
   unwrapVaultKey,
   wipe,
 } from "@repo/crypto";
@@ -72,7 +68,6 @@ async function seed() {
   await reset(db, schema);
 
   console.log("Registering user...");
-  const cfg = getOpaqueConfig(OpaqueID.OPAQUE_P256);
   const akePrivBytes = fromBase64(OPAQUE_AKE_PRIVATE_KEY);
   const akePublic = cfg.ake.recoverPublicKey(akePrivBytes);
   const akeKeypair: AKEExportKeyPair = {
@@ -82,7 +77,7 @@ async function seed() {
   const oprfSeed = Array.from(fromBase64(OPAQUE_OPRF_SEED));
   const opaqueServer = new OpaqueServer(cfg, oprfSeed, akeKeypair, OPAQUE_SERVER_IDENTITY);
 
-  const client = new OpaqueClient(cfg);
+  const client = new OpaqueClient(cfg, opaqueKsfInThread);
   const opaquePassword = await deriveOpaquePassword(PASSWORD, EMAIL);
   const req = await client.registerInit(toBase64(opaquePassword));
   wipe(opaquePassword);

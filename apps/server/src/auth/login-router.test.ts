@@ -1,6 +1,6 @@
 import { genKey } from "@repo/crypto";
 import { db, usersTable } from "@repo/db";
-import { nonCanonicalBase64 } from "@repo/schema/testing/non-canonical";
+import { nonCanonicalBase64, withSpareBits } from "@repo/schema/testing/non-canonical";
 import { toBase64, UUIDV4_RE } from "@repo/util";
 import { beforeEach, describe, expect, it } from "vitest";
 import { truncateAll } from "../../test/setup/db-helpers";
@@ -151,7 +151,7 @@ describe("loginRouter — edge cases", () => {
     await expect(
       caller.login.finishLogin({
         ...finishInput,
-        finishLoginRequest: nonCanonicalBase64(result.finishLoginRequest),
+        finishLoginRequest: nonCanonicalBase64(withSpareBits(result.finishLoginRequest)),
       }),
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     // Rejected before the attempt was taken: the canonical message still logs in.

@@ -1,16 +1,14 @@
 import {
   type AKEExportKeyPair,
   ExpectedAuthResult,
-  getOpaqueConfig,
   KE1,
   KE3,
   OpaqueClient,
-  OpaqueID,
   OpaqueServer,
   RegistrationRecord,
   RegistrationResponse,
 } from "@cloudflare/opaque-ts";
-import { OPAQUE_SERVER_IDENTITY } from "@repo/crypto";
+import { OPAQUE_SERVER_IDENTITY, opaqueConfig } from "@repo/crypto";
 import { opaqueKsf } from "@repo/crypto/services/opaque-ksf";
 import { SECOND_FACTOR_EXPIRED, SECOND_FACTOR_INVALID } from "@repo/schema";
 import { TRPCClientError } from "@trpc/client";
@@ -42,7 +40,7 @@ const USER_ID = "user-1";
  * takes `CODE` (or answers with `verifyError`).
  */
 async function fakeServer({ twoFactor = false, password = PASSWORD } = {}) {
-  const cfg = getOpaqueConfig(OpaqueID.OPAQUE_P256);
+  const cfg = opaqueConfig;
   const ake = await cfg.ake.generateAuthKeyPair();
   const keypair: AKEExportKeyPair = { private_key: ake.private_key, public_key: ake.public_key };
   const oprfSeed = Array.from(crypto.getRandomValues(new Uint8Array(cfg.hash.Nh)));

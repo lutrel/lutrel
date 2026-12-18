@@ -1,14 +1,13 @@
+import { KE2, OpaqueClient, RegistrationResponse } from "@cloudflare/opaque-ts";
 import {
-  getOpaqueConfig,
-  KE2,
-  OpaqueClient,
-  OpaqueID,
-  RegistrationResponse,
-} from "@cloudflare/opaque-ts";
-import { deriveOpaquePassword, normalizeEmail, OPAQUE_SERVER_IDENTITY, wipe } from "@repo/crypto";
+  opaqueConfig as config,
+  deriveOpaquePassword,
+  normalizeEmail,
+  OPAQUE_SERVER_IDENTITY,
+  opaqueKsfInThread,
+  wipe,
+} from "@repo/crypto";
 import { fromBase64, toBase64 } from "@repo/util";
-
-const config = getOpaqueConfig(OpaqueID.OPAQUE_P256);
 
 function bytesToB64(bytes: number[]): string {
   return toBase64(Uint8Array.from(bytes));
@@ -37,7 +36,7 @@ export async function clientStartRegistration(
   password: string,
   email: string,
 ): Promise<StartedRegistration> {
-  const client = new OpaqueClient(config);
+  const client = new OpaqueClient(config, opaqueKsfInThread);
   const req = await client.registerInit(await opaqueInputFor(password, email));
   if (req instanceof Error) throw req;
 
@@ -64,7 +63,7 @@ type StartedLogin = {
 };
 
 export async function clientStartLogin(password: string, email: string): Promise<StartedLogin> {
-  const client = new OpaqueClient(config);
+  const client = new OpaqueClient(config, opaqueKsfInThread);
   const ke1 = await client.authInit(await opaqueInputFor(password, email));
   if (ke1 instanceof Error) throw ke1;
 

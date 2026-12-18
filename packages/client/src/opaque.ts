@@ -1,15 +1,7 @@
-import {
-  getOpaqueConfig,
-  OpaqueClient,
-  OpaqueID,
-  type RegistrationClient,
-  RegistrationResponse,
-} from "@cloudflare/opaque-ts";
-import { deriveOpaquePassword, OPAQUE_SERVER_IDENTITY, wipe } from "@repo/crypto";
+import { OpaqueClient, type RegistrationClient, RegistrationResponse } from "@cloudflare/opaque-ts";
+import { deriveOpaquePassword, OPAQUE_SERVER_IDENTITY, opaqueConfig, wipe } from "@repo/crypto";
 import { opaqueKsf } from "@repo/crypto/services/opaque-ksf";
 import { fromBase64, toBase64 } from "@repo/util";
-
-export const opaqueConfig = getOpaqueConfig(OpaqueID.OPAQUE_P256);
 
 export function bytesToB64(bytes: number[]): string {
   return toBase64(Uint8Array.from(bytes));

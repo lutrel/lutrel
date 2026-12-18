@@ -39,6 +39,13 @@ openssl rand -hex 32                             # POSTGRES_PASSWORD, POSTGRES_A
 **Never rotate the `OPAQUE_*` values**: losing or changing any of them invalidates every account. Never reuse the
 dev values from your local `apps/server/.env`.
 
+**Upgrading a server from before OPAQUE P-384** (ADR 0002 D1, D2): the release changes the OPAQUE suite and its
+password hashing, so every existing registration stops working and the old 32-byte `OPAQUE_*` values fail startup.
+Generate new ones with the command above. Every existing account must register again: have users export their
+vaults first, delete the old accounts (Admin CLI `users delete`) or start from an empty database, then register and
+import. Update every installed client (web, extension, desktop, mobile) in the same release: old clients and the new
+server cannot talk, nor new clients and an old server.
+
 **3. Fill in `.env.production`**
 
 See [Environment Variables](#environment-variables) below.

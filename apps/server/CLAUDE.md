@@ -114,7 +114,8 @@ validates the OPAQUE secrets, `PREFIX`, `TRUST_PROXY`, `CORS_ORIGIN` and `EXTENS
   Deployed (prod, E2E compose) it is `lutrel_app`, data access only; migrations run before as the owner
   (`packages/db/migrate.ts`, see `packages/db/CLAUDE.md`)
 - `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD` (`requirepass`; required by `docker-compose.prod.yml`, empty = no auth)
-- `OPAQUE_OPRF_SEED`, `OPAQUE_AKE_PRIVATE_KEY` — OPAQUE server secrets, base64 of 32 bytes each (generate with `bun apps/server/scripts/opaque-cf-bootstrap.ts`; must be stable)
+- `OPAQUE_OPRF_SEED`, `OPAQUE_AKE_PRIVATE_KEY` — OPAQUE server secrets, base64 of 48 bytes each (P-384, ADR 0002)
+  (generate with `bun apps/server/scripts/opaque-cf-bootstrap.ts`; must be stable)
 - `SERVER_DATA_KEY` — key for email hashing, email-at-rest, TOTP secret and backup-code keys (must be stable;
   ≥ 32 bytes, `openssl rand -base64 32`; the key is the string's UTF-8 bytes as given, never trimmed or decoded)
 - `REGISTRATION_DISABLED` — `true` requires an invite (`admin.ts invite create`, see Admin CLI below)

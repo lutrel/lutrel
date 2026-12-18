@@ -1,19 +1,28 @@
-// Native scrypt: pure-JS scrypt takes ~20-30 s on Hermes. Same params, byte-identical output
-// (packages/crypto/CLAUDE.md, OPAQUE KSF).
-import { scryptSync } from "react-native-quick-crypto";
+// Native Argon2id on binary input: react-native-argon2 takes only string passwords, and @noble
+// would take far too long on Hermes. Same params, byte-identical (packages/crypto/CLAUDE.md, OPAQUE KSF).
+import { argon2 } from "react-native-quick-crypto";
+import { OPAQUE_KSF_PARAMS, OPAQUE_KSF_SALT_BYTES } from "../util/opaque-argon2";
 
 export interface OpaqueKsf {
   readonly name: string;
-  readonly harden: (input: Uint8Array) => Uint8Array;
+  readonly harden: (input: Uint8Array) => Promise<Uint8Array>;
 }
 
-// scrypt work buffer is 128 * r * N bytes (~32MB here); give maxmem headroom.
-const SCRYPT_OPTS = { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 } as const;
-
 export const opaqueKsf: OpaqueKsf = {
-  name: "scrypt",
-  harden: (input) => {
-    const out = scryptSync(input, new Uint8Array(), 32, SCRYPT_OPTS);
-    return Uint8Array.from(out);
-  },
+  name: "argon2id",
+  harden: (input) =>
+    new Promise((resolve, reject) => {
+      argon2(
+        "argon2id",
+        {
+          message: input,
+          nonce: new Uint8Array(OPAQUE_KSF_SALT_BYTES),
+          parallelism: OPAQUE_KSF_PARAMS.p,
+          tagLength: OPAQUE_KSF_PARAMS.dkLen,
+          memory: OPAQUE_KSF_PARAMS.m,
+          passes: OPAQUE_KSF_PARAMS.t,
+        },
+        (err, out) => (err ? reject(err) : resolve(Uint8Array.from(out))),
+      );
+    }),
 };

@@ -6,6 +6,7 @@ export * from "./src/hash";
 export * from "./src/kdbx";
 export * from "./src/keyring";
 export * from "./src/native-pairing";
+export * from "./src/opaque";
 export * from "./src/password-generator";
 export * from "./src/password-strength";
 export * from "./src/pwned-password";

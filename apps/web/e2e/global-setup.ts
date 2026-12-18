@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getOpaqueConfig, OpaqueID } from "@cloudflare/opaque-ts";
+import { opaqueConfig } from "@repo/crypto";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(__dirname, "../../..");
@@ -43,9 +43,8 @@ async function waitForUrl(url: string, timeoutMs: number) {
 }
 
 export default async function globalSetup() {
-  const cfg = getOpaqueConfig(OpaqueID.OPAQUE_P256);
-  const oprfSeed = crypto.getRandomValues(new Uint8Array(cfg.hash.Nh));
-  const ake = await cfg.ake.generateAuthKeyPair();
+  const oprfSeed = crypto.getRandomValues(new Uint8Array(opaqueConfig.hash.Nh));
+  const ake = await opaqueConfig.ake.generateAuthKeyPair();
   const opaqueOprfSeed = Buffer.from(oprfSeed).toString("base64");
   const opaqueAkePrivateKey = Buffer.from(Uint8Array.from(ake.private_key)).toString("base64");
   const serverDataKey = randomBytes(32).toString("base64");

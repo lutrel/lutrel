@@ -5,6 +5,7 @@ import {
   generateDeviceLoginKeyPair,
   hashEmail,
   hkdf,
+  opaqueConfig,
   wipe,
 } from "@repo/crypto";
 import { db, deviceCredentialsTable, userKeyPairsTable } from "@repo/db";
@@ -29,7 +30,7 @@ import { TRPCError } from "@trpc/server";
 import { and, desc, eq } from "drizzle-orm";
 import { loggedProcedure, shortHash } from "../logger";
 import { recordAuthFailure, recordLogin, recordRateLimited } from "../metrics";
-import { b64ToBytes, bytesToB64, opaqueConfig, opaqueServer, serverKey } from "../opaque";
+import { b64ToBytes, bytesToB64, opaqueServer, serverKey } from "../opaque";
 import { router } from "../trpc";
 import { recordAccountEvent } from "../user/account-events";
 import { accountDisabledError, isUserDisabled } from "../user/disabled";

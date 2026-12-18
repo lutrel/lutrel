@@ -1,13 +1,8 @@
-import {
-  type AKEExportKeyPair,
-  getOpaqueConfig,
-  OpaqueID,
-  OpaqueServer,
-  RegistrationRequest,
-} from "@cloudflare/opaque-ts";
+import { type AKEExportKeyPair, OpaqueServer, RegistrationRequest } from "@cloudflare/opaque-ts";
 import {
   getPasswordKekParams,
   OPAQUE_SERVER_IDENTITY,
+  opaqueConfig,
   setPasswordKekParams,
   unwrapUserPrivateKey,
   unwrapVaultKey,
@@ -37,7 +32,7 @@ const EMAIL = "alice@example.com";
 
 /** A fake `register` router backed by a real in-process OPAQUE server; records what finish got. */
 async function fakeServer() {
-  const cfg = getOpaqueConfig(OpaqueID.OPAQUE_P256);
+  const cfg = opaqueConfig;
   const ake = await cfg.ake.generateAuthKeyPair();
   const keypair: AKEExportKeyPair = { private_key: ake.private_key, public_key: ake.public_key };
   const oprfSeed = Array.from(crypto.getRandomValues(new Uint8Array(cfg.hash.Nh)));

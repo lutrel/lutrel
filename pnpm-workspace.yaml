@@ -229,7 +229,7 @@ overrides:
   css-what: "^8.1.0"
 
 patchedDependencies:
-  # Awaits the OPAQUE KSF, so the web client can run scrypt in a worker (opaque-ksf.ts).
+  # Awaits the OPAQUE KSF, so the web client can run Argon2id in a worker (opaque-ksf.ts).
   "@cloudflare/opaque-ts@0.7.5": patches/@cloudflare__opaque-ts@0.7.5.patch
   react-native-argon2: patches/react-native-argon2.patch
 

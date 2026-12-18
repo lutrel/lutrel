@@ -5,8 +5,9 @@ router list are in `apps/server/CLAUDE.md`; the key hierarchy in the root `AGENT
 
 ## OPAQUE
 
-OPAQUE is `@cloudflare/opaque-ts` (P-256, scrypt KSF from `@repo/crypto/services/opaque-ksf`). It never gets the
-password: every registration, login, password change and recovery passes `deriveOpaquePassword(password, email)`
+OPAQUE is `@cloudflare/opaque-ts` (P-384, Argon2id KSF from `@repo/crypto/services/opaque-ksf`, ADR 0002). It never
+gets the password: every registration, login, password change and recovery passes
+`deriveOpaquePassword(password, email)`
 (HKDF, `opaqueInputFor` / `loginWithOpaquePassword` in `packages/client`). That buffer, not the password, is what
 `secretsStore` keeps (`keepOpaquePassword`, wiped on lock) for the reconnect (and to get online for a pending web
 biometric enrollment); it is never stored.

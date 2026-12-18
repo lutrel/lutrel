@@ -1,19 +1,11 @@
-import {
-  type AKEExportKeyPair,
-  getOpaqueConfig,
-  OpaqueID,
-  OpaqueServer,
-  RegistrationRequest,
-} from "@cloudflare/opaque-ts";
-import { OPAQUE_SERVER_IDENTITY } from "@repo/crypto";
+import { type AKEExportKeyPair, OpaqueServer, RegistrationRequest } from "@cloudflare/opaque-ts";
+import { OPAQUE_SERVER_IDENTITY, opaqueConfig } from "@repo/crypto";
 import { fromBase64, fromString } from "@repo/util";
 import { TRPCError } from "@trpc/server";
 import { serverEnv } from "./env";
 
 // Pure TypeScript on crypto.subtle, so one package runs on Bun, web and React Native.
 // Why not @serenity-kit/opaque: docs/adr/0002-opaque-library.md.
-
-export const opaqueConfig = getOpaqueConfig(OpaqueID.OPAQUE_P256);
 
 // Losing either secret invalidates all registrations (apps/server/CLAUDE.md, env vars).
 const akePrivBytes = fromBase64(serverEnv.OPAQUE_AKE_PRIVATE_KEY);

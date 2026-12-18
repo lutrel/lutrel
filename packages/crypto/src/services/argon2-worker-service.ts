@@ -31,7 +31,7 @@ export const argon2WorkerService = {
     );
   },
 
-  /** OPAQUE's scrypt KSF (`opaqueScrypt`), off the main thread. Needs a `Worker`: see `opaqueKsf`. */
+  /** OPAQUE's Argon2id KSF (`opaqueArgon2`), off the main thread. Needs a `Worker`: see `opaqueKsf`. */
   opaqueKsf(input: Uint8Array): Promise<Uint8Array> {
     const inputCopy = input.slice().buffer;
     return request({ type: "opaque-ksf", input: inputCopy }, inputCopy);

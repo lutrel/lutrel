@@ -1,5 +1,5 @@
 import { type Argon2Params, argon2Async } from "../util/argon2-impl";
-import { opaqueScrypt } from "../util/opaque-scrypt";
+import { opaqueArgon2 } from "../util/opaque-argon2";
 import { serveOffThread } from "../util/worker-client";
 
 export type KdfRequest =
@@ -12,12 +12,12 @@ export type KdfRequest =
   | { type: "opaque-ksf"; input: ArrayBuffer };
 
 async function run(msg: KdfRequest): Promise<Uint8Array> {
-  if (msg.type === "opaque-ksf") return opaqueScrypt(new Uint8Array(msg.input));
+  if (msg.type === "opaque-ksf") return opaqueArgon2(new Uint8Array(msg.input));
   const { variant = "argon2id", ...opts } = msg.params;
   return argon2Async(variant, msg.password, new Uint8Array(msg.salt), opts);
 }
 
-// Argon2 (password KEK) and OPAQUE's scrypt KSF: both too slow for the main thread.
+// Argon2id for the password KEK and OPAQUE's KSF: both too slow for the main thread.
 serveOffThread<KdfRequest>(async (msg) => {
   const key = (await run(msg)).buffer as ArrayBuffer;
   return { result: key, transfer: [key] };

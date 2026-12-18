@@ -28,10 +28,13 @@ decrypt rejects with `DecryptWorkerLoadError` and starts no keyless worker until
 
 ## OPAQUE KSF
 
-`services/opaque-ksf.ts` (`opaqueKsf`, passed to every `OpaqueClient`): scrypt N=32768 r=8 p=1, byte-identical to the
-library's `ScryptMemHardFn` (`util/opaque-scrypt.ts`; changing it breaks every registration). Web runs it in the Argon2
-worker (`argon2WorkerService.opaqueKsf`, same queue), in-thread without `Worker` (Node); mobile native scrypt
-(`.native.ts`, react-native-quick-crypto). An async `harden` needs our patch of @cloudflare/opaque-ts
+The suite is `opaqueConfig` (`src/opaque.ts`, P-384): server, clients, dev seed and tests all take it from here.
+`services/opaque-ksf.ts` (`opaqueKsf`, passed to every `OpaqueClient`): Argon2id m=64 MiB t=3 p=4, 16 zero bytes of
+salt, 48 bytes out (`util/opaque-argon2.ts`, ADR 0002 D2; fixed for every device, changing it breaks every
+registration, the pinned value in `test/opaque-argon2.test.ts` guards it). Web runs it in the Argon2 worker
+(`argon2WorkerService.opaqueKsf`, same queue), in-thread without `Worker` (Node; `opaqueKsfInThread` for the dev
+seed and server tests, outside a client bundle); mobile the native Argon2id of react-native-quick-crypto (`.native.ts`,
+binary input). An async `harden` needs our patch of @cloudflare/opaque-ts
 (`patches/@cloudflare__opaque-ts@0.7.5.patch`, awaits it): re-check it on every library upgrade.
 
 ## Password normalisation (NFKC)

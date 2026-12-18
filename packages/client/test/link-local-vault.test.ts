@@ -1,10 +1,8 @@
 import {
   type AKEExportKeyPair,
   ExpectedAuthResult,
-  getOpaqueConfig,
   KE1,
   KE3,
-  OpaqueID,
   OpaqueServer,
   RegistrationRecord,
   RegistrationRequest,
@@ -13,6 +11,7 @@ import {
   createVault,
   getPasswordKekParams,
   OPAQUE_SERVER_IDENTITY,
+  opaqueConfig,
   rotateVaultKey,
   setPasswordKekParams,
   unwrapVaultKey,
@@ -40,7 +39,7 @@ const EMAIL = "alice@example.com";
 // `register` + `login` on a real in-process OPAQUE server; like the real one, a second
 // registration of an email changes nothing.
 async function fakeServer() {
-  const cfg = getOpaqueConfig(OpaqueID.OPAQUE_P256);
+  const cfg = opaqueConfig;
   const ake = await cfg.ake.generateAuthKeyPair();
   const keypair: AKEExportKeyPair = { private_key: ake.private_key, public_key: ake.public_key };
   const oprfSeed = Array.from(crypto.getRandomValues(new Uint8Array(cfg.hash.Nh)));

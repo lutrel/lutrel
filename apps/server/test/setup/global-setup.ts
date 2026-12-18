@@ -1,10 +1,10 @@
 import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { getOpaqueConfig, OpaqueID } from "@cloudflare/opaque-ts";
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import { Client } from "pg";
 import { GenericContainer, type StartedTestContainer } from "testcontainers";
+import { generateOpaqueSecrets } from "../../scripts/server-secrets";
 
 let pgContainer: StartedPostgreSqlContainer | undefined;
 let redisContainer: StartedTestContainer | undefined;
@@ -21,13 +21,7 @@ async function startWithRetry<T>(start: () => Promise<T>, attempts = 3): Promise
 }
 
 export async function setup() {
-  const cfg = getOpaqueConfig(OpaqueID.OPAQUE_P256);
-  const oprfSeed = crypto.getRandomValues(new Uint8Array(cfg.hash.Nh));
-  const ake = await cfg.ake.generateAuthKeyPair();
-  process.env.OPAQUE_OPRF_SEED = Buffer.from(oprfSeed).toString("base64");
-  process.env.OPAQUE_AKE_PRIVATE_KEY = Buffer.from(Uint8Array.from(ake.private_key)).toString(
-    "base64",
-  );
+  Object.assign(process.env, await generateOpaqueSecrets());
   process.env.SERVER_DATA_KEY = randomBytes(32).toString("base64");
 
   [pgContainer, redisContainer] = await Promise.all([

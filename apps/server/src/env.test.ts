@@ -1,10 +1,11 @@
 import { randomBytes } from "node:crypto";
+import { opaqueConfig } from "@repo/crypto";
 import { describe, expect, it } from "vitest";
 import { parseServerEnv } from "./env";
 
 const valid = {
-  OPAQUE_OPRF_SEED: randomBytes(32).toString("base64"),
-  OPAQUE_AKE_PRIVATE_KEY: randomBytes(32).toString("base64"),
+  OPAQUE_OPRF_SEED: randomBytes(opaqueConfig.hash.Nh).toString("base64"),
+  OPAQUE_AKE_PRIVATE_KEY: randomBytes(opaqueConfig.ake.Nsk).toString("base64"),
   SERVER_DATA_KEY: randomBytes(32).toString("base64"),
 };
 
@@ -33,6 +34,7 @@ describe("parseServerEnv", () => {
     ["unset", undefined],
     ["not base64", "%".repeat(44)],
     ["the wrong length", randomBytes(16).toString("base64")],
+    ["P-256 sized", randomBytes(32).toString("base64")],
   ])("refuses OPAQUE secrets that are %s", (_, value) => {
     expect(() => parseServerEnv({ ...valid, OPAQUE_OPRF_SEED: value })).toThrow(/OPAQUE_OPRF_SEED/);
     expect(() => parseServerEnv({ ...valid, OPAQUE_AKE_PRIVATE_KEY: value })).toThrow(

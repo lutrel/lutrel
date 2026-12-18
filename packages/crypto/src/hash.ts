@@ -5,15 +5,16 @@ import { hkdfInfo } from "./util/constants";
 import { genSalt, wipe } from "./util/secrets-utils";
 import { normalize, normalizeEmail } from "./util/string-utils";
 
-/** HKDF-SHA256 with the info string registered for `info`, 32-byte output. */
+/** HKDF-SHA256 with the info string registered for `info`, 32-byte output unless `length` says otherwise. */
 export async function hkdf(
   inputKey: Uint8Array,
   info: keyof typeof hkdfInfo,
   salt?: Uint8Array,
+  length = 32,
 ): Promise<Uint8Array> {
   const infoData = hkdfInfo[info];
 
-  return await hkdf_(sha256, inputKey, salt, infoData, 32);
+  return await hkdf_(sha256, inputKey, salt, infoData, length);
 }
 
 const BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
