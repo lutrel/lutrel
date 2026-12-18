@@ -18,4 +18,6 @@ export default defineMain({
     getAbsolutePath("@storybook/addon-themes"),
   ],
   framework: getAbsolutePath("@storybook/react-vite"),
+  // `typescript` stays on 6 for Stryker; docgen needs the 7.1 API, installed as this alias.
+  typescript: { docgenSpecifier: "@typescript/native" },
 });

@@ -66,7 +66,7 @@ catalog:
   tailwind-merge: ^3.6.0
   tailwindcss: ^4.3.2
   testcontainers: ^12.0.4
-  # Stays on 6: Storybook docgen and Stryker need the JS API that TypeScript 7.0 lacks.
+  # Stays on 6: Stryker needs the JS API that TypeScript 7 lacks (Storybook docgen uses the 7.1 alias).
   # Typechecking runs on 7 via tsc7; see packages/typescript-config/README.md.
   typescript: ~6.0.3
   uniwind: ^1.10.0
@@ -108,6 +108,37 @@ minimumReleaseAgeExclude:
   - source-map-js@1.2.2
   # cross-spawn security fix (see overrides), younger than minimumReleaseAge.
   - cross-spawn@7.1.2
+  # Storybook 11 / TS 7.1 docgen (PB-196), younger than minimumReleaseAge.
+  - "@storybook/addon-a11y@11.0.7"
+  - "@storybook/addon-docs@11.0.7"
+  - "@storybook/addon-themes@11.0.7"
+  - "@storybook/addon-vitest@11.0.7"
+  - "@storybook/builder-vite@11.0.7"
+  - "@storybook/react-vite@11.0.7"
+  - "@storybook/react@11.0.7"
+  - "@typescript/typescript-aix-ppc64@7.1.2"
+  - "@typescript/typescript-android-arm64@7.1.2"
+  - "@typescript/typescript-darwin-arm64@7.1.2"
+  - "@typescript/typescript-darwin-x64@7.1.2"
+  - "@typescript/typescript-freebsd-arm64@7.1.2"
+  - "@typescript/typescript-freebsd-x64@7.1.2"
+  - "@typescript/typescript-linux-arm@7.1.2"
+  - "@typescript/typescript-linux-arm64@7.1.2"
+  - "@typescript/typescript-linux-loong64@7.1.2"
+  - "@typescript/typescript-linux-mips64el@7.1.2"
+  - "@typescript/typescript-linux-ppc64@7.1.2"
+  - "@typescript/typescript-linux-riscv64@7.1.2"
+  - "@typescript/typescript-linux-s390x@7.1.2"
+  - "@typescript/typescript-linux-x64@7.1.2"
+  - "@typescript/typescript-netbsd-arm64@7.1.2"
+  - "@typescript/typescript-netbsd-x64@7.1.2"
+  - "@typescript/typescript-openbsd-arm64@7.1.2"
+  - "@typescript/typescript-openbsd-x64@7.1.2"
+  - "@typescript/typescript-sunos-x64@7.1.2"
+  - "@typescript/typescript-win32-arm64@7.1.2"
+  - "@typescript/typescript-win32-x64@7.1.2"
+  - storybook@11.0.7
+  - typescript@7.1.2
 
 nodeLinker: hoisted
 
