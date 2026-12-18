@@ -37,7 +37,7 @@ catalog:
   expo-blur: ~57.0.3
   expo-clipboard: ~57.0.2
   expo-constants: ~57.0.21
-  expo-dev-client: ~57.0.19
+  expo-dev-client: ~59.0.0
   expo-font: ~57.0.4
   expo-haptics: ~57.0.3
   expo-linking: ~57.0.12
