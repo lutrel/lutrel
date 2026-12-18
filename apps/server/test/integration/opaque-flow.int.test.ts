@@ -26,7 +26,7 @@ const ACCOUNT_KEY_AAD = fromString("lutrel/account-key/v1");
 const vaultKeyAad = (vaultId: string, keyVersion: number) =>
   fromString(`lutrel/vault-key/v1/${vaultId}/${keyVersion}`);
 const privateKeyAad = (keyVersion: number) =>
-  fromString(`lutrel/user-private-key/v1/${keyVersion}`);
+  fromString(`lutrel/user-private-key/v2/${keyVersion}`);
 
 // Registers like the client but keeps the account, personal vault and recovery keys, so each
 // unwrap path can be checked on its own.
