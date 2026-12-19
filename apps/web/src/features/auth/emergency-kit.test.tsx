@@ -13,11 +13,15 @@ vi.mock("@repo/client/src/account/emergency-kit", async (importOriginal) => ({
 
 const kit = () => ({ fileName: "kit.pdf", bytes: new Uint8Array([1, 2, 3]) });
 
-function renderKit(serverUrl: string, recoveryKey = new Uint8Array(32).fill(7)) {
+function renderKit(
+  serverUrl: string,
+  recoveryKey = new Uint8Array(32).fill(7),
+  secretKey?: Uint8Array,
+) {
   const wrapper = ({ children }: { children: ReactNode }) => (
     <ServerUrlContext value={serverUrl}>{children}</ServerUrlContext>
   );
-  return renderHook(() => useEmergencyKit(recoveryKey, { email: " Ada@Example.com " }), {
+  return renderHook(() => useEmergencyKit(recoveryKey, { email: " Ada@Example.com ", secretKey }), {
     wrapper,
   });
 }
@@ -34,6 +38,23 @@ describe("useEmergencyKit", () => {
         account: { email: "ada@example.com", serverUrl: `${window.location.origin}/trpc` },
       }),
     );
+  });
+
+  it("needs both keys copied, or the kit, when there is a secret key", async () => {
+    createEmergencyKit.mockResolvedValue(kit());
+    const secretKey = new Uint8Array([4, 5, 6]);
+    const { result } = renderKit("https://vault.example.com", undefined, secretKey);
+
+    act(() => result.current.markCopied());
+    expect(result.current.saved).toBe(false);
+    act(() => result.current.markSecretKeyCopied());
+    expect(result.current.saved).toBe(true);
+
+    act(() => result.current.reset());
+    expect(result.current.saved).toBe(false);
+    await act(() => result.current.saveKit(() => true));
+    expect(result.current.saved).toBe(true);
+    expect(createEmergencyKit).toHaveBeenLastCalledWith(expect.objectContaining({ secretKey }));
   });
 
   it("counts a handed-over kit as saved and wipes its bytes", async () => {

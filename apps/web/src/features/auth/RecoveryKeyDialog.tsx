@@ -1,5 +1,10 @@
-import { recoveryKeyChunks, useEmergencyKit } from "@repo/client";
-import { wipe } from "@repo/crypto";
+import {
+  RECOVERY_KEY_PURPOSE,
+  recoveryKeyChunks,
+  SECRET_KEY_PURPOSE,
+  useEmergencyKit,
+} from "@repo/client";
+import { formatSecretKey, type SecretKey, wipe } from "@repo/crypto";
 import { toast } from "@repo/ui";
 import { Button } from "@repo/ui/components/Button";
 import {
@@ -19,9 +24,98 @@ import { useCopySecret } from "@/lib/clipboard";
 import { downloadFile } from "@/lib/download";
 import { RECOVERY_KEY_GROUP_COLORS } from "./recovery-key-colors";
 
+function KeyHeading({
+  title,
+  purpose,
+  copyLabel,
+  copied,
+  onCopy,
+}: {
+  title: string;
+  purpose: string;
+  copyLabel: string;
+  copied: boolean;
+  onCopy: () => void;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <div>
+        <h3 className="font-semibold text-sm">{title}</h3>
+        <p className="text-muted-foreground text-xs">{purpose}</p>
+      </div>
+      <Button variant="outline" size="icon" onClick={onCopy} aria-label={copyLabel}>
+        {copied ? <CheckIcon className="text-success" /> : <CopyIcon />}
+      </Button>
+    </div>
+  );
+}
+
+function CopyButton({ copied, onCopy }: { copied: boolean; onCopy: () => void }) {
+  return (
+    <Button variant="outline" size="lg" onClick={onCopy} aria-label="Copy to clipboard">
+      {copied ? (
+        <CheckIcon data-icon="inline-start" className="text-success" />
+      ) : (
+        <CopyIcon data-icon="inline-start" />
+      )}
+      {copied ? "Copied" : "Copy"}
+    </Button>
+  );
+}
+
+/** The secret key's block, followed by the recovery key's heading (`children`). */
+function SecretKeyBlock({
+  secretKey,
+  copied,
+  onCopy,
+  children,
+}: {
+  secretKey: SecretKey;
+  copied: boolean;
+  onCopy: (formatted: string) => void;
+  children: ReactNode;
+}) {
+  const formatted = formatSecretKey(secretKey);
+  return (
+    <>
+      <KeyHeading
+        title="Secret key"
+        purpose={SECRET_KEY_PURPOSE}
+        copyLabel="Copy secret key"
+        copied={copied}
+        onCopy={() => onCopy(formatted)}
+      />
+      <code className={cn(secretBlockClassName, "block break-all")}>{formatted}</code>
+      {children}
+    </>
+  );
+}
+
+function DoneNote({ children }: { children: ReactNode }) {
+  return (
+    <p className="flex items-center gap-2 text-muted-foreground text-xs">
+      <span className="grid size-4 place-items-center rounded bg-primary text-primary-foreground">
+        <CheckIcon className="size-3" aria-hidden />
+      </span>
+      {children}
+    </p>
+  );
+}
+
+function SavedNotes({ copied, kitSaved }: { copied: boolean; kitSaved: boolean }) {
+  return (
+    <>
+      {copied && <DoneNote>Copied to clipboard — paste it into a safe place</DoneNote>}
+      {kitSaved && <DoneNote>Emergency kit downloaded — print it, then delete the file</DoneNote>}
+    </>
+  );
+}
+
 type RecoveryKeyDialogProps = {
   /** Open while set. Wiped once the user confirms. */
   recoveryKey: Uint8Array | null;
+  /** The account's secret key, shown beside the recovery key. Not wiped here: the sign-in still needs it. */
+  secretKey?: SecretKey | null;
   description?: ReactNode;
   /** The account's email, printed on the emergency kit; absent for a local vault. */
   email?: string;
@@ -31,12 +125,15 @@ type RecoveryKeyDialogProps = {
 };
 
 /**
- * Shows a freshly issued recovery key once; "I saved it" unlocks after copying
- * it or downloading the emergency kit (a printable PDF built on the device).
+ * Shows freshly issued keys once; "I saved it" unlocks after copying each of
+ * them or downloading the emergency kit (a printable PDF built on the device).
  */
 export default function RecoveryKeyDialog({
   recoveryKey,
-  description = (
+  secretKey,
+  description = secretKey ? (
+    "Store both keys in a safe place. Neither is ever sent to the server."
+  ) : (
     <>
       Store this key in a safe place. It is the{" "}
       <strong className="font-semibold text-foreground">only way to recover your vault</strong> if
@@ -47,10 +144,17 @@ export default function RecoveryKeyDialog({
   name,
   onDone,
 }: RecoveryKeyDialogProps) {
-  const { copied, markCopied, kitSaved, kitBusy, saved, saveKit, reset } = useEmergencyKit(
-    recoveryKey,
-    { email, name, appUrl: window.location.origin },
-  );
+  const {
+    copied,
+    markCopied,
+    secretKeyCopied,
+    markSecretKeyCopied,
+    kitSaved,
+    kitBusy,
+    saved,
+    saveKit,
+    reset,
+  } = useEmergencyKit(recoveryKey, { email, name, secretKey, appUrl: window.location.origin });
   const copy = useCopySecret();
   const recoveryKeyB64 = useMemo(() => (recoveryKey ? toBase64(recoveryKey) : ""), [recoveryKey]);
   const chunks = useMemo(() => (recoveryKey ? recoveryKeyChunks(recoveryKey) : []), [recoveryKey]);
@@ -58,6 +162,11 @@ export default function RecoveryKeyDialog({
   const onCopy = async () => {
     if (!recoveryKey) return;
     if (await copy(recoveryKeyB64)) markCopied();
+    else toast.error("The key couldn't be copied. Download the emergency kit instead.");
+  };
+
+  const onCopySecretKey = async (formatted: string) => {
+    if (await copy(formatted)) markSecretKeyCopied();
     else toast.error("The key couldn't be copied. Download the emergency kit instead.");
   };
 
@@ -85,14 +194,29 @@ export default function RecoveryKeyDialog({
         if (!open && saved) onConfirm();
       }}
     >
-      <DialogContent showCloseButton={false} className="sm:max-w-lg">
+      <DialogContent
+        showCloseButton={false}
+        className="max-h-[calc(100dvh-4rem)] overflow-y-auto sm:max-w-lg"
+      >
         <DialogHeader className="gap-3">
           <span className="grid size-12 place-items-center rounded-2xl bg-primary text-primary-foreground">
             <KeyRoundIcon className="size-5" aria-hidden />
           </span>
-          <DialogTitle>Save your recovery key</DialogTitle>
+          <DialogTitle>{secretKey ? "Save your keys" : "Save your recovery key"}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
+
+        {secretKey && (
+          <SecretKeyBlock secretKey={secretKey} copied={secretKeyCopied} onCopy={onCopySecretKey}>
+            <KeyHeading
+              title="Recovery key"
+              purpose={RECOVERY_KEY_PURPOSE}
+              copyLabel="Copy recovery key"
+              copied={copied}
+              onCopy={onCopy}
+            />
+          </SecretKeyBlock>
+        )}
 
         {/* Inline chunks with no whitespace between them, so selecting or reading the
             element yields the exact key (grid/flex items would copy with newlines). */}
@@ -110,34 +234,17 @@ export default function RecoveryKeyDialog({
           ))}
         </code>
 
-        {copied && (
-          <p className="flex items-center gap-2 text-muted-foreground text-xs">
-            <span className="grid size-4 place-items-center rounded bg-primary text-primary-foreground">
-              <CheckIcon className="size-3" aria-hidden />
-            </span>
-            Copied to clipboard — paste it into a safe place
-          </p>
-        )}
-
-        {kitSaved && (
-          <p className="flex items-center gap-2 text-muted-foreground text-xs">
-            <span className="grid size-4 place-items-center rounded bg-primary text-primary-foreground">
-              <CheckIcon className="size-3" aria-hidden />
-            </span>
-            Emergency kit downloaded — print it, then delete the file
-          </p>
-        )}
+        <SavedNotes copied={copied || secretKeyCopied} kitSaved={kitSaved} />
 
         <DialogFooter className="sm:grid sm:grid-cols-2">
-          <Button variant="outline" size="lg" onClick={onCopy} aria-label="Copy to clipboard">
-            {copied ? (
-              <CheckIcon data-icon="inline-start" className="text-success" />
-            ) : (
-              <CopyIcon data-icon="inline-start" />
-            )}
-            {copied ? "Copied" : "Copy"}
-          </Button>
-          <Button variant="outline" size="lg" onClick={onDownloadKit} disabled={kitBusy}>
+          {!secretKey && <CopyButton copied={copied} onCopy={onCopy} />}
+          <Button
+            variant="outline"
+            size="lg"
+            className={cn(secretKey && "sm:col-span-2")}
+            onClick={onDownloadKit}
+            disabled={kitBusy}
+          >
             {kitSaved ? (
               <CheckIcon data-icon="inline-start" className="text-success" />
             ) : (

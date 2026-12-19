@@ -1,4 +1,4 @@
-import { normalizeEmail, wipe } from "@repo/crypto";
+import { normalizeEmail, type SecretKey, wipe } from "@repo/crypto";
 import { useCallback, useState } from "react";
 import { createEmergencyKit, type EmergencyKitFile } from "../account/emergency-kit";
 import { useServerUrl } from "../providers/ClientProvider";
@@ -9,6 +9,8 @@ export type EmergencyKitOptions = {
   email?: string;
   name?: string;
   appUrl?: string;
+  /** The account's secret key, if it has one; its owner wipes it. */
+  secretKey?: SecretKey | null;
 };
 
 /**
@@ -19,7 +21,7 @@ export type EmergencyKitOptions = {
 export type EmergencyKitSaveResult = "saved" | "cancelled" | "failed";
 
 /**
- * Saving a freshly issued recovery key in `RecoveryKeyDialog`: copied, or the
+ * Saving freshly issued keys in `RecoveryKeyDialog`: each one copied, or the
  * emergency kit PDF built on the device and handed over by the platform
  * (`handOff`: web downloads it, mobile opens the print sheet; `false` or a
  * throw = not saved). The server address is the one this client talks to.
@@ -29,9 +31,10 @@ export type EmergencyKitSaveResult = "saved" | "cancelled" | "failed";
 export function useEmergencyKit(recoveryKey: Uint8Array | null, options: EmergencyKitOptions) {
   const serverUrl = useServerUrl();
   const [copied, setCopied] = useState(false);
+  const [secretKeyCopied, setSecretKeyCopied] = useState(false);
   const [kitSaved, setKitSaved] = useState(false);
   const [kitBusy, setKitBusy] = useState(false);
-  const { email, name, appUrl } = options;
+  const { email, name, appUrl, secretKey } = options;
 
   const saveKit = useCallback(
     async (
@@ -44,6 +47,7 @@ export function useEmergencyKit(recoveryKey: Uint8Array | null, options: Emergen
         try {
           kit = await createEmergencyKit({
             recoveryKey,
+            secretKey,
             // As the server stores it: what signing in or recovering matches.
             account: email
               ? { email: normalizeEmail(email), serverUrl: absoluteServerUrl(serverUrl) }
@@ -68,21 +72,25 @@ export function useEmergencyKit(recoveryKey: Uint8Array | null, options: Emergen
         setKitBusy(false);
       }
     },
-    [recoveryKey, email, name, appUrl, serverUrl],
+    [recoveryKey, secretKey, email, name, appUrl, serverUrl],
   );
 
   const markCopied = useCallback(() => setCopied(true), []);
+  const markSecretKeyCopied = useCallback(() => setSecretKeyCopied(true), []);
   const reset = useCallback(() => {
     setCopied(false);
+    setSecretKeyCopied(false);
     setKitSaved(false);
   }, []);
 
   return {
     copied,
     markCopied,
+    secretKeyCopied,
+    markSecretKeyCopied,
     kitSaved,
     kitBusy,
-    saved: (copied || kitSaved) && !kitBusy,
+    saved: (kitSaved || (copied && (!secretKey || secretKeyCopied))) && !kitBusy,
     saveKit,
     reset,
   };

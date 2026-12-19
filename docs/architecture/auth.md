@@ -351,7 +351,10 @@ again. The clients don't tell the refusal apart: a login shows it like wrong cre
 
 Emergency kit (`createEmergencyKit` / `useEmergencyKit`, `packages/client/src/account/emergency-kit.ts`): a one-page
 PDF (pdf-lib, loaded on demand) with the email + server (an account; none for a local vault), a write-in field for the
-master password and the recovery key (`recoveryKeyChunks`, the groups both dialogs show). Built on the device only, and
+master password and the recovery key (`recoveryKeyChunks`, the groups both dialogs show). Given an account's secret key
+(`secretKey`, ADR 0008; no flow passes one yet), the PDF and the dialogs hold both keys, each with one line on what it
+is for (`SECRET_KEY_PURPOSE`, `RECOVERY_KEY_PURPOSE`), and "I saved it" needs both copied or the kit; the dialog wipes
+only the recovery key, the secret key belongs to its caller. Built on the device only, and
 only where a recovery key is issued (`RecoveryKeyDialog`: register, local vault, restore, recovery): it can't be made
 later, the key isn't kept (so Settings → Account has no Emergency kit row). Web downloads it (counts as saved once handed over); mobile opens the print sheet (`expo-print`, data URI, the
 dialog hidden meanwhile on iOS; the sheet also saves or shares the PDF), which counts only on iOS, where a cancelled print rejects (copying the key counts on both). The server is printed

@@ -1,4 +1,5 @@
 import { inflateSync } from "node:zlib";
+import { formatSecretKey, generateSecretKey } from "@repo/crypto";
 import { toBase64 } from "@repo/util";
 import { describe, expect, it } from "vitest";
 import {
@@ -11,17 +12,31 @@ import { parseRecoveryKey } from "../src/recover";
 const recoveryKey = Uint8Array.from({ length: 32 }, (_, i) => i * 7 + 3);
 const createdAt = new Date(2026, 9, 11, 12, 0);
 
-/** The text the page draws: standard-font text is written as hex strings in flate streams. */
-function pageText(pdf: Uint8Array): string {
+/** The page's content streams; they are flate-compressed. */
+function contentStreams(pdf: Uint8Array): string[] {
   const raw = Buffer.from(pdf).toString("latin1");
-  const text: string[] = [];
+  const streams: string[] = [];
   for (const match of raw.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)) {
-    let content: string;
     try {
-      content = inflateSync(Buffer.from(match[1] ?? "", "latin1")).toString("latin1");
+      streams.push(inflateSync(Buffer.from(match[1] ?? "", "latin1")).toString("latin1"));
     } catch {
       continue;
     }
+  }
+  return streams;
+}
+
+/** The y of every line of text, from its text matrix. */
+function textBaselines(pdf: Uint8Array): number[] {
+  return contentStreams(pdf).flatMap((content) =>
+    [...content.matchAll(/(-?[\d.]+) Tm/g)].map((match) => Number(match[1])),
+  );
+}
+
+/** The text the page draws: standard-font text is written as hex strings. */
+function pageText(pdf: Uint8Array): string {
+  const text: string[] = [];
+  for (const content of contentStreams(pdf)) {
     for (const hex of content.matchAll(/<([0-9A-Fa-f]+)> Tj/g)) {
       text.push(Buffer.from(hex[1] ?? "", "hex").toString("latin1"));
     }
@@ -64,6 +79,41 @@ describe("createEmergencyKit", () => {
     expect(text).toContain("Home");
     expect(text).not.toContain("Server");
     expect(text).toContain(recoveryKeyChunks(recoveryKey).join("  "));
+  });
+
+  it("prints both keys of an account with a secret key, each with what it is for", async () => {
+    const secretKey = generateSecretKey();
+    const formatted = formatSecretKey(secretKey);
+    const pending = createEmergencyKit({
+      recoveryKey,
+      secretKey,
+      // The longest kit: every optional field.
+      account: { email: "ada@example.com", serverUrl: "https://vault.example.com/api" },
+      appUrl: "https://vault.example.com",
+      name: "Home",
+      createdAt,
+    });
+    // The caller may wipe the key while the PDF is built.
+    secretKey.fill(0);
+    const kit = await pending;
+
+    const text = pageText(kit.bytes).replaceAll("\n", " ");
+    expect(text).toContain(formatted);
+    expect(text).toContain(recoveryKeyChunks(recoveryKey).join("  "));
+    expect(text).toContain("Needed with your password to sign in on a new device.");
+    expect(text).toContain("Replaces your password and secret key if you lose them.");
+    // One page: nothing runs off the bottom of it.
+    expect(Math.min(...textBaselines(kit.bytes))).toBeGreaterThan(30);
+    expect(Buffer.from(kit.bytes).toString("latin1")).not.toContain(formatted);
+  });
+
+  it("says nothing of a secret key for an account without one", async () => {
+    const kit = await createEmergencyKit({
+      recoveryKey,
+      account: { email: "ada@example.com", serverUrl: "https://vault.example.com" },
+      createdAt,
+    });
+    expect(pageText(kit.bytes)).not.toMatch(/secret key/i);
   });
 
   it("keeps the email out of the metadata", async () => {

@@ -1,3 +1,4 @@
+import { formatSecretKey, type SecretKey } from "@repo/crypto";
 import { localDateStamp, toBase64 } from "@repo/util";
 import type { PDFFont, PDFPage } from "pdf-lib";
 
@@ -17,8 +18,14 @@ export function recoveryKeyChunks(recoveryKey: Uint8Array, parts = RECOVERY_KEY_
   );
 }
 
+/** One line each on what the two keys are for, for the kit and the dialogs (ADR 0008 D7). */
+export const SECRET_KEY_PURPOSE = "Needed with your password to sign in on a new device.";
+export const RECOVERY_KEY_PURPOSE = "Replaces your password and secret key if you lose them.";
+
 export type EmergencyKitInput = {
   recoveryKey: Uint8Array;
+  /** The account's secret key, if it has one. */
+  secretKey?: SecretKey | null;
   /** The server account; absent for a local vault (no server, no email). */
   account?: { email: string; serverUrl: string };
   /** Where the web app is opened, when it has an address of its own. */
@@ -68,12 +75,13 @@ function wrap(text: string, font: PDFFont, size: number, width: number): string[
 /**
  * The emergency kit: a one-page, printable PDF with what's needed to get back
  * into the vault: the email and server (an account), a field to write the
- * master password in by hand, and the recovery key. Built on the device only;
- * the recovery key never reaches the server. The caller wipes `bytes` once it
+ * master password in by hand, and the keys. Built on the device only;
+ * neither key reaches the server. The caller wipes `bytes` once it
  * has handed them over.
  */
 export async function createEmergencyKit(input: EmergencyKitInput): Promise<EmergencyKitFile> {
-  // Read before the first await: the caller may wipe the key while the PDF is built.
+  // Read before the first await: the caller may wipe the keys while the PDF is built.
+  const secretKey = input.secretKey ? formatSecretKey(input.secretKey) : undefined;
   const key = recoveryKeyChunks(input.recoveryKey).join("  ");
   // Loaded on demand: only needed the moment a recovery key is issued.
   const { PDFDocument, StandardFonts, rgb } = await import("pdf-lib");
@@ -96,6 +104,9 @@ export async function createEmergencyKit(input: EmergencyKitInput): Promise<Emer
   const rule = rgb(0.82, 0.82, 0.85);
 
   let y = PAGE.height - MARGIN;
+  // A second key has to fit on the same page.
+  const headingGap = secretKey ? 16 : 26;
+  const keyBox = secretKey ? 36 : 52;
 
   const text = (value: string, opts: { font?: PDFFont; size?: number; muted?: boolean } = {}) => {
     const font = opts.font ?? sans;
@@ -107,7 +118,7 @@ export async function createEmergencyKit(input: EmergencyKitInput): Promise<Emer
   };
 
   const heading = (value: string) => {
-    y -= 26;
+    y -= headingGap;
     page.drawLine({
       start: { x: MARGIN, y },
       end: { x: PAGE.width - MARGIN, y },
@@ -117,6 +128,28 @@ export async function createEmergencyKit(input: EmergencyKitInput): Promise<Emer
     y -= 8;
     text(value.toUpperCase(), { font: bold, size: 9, muted: true });
     y -= 4;
+  };
+
+  const boxedKey = (value: string) => {
+    y -= 10;
+    page.drawRectangle({
+      x: MARGIN,
+      y: y - keyBox,
+      width: CONTENT_WIDTH,
+      height: keyBox,
+      color: rgb(0.96, 0.96, 0.97),
+      borderColor: rule,
+      borderWidth: 1,
+    });
+    const size = 15;
+    page.drawText(value, {
+      x: MARGIN + (CONTENT_WIDTH - mono.widthOfTextAtSize(value, size)) / 2,
+      y: y - keyBox / 2 - size / 3,
+      size,
+      font: mono,
+      color: ink,
+    });
+    y -= keyBox;
   };
 
   const field = (label: string, value: string) => {
@@ -158,35 +191,23 @@ export async function createEmergencyKit(input: EmergencyKitInput): Promise<Emer
     borderWidth: 1,
   });
 
+  if (secretKey) {
+    heading("Secret key");
+    text(SECRET_KEY_PURPOSE, { muted: true });
+    boxedKey(secretKey);
+  }
+
   heading("Recovery key");
+  const purpose = secretKey ? RECOVERY_KEY_PURPOSE : "Resets your password.";
   text(
     input.account
-      ? "Resets your password. Anyone who has it (with your email) can take over your " +
+      ? `${purpose} Anyone who has it (with your email) can take over your ` +
           "vault: keep it as safe as the password itself."
-      : "Resets your password. Anyone who has it (with the device) can open your " +
+      : `${purpose} Anyone who has it (with the device) can open your ` +
           "vault: keep it as safe as the password itself.",
     { muted: true },
   );
-  y -= 10;
-  const keyBox = 52;
-  page.drawRectangle({
-    x: MARGIN,
-    y: y - keyBox,
-    width: CONTENT_WIDTH,
-    height: keyBox,
-    color: rgb(0.96, 0.96, 0.97),
-    borderColor: rule,
-    borderWidth: 1,
-  });
-  const keySize = 15;
-  page.drawText(key, {
-    x: MARGIN + (CONTENT_WIDTH - mono.widthOfTextAtSize(key, keySize)) / 2,
-    y: y - keyBox / 2 - keySize / 3,
-    size: keySize,
-    font: mono,
-    color: ink,
-  });
-  y -= keyBox;
+  boxedKey(key);
   y -= 4;
   text("Spaces don't matter when you type it in. Letters are case-sensitive.", {
     size: 9,
@@ -211,8 +232,11 @@ export async function createEmergencyKit(input: EmergencyKitInput): Promise<Emer
 
   y -= 18;
   text(
-    "Generated on your device. The recovery key was never sent to the server; " +
-      "Lutrel cannot recover your vault without it.",
+    secretKey
+      ? "Generated on your device. Neither key was ever sent to the server; " +
+          "Lutrel cannot recover your vault without the recovery key."
+      : "Generated on your device. The recovery key was never sent to the server; " +
+          "Lutrel cannot recover your vault without it.",
     { size: 9, muted: true },
   );
 

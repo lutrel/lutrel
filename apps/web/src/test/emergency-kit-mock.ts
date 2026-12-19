@@ -8,7 +8,13 @@ import { vi } from "vitest";
  */
 export async function emergencyKitMocks() {
   const [
-    { recoveryKeyChunks, RECOVERY_KEY_GROUPS, RECOVERY_KEY_GROUP_LENGTH },
+    {
+      recoveryKeyChunks,
+      RECOVERY_KEY_GROUPS,
+      RECOVERY_KEY_GROUP_LENGTH,
+      RECOVERY_KEY_PURPOSE,
+      SECRET_KEY_PURPOSE,
+    },
     { useEmergencyKit },
     { useCopyToClipboard },
   ] = await Promise.all([
@@ -26,6 +32,8 @@ export async function emergencyKitMocks() {
     recoveryKeyChunks,
     RECOVERY_KEY_GROUPS,
     RECOVERY_KEY_GROUP_LENGTH,
+    RECOVERY_KEY_PURPOSE,
+    SECRET_KEY_PURPOSE,
     useEmergencyKit,
     useCopyToClipboard,
   };

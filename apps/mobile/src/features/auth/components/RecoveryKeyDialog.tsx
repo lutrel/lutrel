@@ -1,11 +1,26 @@
-import { recoveryKeyChunks, useEmergencyKit } from "@repo/client";
-import { wipe } from "@repo/crypto";
+import {
+  RECOVERY_KEY_PURPOSE,
+  recoveryKeyChunks,
+  SECRET_KEY_PURPOSE,
+  useEmergencyKit,
+} from "@repo/client";
+import { formatSecretKey, type SecretKey, wipe } from "@repo/crypto";
 import { Button, WindowOverlay } from "@repo/ui-native";
 import { toBase64 } from "@repo/util";
 import * as Print from "expo-print";
 import { KeyRound } from "lucide-react-native";
 import { type ReactNode, useMemo } from "react";
-import { Alert, Modal, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import {
+  Alert,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useCopySecret } from "@/lib/clipboard";
 
 /**
@@ -45,9 +60,122 @@ const CHUNK_COLOR = [
   "text-[#5b3df0] dark:text-[#c3b4ff]",
 ];
 
+const KEY_BLOCK =
+  "rounded-2xl border border-foreground/10 bg-foreground/3 px-5 py-4 dark:border-white/10 dark:bg-black/30";
+
+function KeyHeading({ title, purpose }: { title: string; purpose: string }) {
+  return (
+    <View className="-mb-3 gap-0.5">
+      <Text className="font-display-bold text-popover-foreground text-sm">{title}</Text>
+      <Text className="text-muted-foreground text-xs leading-4">{purpose}</Text>
+    </View>
+  );
+}
+
+/** The secret key's block, followed by the recovery key's heading. */
+function SecretKeyBlock({
+  secretKey,
+  onCopy,
+}: {
+  secretKey: SecretKey;
+  onCopy: (formatted: string) => void;
+}) {
+  const formatted = formatSecretKey(secretKey);
+  return (
+    <>
+      <KeyHeading title="Secret key" purpose={SECRET_KEY_PURPOSE} />
+      <Pressable onLongPress={() => onCopy(formatted)} className={KEY_BLOCK}>
+        <Text selectable className="font-mono-medium text-popover-foreground text-sm leading-6">
+          {formatted}
+        </Text>
+      </Pressable>
+      <KeyHeading title="Recovery key" purpose={RECOVERY_KEY_PURPOSE} />
+    </>
+  );
+}
+
+function CopyButton({
+  copied,
+  label,
+  doneLabel,
+  onPress,
+}: {
+  copied: boolean;
+  label: string;
+  doneLabel: string;
+  onPress: () => void;
+}) {
+  return (
+    <Button variant="outline" size="lg" onPress={onPress}>
+      {copied ? doneLabel : label}
+    </Button>
+  );
+}
+
+function CopyButtons({
+  secretKey,
+  copied,
+  secretKeyCopied,
+  onCopy,
+  onCopySecretKey,
+}: {
+  secretKey: SecretKey | null | undefined;
+  copied: boolean;
+  secretKeyCopied: boolean;
+  onCopy: () => void;
+  onCopySecretKey: (formatted: string) => void;
+}) {
+  if (!secretKey) {
+    return (
+      <CopyButton copied={copied} label="Copy to clipboard" doneLabel="Copied" onPress={onCopy} />
+    );
+  }
+  return (
+    <>
+      <CopyButton
+        copied={secretKeyCopied}
+        label="Copy secret key"
+        doneLabel="Secret key copied"
+        onPress={() => onCopySecretKey(formatSecretKey(secretKey))}
+      />
+      <CopyButton
+        copied={copied}
+        label="Copy recovery key"
+        doneLabel="Recovery key copied"
+        onPress={onCopy}
+      />
+    </>
+  );
+}
+
+function DialogHeading({
+  hasSecretKey,
+  description,
+}: {
+  hasSecretKey: boolean;
+  description: string | undefined;
+}) {
+  const fallback = hasSecretKey
+    ? "Store both keys in a safe place. Neither is ever sent to the server."
+    : "Store this key in a safe place. It is the only way to recover your vault if you forget your password. It is shown once and never sent to the server.";
+  return (
+    <View className="gap-3">
+      <View className="h-12 w-12 items-center justify-center rounded-2xl bg-primary">
+        <KeyRound size={20} color="#ffffff" />
+      </View>
+      <Text className="font-display-bold text-[22px] text-popover-foreground tracking-[-0.4px]">
+        {hasSecretKey ? "Save your keys" : "Save your recovery key"}
+      </Text>
+      <Text className="text-muted-foreground text-sm leading-5">{description ?? fallback}</Text>
+    </View>
+  );
+}
+
 type RecoveryKeyDialogProps = {
   /** Visible while set. Wiped once the user confirms. */
   recoveryKey: Uint8Array | null;
+  /** The account's secret key, shown beside the recovery key. Not wiped here: the sign-in still needs it. */
+  secretKey?: SecretKey | null;
   description?: string;
   /** The account's email, printed on the emergency kit; absent for a local vault. */
   email?: string;
@@ -57,21 +185,30 @@ type RecoveryKeyDialogProps = {
 };
 
 /**
- * "I saved it" unlocks after copying the key, or on iOS after printing the kit (Android's print resolves on
+ * "I saved it" unlocks after copying each key shown, or on iOS after printing the kit (Android's print resolves on
  * cancel too). See Emergency kit in docs/architecture/auth.md.
  */
 export function RecoveryKeyDialog({
   recoveryKey,
-  description = "Store this key in a safe place. It is the only way to recover your vault if you forget your password. It is shown once and never sent to the server.",
+  secretKey,
+  description,
   email,
   name,
   onDone,
 }: RecoveryKeyDialogProps) {
-  const { copied, markCopied, kitSaved, kitBusy, saved, saveKit, reset } = useEmergencyKit(
-    recoveryKey,
-    { email, name },
-  );
+  const {
+    copied,
+    markCopied,
+    secretKeyCopied,
+    markSecretKeyCopied,
+    kitSaved,
+    kitBusy,
+    saved,
+    saveKit,
+    reset,
+  } = useEmergencyKit(recoveryKey, { email, name, secretKey });
   const copy = useCopySecret();
+  const insets = useSafeAreaInsets();
   const recoveryKeyB64 = useMemo(() => (recoveryKey ? toBase64(recoveryKey) : ""), [recoveryKey]);
   const chunks = useMemo(() => (recoveryKey ? recoveryKeyChunks(recoveryKey) : []), [recoveryKey]);
 
@@ -79,6 +216,11 @@ export function RecoveryKeyDialog({
     if (!recoveryKey) return;
     if (await copy(recoveryKeyB64)) markCopied();
     else Alert.alert("Recovery key", "The key couldn't be copied. Save the emergency kit instead.");
+  };
+
+  const onCopySecretKey = async (formatted: string) => {
+    if (await copy(formatted)) markSecretKeyCopied();
+    else Alert.alert("Secret key", "The key couldn't be copied. Save the emergency kit instead.");
   };
 
   const onSaveKit = async () => {
@@ -108,23 +250,20 @@ export function RecoveryKeyDialog({
         if (saved) onConfirm();
       }}
     >
-      <View className="flex-1 items-center justify-center bg-black/50 p-5">
-        <View className="w-full gap-5 rounded-3xl border border-foreground/10 bg-popover p-6">
-          <View className="gap-3">
-            <View className="h-12 w-12 items-center justify-center rounded-2xl bg-primary">
-              <KeyRound size={20} color="#ffffff" />
-            </View>
-            <Text className="font-display-bold text-[22px] text-popover-foreground tracking-[-0.4px]">
-              Save your recovery key
-            </Text>
-            <Text className="text-muted-foreground text-sm leading-5">{description}</Text>
-          </View>
+      <View
+        className="flex-1 items-center justify-center bg-black/50 px-5"
+        style={{ paddingTop: insets.top + 20, paddingBottom: insets.bottom + 20 }}
+      >
+        {/* Scrolls: with both keys the card is taller than a small screen. */}
+        <ScrollView
+          className="max-h-full w-full grow-0 rounded-3xl border border-foreground/10 bg-popover"
+          contentContainerClassName="gap-5 p-6"
+        >
+          <DialogHeading hasSecretKey={!!secretKey} description={description} />
+          {secretKey ? <SecretKeyBlock secretKey={secretKey} onCopy={onCopySecretKey} /> : null}
           {/* Color-coded chunks make the key easier to transcribe and compare. One
               `Text` so selecting it yields the exact key. */}
-          <Pressable
-            onLongPress={onCopy}
-            className="rounded-2xl border border-foreground/10 bg-foreground/3 px-5 py-4 dark:border-white/10 dark:bg-black/30"
-          >
+          <Pressable onLongPress={onCopy} className={KEY_BLOCK}>
             <Text selectable className="font-mono-medium text-sm leading-6">
               {chunks.map((part, i) => (
                 <Text key={i} className={CHUNK_COLOR[i % CHUNK_COLOR.length]}>
@@ -134,9 +273,13 @@ export function RecoveryKeyDialog({
             </Text>
           </Pressable>
           <View className="gap-2.5">
-            <Button variant="outline" size="lg" onPress={onCopy}>
-              {copied ? "Copied" : "Copy to clipboard"}
-            </Button>
+            <CopyButtons
+              secretKey={secretKey}
+              copied={copied}
+              secretKeyCopied={secretKeyCopied}
+              onCopy={onCopy}
+              onCopySecretKey={onCopySecretKey}
+            />
             <Button variant="outline" size="lg" loading={kitBusy} onPress={onSaveKit}>
               {kitSaved ? "Emergency kit saved" : "Print or save emergency kit"}
             </Button>
@@ -144,7 +287,7 @@ export function RecoveryKeyDialog({
               I saved it
             </Button>
           </View>
-        </View>
+        </ScrollView>
       </View>
     </DialogPortal>
   );
