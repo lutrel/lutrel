@@ -841,6 +841,7 @@ describe("useConnectServer", () => {
         encryptedAccountKeyRecovery: toBase64(new Uint8Array(48)),
         accountKeyEncryptionNonceRecovery: toBase64(new Uint8Array(24)),
       },
+      secretKey: null,
     };
 
     function withPendingReset() {
@@ -866,6 +867,39 @@ describe("useConnectServer", () => {
       expect(vi.mocked(finishPendingRecovery).mock.invocationCallOrder[0]).toBeLessThan(
         vi.mocked(loginUserCore).mock.invocationCallOrder[0] ?? 0,
       );
+    });
+
+    it("stores the key sealed in it once the server takes it, before clearing it", async () => {
+      const secretKey = generateSecretKey();
+      const { accountKey } = unlockedVault();
+      store.pendingRecovery = true;
+      const sealed = { ...pending, secretKey: toBase64(secretKey) };
+      store.vault.getPendingRecovery.mockResolvedValue(
+        sealPendingRecovery(accountKey, fromString(JSON.stringify(sealed))),
+      );
+
+      expect(await connectOnce()).toBe("online");
+      expect(store.secretKeys.get(ALICE.profileId)).toEqual(secretKey);
+      expect(store.saveSecretKey.mock.invocationCallOrder[0]).toBeLessThan(
+        store.clearPendingRecovery.mock.invocationCallOrder[0]!,
+      );
+      store.secretKeys.clear();
+    });
+
+    it("stores no key when the server refuses it", async () => {
+      const { accountKey } = unlockedVault();
+      store.pendingRecovery = true;
+      const sealed = { ...pending, secretKey: toBase64(generateSecretKey()) };
+      store.vault.getPendingRecovery.mockResolvedValue(
+        sealPendingRecovery(accountKey, fromString(JSON.stringify(sealed))),
+      );
+      vi.mocked(finishPendingRecovery).mockRejectedValueOnce(new RecoveryFailedError());
+      // Refused for real (recovered elsewhere): the new password fails the login as well.
+      vi.mocked(loginUserCore).mockRejectedValue(new OpaqueLoginFailedError());
+
+      expect(await connectOnce()).toBe("rejected");
+      expect(store.clearPendingRecovery).toHaveBeenCalledWith(ALICE.profileId);
+      expect(store.saveSecretKey).not.toHaveBeenCalled();
     });
 
     it("drops it when the server refuses, and logs in as it stands", async () => {
@@ -1227,6 +1261,78 @@ describe("unlock: which profile?", () => {
       expect(secretsStore.keptSecretKey(kept)).toEqual(secretKey);
       // Nothing proved it yet: the login that does stores it.
       expect(store.saveSecretKey).not.toHaveBeenCalled();
+    });
+
+    it("with a reset pending, keeps the OPAQUE password derived with its sealed key", async () => {
+      const keys = account();
+      store.accountKeyMaterial = { ...keys.passwordWrap, userKeyPair: keys.userKeyPair };
+      store.vault.getVaults.mockResolvedValue(keys.wraps);
+      store.secretKeys.set(ALICE.profileId, generateSecretKey());
+      const sealedKey = generateSecretKey();
+      const pending: PendingRecovery = {
+        recoveryAuthKey: B64_32,
+        recoveryKeys: {
+          recoveryKekSalt: B64_32,
+          recoveryVerifier: B64_32,
+          encryptedAccountKeyRecovery: toBase64(new Uint8Array(48)),
+          accountKeyEncryptionNonceRecovery: toBase64(new Uint8Array(24)),
+        },
+        secretKey: toBase64(sealedKey),
+      };
+      store.pendingRecovery = true;
+      store.vault.getPendingRecovery.mockResolvedValue(
+        sealPendingRecovery(keys.accountKey, fromString(JSON.stringify(pending))),
+      );
+      const offline = { ...session, networkOffline: true };
+      const { result } = renderHook(() => useUnlock(), {
+        wrapper: ({ children }) => (
+          <SessionContext.Provider value={offline}>{children}</SessionContext.Provider>
+        ),
+      });
+
+      await act(async () => {
+        expect(
+          await result.current.unlockByEmail(ALICE.email, "pw", undefined, generateSecretKey()),
+        ).toBe(true);
+      });
+
+      const kept = secretsStore.copyOpaquePassword()!;
+      expect(kept).toEqual(await deriveOpaquePassword("pw", ALICE.email, sealedKey));
+      expect(secretsStore.keptSecretKey(kept)).toEqual(sealedKey);
+    });
+
+    it("with a reset pending, keeps no OPAQUE password when the vault locks meanwhile", async () => {
+      const keys = account();
+      store.accountKeyMaterial = { ...keys.passwordWrap, userKeyPair: keys.userKeyPair };
+      store.vault.getVaults.mockResolvedValue(keys.wraps);
+      const pending: PendingRecovery = {
+        recoveryAuthKey: B64_32,
+        recoveryKeys: {
+          recoveryKekSalt: B64_32,
+          recoveryVerifier: B64_32,
+          encryptedAccountKeyRecovery: toBase64(new Uint8Array(48)),
+          accountKeyEncryptionNonceRecovery: toBase64(new Uint8Array(24)),
+        },
+        secretKey: toBase64(generateSecretKey()),
+      };
+      const sealed = sealPendingRecovery(keys.accountKey, fromString(JSON.stringify(pending)));
+      store.pendingRecovery = true;
+      store.vault.getPendingRecovery.mockImplementation(async () => {
+        secretsStore.lock();
+        return sealed;
+      });
+      const offline = { ...session, networkOffline: true };
+      const { result } = renderHook(() => useUnlock(), {
+        wrapper: ({ children }) => (
+          <SessionContext.Provider value={offline}>{children}</SessionContext.Provider>
+        ),
+      });
+
+      await act(async () => {
+        await result.current.unlockByEmail(ALICE.email, "pw", undefined, generateSecretKey());
+      });
+
+      expect(secretsStore.copyOpaquePassword()).toBeUndefined();
     });
 
     it("derives the kept OPAQUE password with the stored key when none is typed", async () => {

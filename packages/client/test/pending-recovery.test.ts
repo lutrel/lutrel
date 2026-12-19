@@ -30,6 +30,7 @@ const pending: PendingRecovery = {
     encryptedAccountKeyRecovery: toBase64(new Uint8Array(48)),
     accountKeyEncryptionNonceRecovery: toBase64(new Uint8Array(24)),
   },
+  secretKey: null,
 };
 
 function serverError(code: string, httpStatus: number) {

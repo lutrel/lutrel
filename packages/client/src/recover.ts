@@ -218,7 +218,8 @@ export type LinkedRecovery = {
 
 /**
  * The proof is the key the server still knows: an earlier pending reset's, when there is one; see
- * docs/architecture/auth.md (Recovery, linked profile).
+ * docs/architecture/auth.md (Recovery, linked profile). `secretKey` (`null`: none) is sealed with
+ * it: the profile's key until the server takes the reset (ADR 0008 D7).
  *
  * Throws like `recoverLocalVault`.
  */
@@ -230,6 +231,7 @@ export async function recoverLinkedVault(
   rawRecoveryKey: string,
   newPassword: string,
   newRecoveryKey: Uint8Array,
+  secretKey: SecretKey | null,
 ): Promise<LinkedRecovery> {
   return await rewrapOnDevice(
     recoveryWrap,
@@ -244,6 +246,7 @@ export async function recoverLinkedVault(
       const pending: PendingRecovery = {
         recoveryAuthKey,
         recoveryKeys: newRecovery,
+        secretKey: secretKey ? toBase64(secretKey) : null,
       };
       const { recoveryVerifier: _, ...newWrap } = newRecovery;
       const plaintext = fromString(JSON.stringify(pending));
@@ -321,6 +324,11 @@ export function parsePendingRecovery(plaintext: Uint8Array): PendingRecovery {
   } finally {
     wipe(plaintext);
   }
+}
+
+/** The secret key a pending reset chose (`null`: none); the caller wipes it. */
+export function pendingSecretKey(pending: PendingRecovery): SecretKey | null {
+  return pending.secretKey === null ? null : fromBase64(pending.secretKey);
 }
 
 /**

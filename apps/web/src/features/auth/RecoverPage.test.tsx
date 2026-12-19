@@ -1,4 +1,5 @@
 import { SessionContext } from "@repo/client/src/providers/SessionProvider";
+import { formatSecretKey, generateSecretKey } from "@repo/crypto";
 import type { LocalProfile } from "@repo/store";
 import { toBase64 } from "@repo/util";
 import userEvent from "@testing-library/user-event";
@@ -7,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { authPaths } from "@/app/route-paths";
 import { renderWithProviders, screen, waitFor } from "@/test/render";
 import RecoverPage from "./RecoverPage";
+import { clearSignInHandoff, peekSignInHandoff } from "./sign-in-handoff";
 
 const checkRecoveryKey = vi.fn();
 const recover = vi.fn();
@@ -25,6 +27,17 @@ let mockProfile: LocalProfile | null = null;
 let mockBiometrics = false;
 let mockNetworkOffline = false;
 let mockSearch = "";
+let mockStoredKey = false;
+let mockKeysHeldFor: string | undefined;
+
+const NEW_SECRET = generateSecretKey();
+const STORED_SECRET = generateSecretKey();
+let heldChoice: string | undefined;
+const takeSecretKey = vi.fn(async (_owner: string, choice: string) => {
+  const changed = heldChoice !== choice;
+  heldChoice = choice;
+  return { key: { new: NEW_SECRET, keep: STORED_SECRET }[choice] ?? null, changed };
+});
 
 vi.mock("@repo/client", async () => {
   const { accountProfileEntry, RECOVERY_ERROR_MESSAGES, RECOVERY_OFFLINE_NOTE } =
@@ -34,6 +47,9 @@ vi.mock("@repo/client", async () => {
   const { useRecoveryKeyFirst } = await vi.importActual<
     typeof import("@repo/client/src/hooks/use-recovery-key-first")
   >("@repo/client/src/hooks/use-recovery-key-first");
+  const { defaultRecoverySecretKeyChoice } = await vi.importActual<
+    typeof import("@repo/client/src/hooks/use-recovery-secret-key")
+  >("@repo/client/src/hooks/use-recovery-secret-key");
   const { SessionContext } = await vi.importActual<
     typeof import("@repo/client/src/providers/SessionProvider")
   >("@repo/client/src/providers/SessionProvider");
@@ -52,6 +68,9 @@ vi.mock("@repo/client", async () => {
     signInToAccount: (...args: unknown[]) => signInToAccount(...args),
     useSecondFactorRequest,
     useRecoveryKeyFirst,
+    defaultRecoverySecretKeyChoice,
+    useRecoverySecretKey: () => ({ take: takeSecretKey, discard: vi.fn() }),
+    useStoredSecretKey: () => mockStoredKey,
     useServerHost: () => "lutrel.example",
     useLogin: () => ({ loginUser: vi.fn() }),
     useUnlock: () => ({ unlock: vi.fn(), unlockLocal, unlockByEmail: vi.fn() }),
@@ -64,6 +83,7 @@ vi.mock("@repo/client", async () => {
         mockRecoveryError &&
         RECOVERY_ERROR_MESSAGES[mockRecoveryError as keyof typeof RECOVERY_ERROR_MESSAGES],
       clearRecoveryError,
+      savedKeysMayHold: (email: string) => email.toLowerCase() === mockKeysHeldFor,
     }),
     useStore: () => ({
       loaded: true,
@@ -124,7 +144,14 @@ async function choosePassword({ confirm = "a new password" } = {}) {
 }
 
 async function saveNewKey() {
-  await userEvent.click(await screen.findByRole("button", { name: /copy to clipboard/i }));
+  await screen.findByRole("button", { name: /i saved it/i });
+  const copySecretKey = screen.queryByRole("button", { name: /copy secret key/i });
+  if (copySecretKey) {
+    await userEvent.click(copySecretKey);
+    await userEvent.click(screen.getByRole("button", { name: /copy recovery key/i }));
+  } else {
+    await userEvent.click(screen.getByRole("button", { name: /copy to clipboard/i }));
+  }
   await userEvent.click(screen.getByRole("button", { name: /i saved it/i }));
 }
 
@@ -140,6 +167,11 @@ beforeEach(() => {
   mockBiometrics = false;
   mockNetworkOffline = false;
   mockSearch = "";
+  mockStoredKey = false;
+  mockKeysHeldFor = undefined;
+  heldChoice = undefined;
+  takeSecretKey.mockClear();
+  clearSignInHandoff();
 });
 
 describe("RecoverPage from the account login", () => {
@@ -161,6 +193,7 @@ describe("RecoverPage from the account login", () => {
         KEY,
         "a new password",
         expect.any(Uint8Array),
+        NEW_SECRET,
       );
     });
   });
@@ -201,6 +234,7 @@ describe("RecoverPage from the account login", () => {
         KEY,
         password,
         expect.any(Uint8Array),
+        NEW_SECRET,
       );
     });
   });
@@ -258,8 +292,8 @@ describe("RecoverPage from the account login", () => {
     await enterKey();
     await choosePassword();
 
-    await screen.findByText(/save this new recovery key before/i);
-    const shown = document.querySelector("code")?.textContent;
+    await screen.findByText(/save these keys before/i);
+    const shown = document.querySelectorAll("code")[1]?.textContent;
     expect(recover).not.toHaveBeenCalled();
     await saveNewKey();
 
@@ -269,6 +303,8 @@ describe("RecoverPage from the account login", () => {
         "alice@example.com",
         "a new password",
         expect.any(Function),
+        undefined,
+        NEW_SECRET,
       );
     });
     expect(sent).toBe(shown);
@@ -380,6 +416,7 @@ describe("RecoverPage from an account's unlock card", () => {
         KEY,
         "a new password",
         expect.any(Uint8Array),
+        NEW_SECRET,
       );
     });
   });
@@ -403,6 +440,8 @@ describe("RecoverPage from an account's unlock card", () => {
         "alice@example.com",
         "a new password",
         expect.any(Function),
+        undefined,
+        NEW_SECRET,
       );
     });
     expect(unlockLocal).not.toHaveBeenCalled();
@@ -413,6 +452,126 @@ describe("RecoverPage from an account's unlock card", () => {
     await userEvent.click(screen.getByRole("button", { name: /^back$/i }));
     expect(navigate).toHaveBeenCalledWith(authPaths.unlock);
   });
+});
+
+describe("RecoverPage secret key (ADR 0008 D7)", () => {
+  async function toPasswordStep() {
+    renderPage();
+    if (!mockProfile) await userEvent.type(screen.getByLabelText("Email"), "alice@example.com");
+    await enterKey();
+    await screen.findByLabelText("New password");
+  }
+
+  it("offers a new key or none, a new one preselected, and puts the new one in the kit", async () => {
+    recover.mockResolvedValue(true);
+    signInToAccount.mockResolvedValue(true);
+    await toPasswordStep();
+
+    expect(screen.queryByRole("radio", { name: /keep this device's/i })).toBeNull();
+    expect(screen.getByRole("radio", { name: /new secret key/i })).toBeChecked();
+    expect(screen.getByRole("radio", { name: /no secret key/i })).not.toBeChecked();
+    await choosePassword();
+
+    expect(await screen.findByText(formatSecretKey(NEW_SECRET))).toBeInTheDocument();
+    expect(recover).not.toHaveBeenCalled();
+    await saveNewKey();
+    await waitFor(() => expect(recover).toHaveBeenCalled());
+    expect(recover.mock.calls[0]?.[4]).toBe(NEW_SECRET);
+  });
+
+  it("preselects keeping the key this device stores, and hands it to the sign-in", async () => {
+    mockProfile = ALICE;
+    mockSearch = "vault=active";
+    mockStoredKey = true;
+    recover.mockResolvedValue(true);
+    signInToAccount.mockResolvedValue(true);
+    await toPasswordStep();
+
+    expect(screen.getByRole("radio", { name: /keep this device's secret key/i })).toBeChecked();
+    await choosePassword();
+    await saveNewKey();
+
+    await waitFor(() => expect(signInToAccount).toHaveBeenCalled());
+    expect(takeSecretKey).toHaveBeenCalledWith("alice@example.com", "keep");
+    expect(recover.mock.calls[0]?.[4]).toBe(STORED_SECRET);
+    expect(signInToAccount.mock.calls[0]?.[5]).toBe(STORED_SECRET);
+  });
+
+  it("resets without a key when none is chosen, the kit holding the recovery key alone", async () => {
+    recover.mockResolvedValue(true);
+    signInToAccount.mockResolvedValue(true);
+    await toPasswordStep();
+
+    await userEvent.click(screen.getByRole("radio", { name: /no secret key/i }));
+    await choosePassword();
+    expect(await screen.findByText("Save your recovery key")).toBeInTheDocument();
+    await saveNewKey();
+
+    await waitFor(() => expect(signInToAccount).toHaveBeenCalled());
+    expect(recover.mock.calls[0]?.[4]).toBeNull();
+    expect(signInToAccount.mock.calls[0]?.[5]).toBeNull();
+  });
+
+  it("hands the email and key to the account login it falls back to, not in the URL", async () => {
+    recover.mockResolvedValue(true);
+    signInToAccount.mockResolvedValue(false);
+    await toPasswordStep();
+    await choosePassword();
+    await saveNewKey();
+
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith(authPaths.accountLogin));
+    expect(peekSignInHandoff()).toEqual({
+      email: "alice@example.com",
+      secretKey: formatSecretKey(NEW_SECRET),
+    });
+  });
+
+  it("shows a new kit when the choice changed since the last one was saved", async () => {
+    recover.mockResolvedValue(false);
+    await toPasswordStep();
+    await choosePassword();
+    await saveNewKey();
+    await waitFor(() => expect(recover).toHaveBeenCalledOnce());
+
+    await userEvent.click(screen.getByRole("radio", { name: /no secret key/i }));
+    await userEvent.click(screen.getByRole("button", { name: /^reset password$/i }));
+
+    expect(await screen.findByText("Save your recovery key")).toBeInTheDocument();
+    expect(recover).toHaveBeenCalledOnce();
+  });
+
+  it.each(["unconfirmed", "not_stored"])(
+    "keeps the choice and the kit after an attempt that ended %s, a later throttle too",
+    async (error) => {
+      const sent: string[] = [];
+      recover.mockImplementation(async (email: string, _key, _password, newKey: Uint8Array) => {
+        sent.push(toBase64(newKey));
+        mockKeysHeldFor = email.toLowerCase();
+        mockRecoveryError = sent.length === 1 ? error : "throttled";
+        return false;
+      });
+      await toPasswordStep();
+      await choosePassword();
+      await saveNewKey();
+      await waitFor(() => expect(recover).toHaveBeenCalledOnce());
+
+      const none = screen.getByRole("radio", { name: /no secret key/i });
+      expect(none).toBeDisabled();
+      await userEvent.click(none);
+      expect(screen.getByRole("radio", { name: /new secret key/i })).toBeChecked();
+      for (const retry of [2, 3]) {
+        await userEvent.click(screen.getByRole("button", { name: /^reset password$/i }));
+        await waitFor(() => expect(sent).toHaveLength(retry));
+      }
+
+      expect(screen.queryByText(/save these keys before/i)).toBeNull();
+      expect(new Set(sent).size).toBe(1);
+      expect(recover.mock.calls.map((call) => call[4])).toEqual(Array(3).fill(NEW_SECRET));
+      expect(screen.getByRole("radio", { name: /no secret key/i })).toBeDisabled();
+      await userEvent.click(screen.getByRole("button", { name: /^change$/i }));
+      expect(await screen.findByLabelText("Email")).toHaveAttribute("readonly");
+    },
+  );
 });
 
 describe("RecoverPage local vault", () => {

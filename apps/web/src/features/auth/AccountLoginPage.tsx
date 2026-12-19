@@ -21,6 +21,18 @@ import PrivateWindowNote from "./PrivateWindowNote";
 import SecondFactorStep from "./SecondFactorStep";
 import StepBar from "./StepBar";
 import StoredAccountRow from "./StoredAccountRow";
+import { useSignInHandoff } from "./sign-in-handoff";
+
+function PrivateWindowWarning() {
+  const persistent = useStoragePersistent();
+  if (persistent !== false) return null;
+  return (
+    <PrivateWindowNote>
+      This browser can&apos;t keep vaults (private window?). Your vault here is gone once you lock,
+      reload or close the tab: log in again to bring it back.
+    </PrivateWindowNote>
+  );
+}
 
 /**
  * Log in to an account (ADR 0001 D2): the email of a profile on this device
@@ -31,13 +43,13 @@ export default function AccountLoginPage() {
   const home = useAuthHome();
   const { profiles } = useStore();
   const serverHost = useServerHost();
-  const persistent = useStoragePersistent();
   const { loginUser, clearLoginError, loginError } = useLogin();
   const secondFactor = useSecondFactorRequest();
   const { unlock, unlockByEmail, unlockError, clearUnlockError } = useUnlock();
   const [loading, setLoading] = useState(false);
   const [email, setEmail] = useState("");
   const [keySent, setKeySent] = useState<"sent" | "empty">("empty");
+  const handoff = useSignInHandoff();
 
   const onLogin = async ({ password, email, secretKey }: LoginFormValues) => {
     setEmail(email);
@@ -81,12 +93,7 @@ export default function AccountLoginPage() {
             }
           />
           <CardContent className="flex flex-col gap-6">
-            {persistent === false && (
-              <PrivateWindowNote>
-                This browser can&apos;t keep vaults (private window?). Your vault here is gone once
-                you lock, reload or close the tab: log in again to bring it back.
-              </PrivateWindowNote>
-            )}
+            <PrivateWindowWarning />
             {secondFactor.request && (
               <>
                 <StoredAccountRow email={email} detail={serverHost} />
@@ -101,6 +108,7 @@ export default function AccountLoginPage() {
                 retry={loginError === "unreachable"}
                 loading={loading}
                 onEdit={onEdit}
+                initial={handoff}
               />
             </div>
           </CardContent>

@@ -80,6 +80,21 @@ function keyCheckError(err: unknown, what: string): RecoveryError {
   return "failed";
 }
 
+type MayHold = { account: string; taken: boolean };
+
+/** Whether the keys saved for `account` may hold after `error`; `taken`: the server took them. */
+function nextMayHold(prev: MayHold | undefined, error: RecoveryError, account: string | undefined) {
+  if (account === undefined || (error !== "unconfirmed" && error !== "not_stored")) return prev;
+  const taken = prev?.account === account && prev.taken;
+  return { account, taken: taken || error === "not_stored" };
+}
+
+/** A refusal once the saved keys may hold says what the attempt that may have committed them said. */
+function shownError(error: RecoveryError, held: MayHold | undefined): RecoveryError {
+  if (!held || error !== "failed") return error;
+  return held.taken ? "not_stored" : "unconfirmed";
+}
+
 /** `run` with its own copy, taken before the first await: an unmounting screen wipes `key`. */
 async function withKeyCopy<T>(key: Uint8Array, run: (copy: Uint8Array) => Promise<T>): Promise<T> {
   const copy = key.slice();
@@ -95,19 +110,28 @@ export function useRecovery() {
   const store = useStore();
   const { networkOffline } = useContext(SessionContext);
   const [failure, setFailure] = useState<{ error: RecoveryError; unusedKey?: boolean }>();
-  // Once an attempt went unanswered, a later refusal doesn't say that the old key still holds.
-  const unanswered = useRef<string>(undefined);
+  // Once an attempt may have committed the saved keys, a later refusal doesn't say the old key
+  // still holds, and the screen keeps those keys (`savedKeysMayHold`).
+  const mayHold = useRef<MayHold>(undefined);
+  const [mayHoldFor, setMayHoldFor] = useState<string>();
 
   const setRecoveryError = (error: RecoveryError | undefined) => setFailure(error && { error });
 
   /** A reset that failed after the new key was saved. */
   function failReset(error: RecoveryError, email?: string) {
     const account = email === undefined ? undefined : normalizeEmail(email);
-    if (error === "unconfirmed") unanswered.current = account;
-    const mayHold = account !== undefined && unanswered.current === account;
-    const shown = mayHold && error === "failed" ? "unconfirmed" : error;
-    setFailure({ error: shown, unusedKey: !mayHold && shown !== "not_stored" });
+    const next = nextMayHold(mayHold.current, error, account);
+    if (next !== mayHold.current) {
+      mayHold.current = next;
+      setMayHoldFor(next?.account);
+    }
+    const held = account !== undefined && next?.account === account ? next : undefined;
+    const shown = shownError(error, held);
+    setFailure({ error: shown, unusedKey: !held && shown !== "not_stored" });
   }
+
+  /** Whether a reset for `email` may have committed its saved keys; no later answer undoes it. */
+  const savedKeysMayHold = (email: string) => mayHoldFor === normalizeEmail(email);
 
   const recoveryError = failure?.error;
   const recoveryErrorMessage =
@@ -258,7 +282,7 @@ export function useRecovery() {
     newKey: Uint8Array,
     secretKey: SecretKey | undefined,
   ): Promise<boolean | "server"> {
-    const opened = await recoverWithDeviceWrap(email, recoveryKey, newPassword, newKey);
+    const opened = await recoverWithDeviceWrap(email, recoveryKey, newPassword, newKey, secretKey);
     if (opened === "server") return opened;
     if (!opened) return false;
     const { profileId, recovered } = opened;
@@ -291,12 +315,16 @@ export function useRecovery() {
     return await keepRecovered(profileId, unstored, save, email);
   }
 
-  /** The reset with the account's recovery wrap on this device; "server" without one. */
+  /**
+   * The reset with the account's recovery wrap on this device, its pending part sealing
+   * `secretKey` (ADR 0008 D7); "server" without one.
+   */
   async function recoverWithDeviceWrap(
     email: string,
     recoveryKey: string,
     newPassword: string,
     newKey: Uint8Array,
+    secretKey: SecretKey | undefined,
   ): Promise<{ profileId: string; recovered: LinkedRecovery } | undefined | "server"> {
     try {
       const active = await accountProfile(email);
@@ -316,6 +344,7 @@ export function useRecovery() {
         recoveryKey,
         newPassword,
         newKey,
+        secretKey ?? null,
       );
       return { profileId: active.entry.profileId, recovered };
     } catch (err) {
@@ -435,5 +464,6 @@ export function useRecovery() {
     recoveryError,
     recoveryErrorMessage,
     clearRecoveryError,
+    savedKeysMayHold,
   };
 }

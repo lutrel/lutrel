@@ -30,9 +30,10 @@ import { memoryLocation } from "wouter/memory-location";
 import { authPaths } from "@/app/route-paths";
 import { useStoragePersistent } from "@/hooks/use-storage-persistent";
 import { createFakeStore, profileEntry } from "@/test/fake-store";
-import { renderWithProviders, screen, waitFor, within } from "@/test/render";
+import { cleanup, renderWithProviders, screen, waitFor, within } from "@/test/render";
 import AccountLoginPage from "./AccountLoginPage";
 import LoginPage from "./LoginPage";
+import { handOffSignIn, peekSignInHandoff } from "./sign-in-handoff";
 
 // Real `useUnlock` / `useLogin`; only the layers below them are replaced.
 // The Argon2 mock derives an all-zero KEK.
@@ -408,6 +409,21 @@ describe("AccountLoginPage errors", () => {
 
     await userEvent.type(screen.getByLabelText("Password"), "x");
     expect(screen.queryByText(/can't add an account offline/i)).not.toBeInTheDocument();
+  });
+});
+
+describe("AccountLoginPage after a recovery (ADR 0008 D7)", () => {
+  beforeEach(resetMocks);
+
+  it("fills in the handed-over email and key, and drops the handoff on leaving", () => {
+    const secretKey = generateSecretKey();
+    handOffSignIn("alice@example.com", secretKey);
+    renderAccountLogin({ networkOffline: false });
+
+    expect(screen.getByLabelText("Email")).toHaveValue("alice@example.com");
+    expect(screen.getByLabelText("Secret key")).toHaveValue(formatSecretKey(secretKey));
+    cleanup();
+    expect(peekSignInHandoff()).toBeUndefined();
   });
 });
 

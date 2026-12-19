@@ -9,6 +9,7 @@ import type { AccountKeyMaterial, VaultUnlockInfo } from "@repo/schema";
 import { type LocalProfile, secretsStore } from "@repo/store";
 import { logError } from "@repo/util";
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import { pendingResetSecretKey } from "../account/pending-reset-key";
 import { rekeyIfBelowFloor, wrapGivenAccountKeyForPassword } from "../account/rekey-password-keys";
 import { chosenSecretKey, storeProvenSecretKey } from "../account/secret-key";
 import type { PendingDeviceLogin, SecondFactorPrompt } from "../login";
@@ -136,6 +137,8 @@ export function useUnlock() {
    *
    * A linked profile's server login uses `secretKey` (`null`: none), else its stored key, and
    * the reconnect gets it with the kept OPAQUE password (ADR 0008 D4). A local vault uses none.
+   * With a reset pending, the kept OPAQUE password is derived once the vault is open, with the key
+   * sealed in the reset (D7).
    */
   async function unlockLocal(
     password: string,
@@ -154,12 +157,10 @@ export function useUnlock() {
         ? await chosenSecretKey(store, active.entry.profileId, secretKey)
         : null;
     try {
-      const opaquePassword = await reconnectPassword(target.profile, password, key);
-      if (await unlockWithPassword(active, password, opaquePassword, key)) {
+      if (await unlockKeepingReconnect(target, password, key)) {
         await afterPasswordUnlock(target, password);
         return true;
       }
-      if (opaquePassword) wipe(opaquePassword);
 
       const unlocked = await unlockOnServer(target, password, key, onSecondFactor);
       if (unlocked !== undefined) return unlocked;
@@ -179,6 +180,57 @@ export function useUnlock() {
     return profile.mode === "linked"
       ? await deriveOpaquePassword(password, profile.email, secretKey ?? undefined)
       : undefined;
+  }
+
+  /**
+   * Open the vault with the password, keeping the reconnect's OPAQUE password: with a reset pending,
+   * derived once the vault is open, with the key sealed in it (ADR 0008 D7).
+   */
+  async function unlockKeepingReconnect(
+    target: UnlockTarget,
+    password: string,
+    key: SecretKey | null,
+  ): Promise<boolean> {
+    const { active, profile } = target;
+    const resetPending = profile.mode === "linked" && active.pendingRecovery;
+    const opaquePassword = resetPending
+      ? undefined
+      : await reconnectPassword(profile, password, key);
+    if (!(await unlockWithPassword(active, password, opaquePassword, key))) {
+      if (opaquePassword) wipe(opaquePassword);
+      return false;
+    }
+    if (resetPending) await keepPendingResetPassword(target, password, key, secretsStore.lockEpoch);
+    return true;
+  }
+
+  /**
+   * The pending reset's OPAQUE password, kept with its sealed key; the given one if it doesn't open.
+   * Kept only in the unlock of `epoch`: a lock meanwhile wiped the store, nothing goes back in.
+   */
+  async function keepPendingResetPassword(
+    { active, profile }: UnlockTarget,
+    password: string,
+    fallback: SecretKey | null,
+    epoch: number,
+  ) {
+    let sealed: SecretKey | null | undefined;
+    try {
+      sealed = await pendingResetSecretKey(active);
+    } catch (e) {
+      // The connect drops a reset that doesn't open (`finishPendingReset`).
+      logError("The password reset made on this device couldn't be read", e);
+    }
+    const key = sealed === undefined ? fallback : sealed;
+    try {
+      const opaquePassword = await reconnectPassword(profile, password, key);
+      if (!opaquePassword) return;
+      if (secretsStore.lockEpoch === epoch && secretsStore.isVaultUnlocked)
+        secretsStore.keepOpaquePassword(opaquePassword, undefined, key);
+      else wipe(opaquePassword);
+    } finally {
+      if (sealed) wipe(sealed);
+    }
   }
 
   async function afterPasswordUnlock(

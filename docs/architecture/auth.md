@@ -207,7 +207,18 @@ the key first and shows it (`useRecoveryKeyFirst`); confirming it sends the requ
 the same email on the same screen reuses the saved key, since an unanswered attempt may have committed it. A refused
 reset says the saved key isn't in use (`recoveryErrorMessage`). No answer from `finishRecovery`
 (`RecoveryUnconfirmedError`) says to try the new password and keep both keys, and no later refusal on that screen says
-otherwise. A server-side reset the device then fails to store says the new key holds.
+otherwise. A server-side reset the device then fails to store says the new key holds, a refused retry too.
+
+The secret key (ADR 0008 D7): an account's reset offers "New secret key", "No secret key" and, when the profile
+stores one, "Keep this device's secret key" (then preselected, else "New"; a local vault gets no choice). The chosen
+key is drawn or read (`useRecoverySecretKey`) before the kit, which holds it with the new recovery key; a retry with
+the same email and choice reuses both, another choice draws a new kit. Once an attempt for the account ended
+`unconfirmed` or `not_stored` (`savedKeysMayHold`), that kit may hold: the choice and the email are locked for the
+rest of the screen, a later answer (throttled, refused) included, and every retry reuses it. Every path derives the
+new OPAQUE password with
+it. The email and key then go, in memory, to the sign-in that follows: `signInToAccount` in `RecoverPage`'s
+`openVault`, or `AccountLoginPage` it falls back to (`sign-in-handoff.ts`, never the URL or history state), whose
+form opens with them filled in. That login stores the key (ADR 0008 D4, rule 1).
 
 1. Client: parses the recovery key, derives `recoveryAuthKey = HKDF(recoveryKey, "recovery-auth")`, `registerInit` (OPAQUE password of the new one) → `recovery.startRecovery`
 2. Server: checks `SHA-256(recoveryAuthKey)` against `keys.recoveryVerifier` (constant time; unknown email / wrong key both give the same `UNAUTHORIZED`), `registerInit` → returns `registrationResponse`, the recovery-wrapped account key and an `attemptId` (`recovery:<attemptId>`, 5 min, single-use, bound to the active `keySetId`)
@@ -220,12 +231,14 @@ with the recovery wrap kept on the device, wraps it under the new password and t
 atomically; no server.
 Linked profile on the device (D10 amended 2026-10-23, always local-first, online too): `useRecovery().recover` →
 `recoverLinkedVault` with the recovery wrap cached from the last login → `Vault.setLinkedRecovery` (new password wrap, new
-recovery wrap and a *pending recovery*: the old key's `recoveryAuthKey` + the new recovery wrap and verifier, no password or server wrap, sealed under the account key,
+recovery wrap and a *pending recovery*: the old key's `recoveryAuthKey` + the new recovery wrap and verifier + the chosen secret key (or none), no password or server wrap, sealed under the account key,
 `sealPendingRecovery`; a second reset keeps the first proof). Online it goes to the server before anything is stored
 (`finishPendingRecovery`, which adds the server's wrap from its registration's `export_key`; refused: nothing changes, so a stale cached wrap can't diverge); offline or unreachable, the next
 connect with the new password finishes it before the login (`useConnectServer`); throttled / unreachable keeps it, a refusal
-drops it. While pending, `unlockLocal` never falls back to a server login (the old password must not undo it); a login's key
-set drops it. `summarizeSync` shows "Password reset waiting". A key the cached wrap doesn't open goes to the server when online;
+drops it. While pending, its sealed key is the profile's: `unlockLocal` derives the kept OPAQUE password after the vault
+opens, with that key (`pendingResetSecretKey`), and a connect with a typed password uses it too. When the server takes the
+reset, the key is stored (`storeProvenSecretKey`) before the pending recovery is cleared. While pending, `unlockLocal`
+never falls back to a server login (the old password must not undo it); a login's key set drops it. `summarizeSync` shows "Password reset waiting". A key the cached wrap doesn't open goes to the server when online;
 an account without a cached wrap still needs the server (`offline`).
 Web `RecoverPage` (`authPaths.recover` from the account login, `recoverActive` from the unlock card): key step
 (`checkRecoveryKey(key, email?)`: unwrapped when the device has the wrap, else format only and the server checks it with

@@ -42,6 +42,11 @@ export const finishRecoveryInputSchema = z.object({
 export const pendingRecoverySchema = z.object({
   recoveryAuthKey: canonicalBase64().length(44),
   recoveryKeys: recoveryKeySchema,
+  /**
+   * The secret key the reset chose (ADR 0008 D7), base64 of its canonical ASCII; `null`: none.
+   * Sealed here, not in the platform store, which can't join the profile database's transaction.
+   */
+  secretKey: canonicalBase64().length(40).nullable(),
 });
 
 export const sealedPendingRecoverySchema = z.object({

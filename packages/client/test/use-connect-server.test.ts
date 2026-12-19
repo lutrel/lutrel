@@ -3,9 +3,12 @@ import {
   generateSecretKey,
   genKey,
   getPasswordKekParams,
+  sealPendingRecovery,
   setPasswordKekParams,
 } from "@repo/crypto";
+import type { PendingRecovery } from "@repo/schema";
 import { secretsStore } from "@repo/store";
+import { fromString, toBase64 } from "@repo/util";
 import { act, type ContextType, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -78,6 +81,16 @@ function renderConnect() {
 }
 
 const isZero = (bytes: Uint8Array) => bytes.every((b) => b === 0);
+
+/** A reset made on this device, sealed under the vault's account key, choosing `secretKey`. */
+function sealedReset(secretKey: Uint8Array | null) {
+  const pending: PendingRecovery = {
+    recoveryAuthKey: toBase64(new Uint8Array(32)),
+    recoveryKeys: local.recovery,
+    secretKey: secretKey && toBase64(secretKey),
+  };
+  return sealPendingRecovery(local.accountKey, fromString(JSON.stringify(pending)));
+}
 const salt = () => new Uint8Array<ArrayBuffer>(new ArrayBuffer(32));
 
 let local: NewLocalVault;
@@ -331,9 +344,8 @@ describe("useConnectServer", () => {
   it("wipes the OPAQUE password derived for a connect whose pending reset fails", async () => {
     const opaquePassword = new Uint8Array(32).fill(9);
     deriveOpaquePassword.mockResolvedValueOnce(opaquePassword);
-    const getPendingRecovery = vi.fn(async () => {
-      throw new Error("sqlite busy");
-    });
+    // The server can't be reached: the trpc client has no recovery routes.
+    const getPendingRecovery = vi.fn(async () => sealedReset(null));
     store.active = {
       ...(store.active as object),
       pendingRecovery: true,
@@ -545,6 +557,25 @@ describe("useConnectServer — the secret key", () => {
 
     expect(deriveOpaquePassword).not.toHaveBeenCalled();
     expect(saved).toEqual(secretKey);
+  });
+
+  it("derives a typed password with the key sealed in a pending reset, over the stored one", async () => {
+    const seen = recordDerivations();
+    const sealed = generateSecretKey();
+    store.loadSecretKey.mockResolvedValue(generateSecretKey());
+    const getPendingRecovery = vi.fn(async () => sealedReset(sealed));
+    store.active = {
+      ...(store.active as object),
+      pendingRecovery: true,
+      vault: { getVaults, getPendingRecovery },
+    };
+    const { connect } = renderConnect();
+
+    // No recovery routes: the reset stays pending, and nothing is stored.
+    expect(await connect(PASSWORD, generateSecretKey())).toBe("unreachable");
+
+    expect(seen).toEqual([sealed]);
+    expect(store.saveSecretKey).not.toHaveBeenCalled();
   });
 
   it("stores nothing for an OPAQUE password it doesn't know the key of", async () => {

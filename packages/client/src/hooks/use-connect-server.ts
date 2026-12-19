@@ -27,7 +27,12 @@ import {
 import { useSecondFactorPrompt } from "../providers/SecondFactorPromptProvider";
 import { SessionContext } from "../providers/SessionProvider";
 import { type ActiveProfile, reloadVaultKeys, useStore } from "../providers/StoreProvider";
-import { finishPendingRecovery, parsePendingRecovery, RecoveryFailedError } from "../recover";
+import {
+  finishPendingRecovery,
+  parsePendingRecovery,
+  pendingSecretKey,
+  RecoveryFailedError,
+} from "../recover";
 import { persistSession } from "../util/persist-session";
 import { useTRPCClient } from "../util/trpc";
 
@@ -167,10 +172,11 @@ export function useConnectServer(onSecondFactor?: SecondFactorPrompt) {
     try {
       return await attach(
         async (session, email, ask) => {
+          const reset = await pendingReset();
           let opaquePassword: Uint8Array;
           if (typeof credential === "string") {
-            const profileId = storeRef.current.current()?.entry.profileId;
-            used = profileId ? await chosenSecretKey(storeRef.current, profileId, secretKey) : null;
+            // The key sealed in a pending reset wins over the given and the stored one (ADR 0008 D4).
+            used = reset ? pendingSecretKey(reset.pending) : await givenOrStoredKey(secretKey);
             opaquePassword = await deriveOpaquePassword(credential, email, used ?? undefined);
           } else {
             used = secretsStore.keptSecretKey(credential);
@@ -178,7 +184,7 @@ export function useConnectServer(onSecondFactor?: SecondFactorPrompt) {
           }
           kept = secretsStore.keptPasswordKeys(opaquePassword);
           try {
-            await finishPendingReset(email, opaquePassword);
+            if (reset) await finishPendingReset(email, opaquePassword, reset);
             return await loginWithOpaquePassword(trpc, session, email, opaquePassword, ask);
           } finally {
             wipe(opaquePassword);
@@ -193,6 +199,11 @@ export function useConnectServer(onSecondFactor?: SecondFactorPrompt) {
       if (used) wipe(used);
       if (secretKey) wipe(secretKey);
     }
+  }
+
+  async function givenOrStoredKey(secretKey: SecretKey | null | undefined) {
+    const profileId = storeRef.current.current()?.entry.profileId;
+    return profileId ? await chosenSecretKey(storeRef.current, profileId, secretKey) : null;
   }
 
   async function attach(
@@ -348,35 +359,52 @@ export function useConnectServer(onSecondFactor?: SecondFactorPrompt) {
   }
 
   /**
-   * Before the login: until the server has the reset, only the old password logs in. See
+   * Before the login: until the server has the reset, only the old password logs in. Taken, its
+   * sealed secret key is stored before the reset is cleared (ADR 0008 D7). See
    * docs/architecture/auth.md (Recovery, linked profile).
    */
-  async function finishPendingReset(email: string, opaquePassword: Uint8Array) {
-    const active = storeRef.current.current();
-    const sealed = active?.pendingRecovery ? await active.vault.getPendingRecovery() : null;
-    if (!active || !sealed) return;
-    let pending: PendingRecovery;
-    try {
-      pending = parsePendingRecovery(secretsStore.openPendingRecovery(sealed));
-    } catch (e) {
-      if (!secretsStore.isVaultUnlocked) throw e;
-      logError("The password reset made on this device couldn't be read", e);
-      await storeRef.current.clearPendingRecovery(active.entry.profileId);
-      return;
-    }
+  async function finishPendingReset(
+    email: string,
+    opaquePassword: Uint8Array,
+    { profileId, pending }: PendingReset,
+  ) {
     try {
       await finishPendingRecovery(trpc, email, opaquePassword, pending, (exportKey) =>
         secretsStore.wrapAccountKeyForServer(exportKey),
       );
+      const secretKey = pendingSecretKey(pending);
+      try {
+        await storeProvenSecretKey(storeRef.current, profileId, secretKey);
+      } finally {
+        if (secretKey) wipe(secretKey);
+      }
     } catch (e) {
       if (!(e instanceof RecoveryFailedError)) throw e;
       logError("The server refused the password reset made on this device");
     }
-    await storeRef.current.clearPendingRecovery(active.entry.profileId);
+    await storeRef.current.clearPendingRecovery(profileId);
+  }
+
+  /** The active profile's reset made on this device, opened; one that doesn't open is dropped. */
+  async function pendingReset(): Promise<PendingReset | undefined> {
+    const active = storeRef.current.current();
+    const sealed = active?.pendingRecovery ? await active.vault.getPendingRecovery() : null;
+    if (!active || !sealed) return undefined;
+    const { profileId } = active.entry;
+    try {
+      return { profileId, pending: parsePendingRecovery(secretsStore.openPendingRecovery(sealed)) };
+    } catch (e) {
+      if (!secretsStore.isVaultUnlocked) throw e;
+      logError("The password reset made on this device couldn't be read", e);
+      await storeRef.current.clearPendingRecovery(profileId);
+      return undefined;
+    }
   }
 
   return { connect, connectWithDevice };
 }
+
+type PendingReset = { profileId: string; pending: PendingRecovery };
 
 function loginFailure(e: unknown): ConnectResult {
   if (e instanceof OpaqueLoginFailedError || e instanceof DeviceLoginRejectedError)

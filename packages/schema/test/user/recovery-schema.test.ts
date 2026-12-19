@@ -80,6 +80,7 @@ describe("finishRecoveryInputSchema", () => {
 const BASE64_FIELDS: [string, string, z.ZodObject, number][] = [
   ["startRecoveryInputSchema", "recoveryAuthKey", startRecoveryInputSchema, 32],
   ["pendingRecoverySchema", "recoveryAuthKey", pendingRecoverySchema, 32],
+  ["pendingRecoverySchema", "secretKey", pendingRecoverySchema, 28],
   ["sealedPendingRecoverySchema", "ciphertext", sealedPendingRecoverySchema, 100],
   ["sealedPendingRecoverySchema", "nonce", sealedPendingRecoverySchema, 23],
 ];
@@ -98,6 +99,13 @@ describe("canonical base64 fields", () => {
 
   it("keeps the 44-character bound of the recovery auth key", () => {
     expect(pendingRecoverySchema.shape.recoveryAuthKey.safeParse(b64(30)).success).toBe(false);
+  });
+
+  it("takes a secret key of the canonical 28 bytes, or none", () => {
+    const { secretKey } = pendingRecoverySchema.shape;
+    expect(secretKey.safeParse(null).success).toBe(true);
+    expect(secretKey.safeParse(b64(27)).success).toBe(false);
+    expect(secretKey.safeParse(undefined).success).toBe(false);
   });
 
   it("keeps the 32-character bound of the sealed nonce", () => {

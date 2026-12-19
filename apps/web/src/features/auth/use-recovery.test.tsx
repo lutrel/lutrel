@@ -1,7 +1,7 @@
 import { SessionContext } from "@repo/client";
 import { generateLocalVault } from "@repo/client/src/account/create-local-vault";
 import { useRecovery } from "@repo/client/src/hooks/use-recovery";
-import { LoginUnreachableError } from "@repo/client/src/login";
+import { LoginThrottledError, LoginUnreachableError } from "@repo/client/src/login";
 import { RecoveryFailedError, RecoveryUnconfirmedError } from "@repo/client/src/recover";
 import { unwrapAccountKeyWithPassword } from "@repo/client/src/util/derive-password-kek";
 import {
@@ -170,6 +170,25 @@ describe("useRecovery — a finish without an answer", () => {
 
     await attempt();
     expect(result.current.recoveryError).toBe("unconfirmed");
+  });
+
+  it("keeps the saved keys held for that account, a later throttle too", async () => {
+    recoverAccount
+      .mockRejectedValueOnce(new RecoveryUnconfirmedError())
+      .mockRejectedValueOnce(new LoginThrottledError());
+    const { result } = renderHook(() => useRecovery());
+    const attempt = () =>
+      act(async () => {
+        await result.current.recover(ALICE.email, "recovery-key", "new password", NEW_KEY);
+      });
+
+    expect(result.current.savedKeysMayHold(ALICE.email)).toBe(false);
+    await attempt();
+    await attempt();
+    act(() => result.current.clearRecoveryError());
+
+    expect(result.current.savedKeysMayHold("Alice@Example.com")).toBe(true);
+    expect(result.current.savedKeysMayHold(BOB.email)).toBe(false);
   });
 
   it("says the old key holds when another email's reset is refused", async () => {
@@ -414,7 +433,11 @@ describe("useRecovery — account vault on this device", () => {
     }).result;
   }
 
-  async function recoverWith(recoveryKey: Uint8Array, networkOffline = true) {
+  async function recoverWith(
+    recoveryKey: Uint8Array,
+    networkOffline = true,
+    secretKey?: Uint8Array | null,
+  ) {
     const result = render(networkOffline);
     let done = false;
     await act(async () => {
@@ -423,6 +446,7 @@ describe("useRecovery — account vault on this device", () => {
         toBase64(recoveryKey),
         NEW_PASSWORD,
         NEW_KEY,
+        secretKey,
       );
     });
     return { done, error: result.current.recoveryError };
@@ -459,6 +483,38 @@ describe("useRecovery — account vault on this device", () => {
     expect(JSON.stringify(pending)).not.toContain(material.encryptedAccountKey);
     expect(store.forgetQuickUnlock).toHaveBeenCalledWith(ALICE.profileId);
     expect(recoverAccount).not.toHaveBeenCalled();
+  });
+
+  it("offline, seals the chosen secret key in the pending reset, not in the store", async () => {
+    const chosen = generateSecretKey();
+
+    expect((await recoverWith(keyring.recoveryKey, true, chosen)).done).toBe(true);
+
+    expect(pendingOf(store.saveLinkedRecovery.mock.calls[0]!).secretKey).toBe(toBase64(chosen));
+    expect(store.saveSecretKey).not.toHaveBeenCalled();
+  });
+
+  it("offline, seals none when no secret key is chosen", async () => {
+    store.secretKeys.set(ALICE.profileId, generateSecretKey());
+    try {
+      expect((await recoverWith(keyring.recoveryKey, true, null)).done).toBe(true);
+    } finally {
+      store.secretKeys.clear();
+    }
+
+    expect(pendingOf(store.saveLinkedRecovery.mock.calls[0]!).secretKey).toBeNull();
+  });
+
+  it("online, derives the reset's OPAQUE password with the chosen secret key", async () => {
+    const chosen = generateSecretKey();
+    let sent: Uint8Array | undefined;
+    finishPendingRecovery.mockImplementationOnce(async (...args: unknown[]) => {
+      sent = (args[2] as Uint8Array).slice();
+    });
+
+    expect((await recoverWith(keyring.recoveryKey, false, chosen)).done).toBe(true);
+
+    expect(sent).toEqual(await deriveOpaquePassword(NEW_PASSWORD, "alice@example.com", chosen));
   });
 
   it("online, hands the reset to the server right away and keeps nothing pending", async () => {
@@ -526,6 +582,30 @@ describe("useRecovery — account vault on this device", () => {
 
     expect(done).toBe(false);
     expect(error).toBe("not_stored");
+  });
+
+  it("holds the saved keys once the account took the reset, and a refused retry says so", async () => {
+    finishPendingRecovery
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new RecoveryFailedError());
+    store.saveLinkedRecovery.mockRejectedValueOnce(new Error("disk full"));
+    const result = render(false);
+    const attempt = () =>
+      act(async () => {
+        await result.current.recover(
+          "alice@example.com",
+          toBase64(keyring.recoveryKey),
+          NEW_PASSWORD,
+          NEW_KEY,
+        );
+      });
+
+    await attempt();
+    await attempt();
+
+    expect(result.current.recoveryError).toBe("not_stored");
+    expect(result.current.recoveryErrorMessage).not.toMatch(/old one still holds/i);
+    expect(result.current.savedKeysMayHold("alice@example.com")).toBe(true);
   });
 
   it("online, changes nothing when the server refuses (a stale cached wrap)", async () => {

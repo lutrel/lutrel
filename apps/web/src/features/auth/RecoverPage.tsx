@@ -1,18 +1,23 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
   accountProfileEntry,
+  defaultRecoverySecretKeyChoice,
   profileHue,
   RECOVERY_OFFLINE_NOTE,
+  type RecoverySecretKeyChoice,
   SessionContext,
   signInToAccount,
   useLogin,
   useRecovery,
   useRecoveryKeyFirst,
+  useRecoverySecretKey,
   useSecondFactorRequest,
   useServerHost,
   useStore,
+  useStoredSecretKey,
   useUnlock,
 } from "@repo/client";
+import { normalizeEmail, type SecretKey } from "@repo/crypto";
 import { localRecoverFormSchema, type RecoverFormValues, recoverFormSchema } from "@repo/schema";
 import { Controller, toast, useForm } from "@repo/ui";
 import { Button } from "@repo/ui/components/Button";
@@ -51,6 +56,7 @@ import { useRecoverEmail } from "./recover-email";
 import SecondFactorStep from "./SecondFactorStep";
 import StepBar from "./StepBar";
 import StoredAccountRow from "./StoredAccountRow";
+import { handOffSignIn } from "./sign-in-handoff";
 
 type Step = "key" | "password";
 type RecoverForm = UseFormReturn<RecoverFormValues>;
@@ -70,8 +76,24 @@ const COPY = {
     passwordStep: "It replaces your old one on every device. Your records stay as they are.",
     newKey:
       "Save this new recovery key before your password is reset. It replaces your old one once the reset goes through, so keep the old one until then. It is never sent to the server.",
+    newKeys:
+      "Save these keys before your password is reset. The recovery key replaces your old one once the reset goes through, so keep the old one until then. Neither is ever sent to the server.",
   },
 };
+
+const SECRET_KEY_CHOICES: { value: RecoverySecretKeyChoice; label: string; hint: string }[] = [
+  {
+    value: "keep",
+    label: "Keep this device's secret key",
+    hint: "Your account goes on using the key this device has.",
+  },
+  {
+    value: "new",
+    label: "New secret key",
+    hint: "Needed with your password to sign in on a new device.",
+  },
+  { value: "none", label: "No secret key", hint: "Your password alone signs you in." },
+];
 
 /** Reset a forgotten password with the recovery key, per vault kind: see docs/architecture/auth.md (recovery). */
 export default function RecoverPage() {
@@ -142,8 +164,16 @@ function useRecoverSteps(
   const [step, setStep] = useState<Step>("key");
   const [loading, setLoading] = useState(false);
   const keyFirst = useRecoveryKeyFirst();
+  const secretKeys = useRecoverySecretKey();
+  const { checkRecoveryKey, recover, recoverLocal, clearRecoveryError, savedKeysMayHold } =
+    recovery;
+  // An attempt that may have committed its kit keeps it: the account and choice are locked.
+  const { held, setAttempt } = useHeldChoice(savedKeysMayHold);
+  const secretKey = useSecretKeyChoice(local, form.control, held);
+  // The account's key from the reset on, handed to the sign-in after it (ADR 0008 D7).
+  const [kitSecretKey, setKitSecretKey] = useState<SecretKey | null>(null);
+  const signInKey = useRef<SecretKey | null>(null);
   const { trigger, getValues, reset } = form;
-  const { checkRecoveryKey, recover, recoverLocal, clearRecoveryError } = recovery;
 
   const goTo = (next: Step) => {
     clearRecoveryError();
@@ -173,10 +203,15 @@ function useRecoverSteps(
             email,
             password,
             prompt,
+            undefined,
+            signInKey.current,
           );
     } catch (err) {
       logError("Opening the vault after the reset failed", err);
     }
+    if (!opened && !local) handOffSignIn(email, signInKey.current);
+    signInKey.current = null;
+    secretKeys.discard();
     if (opened) {
       toast.success(
         store.current()?.pendingRecovery
@@ -202,24 +237,42 @@ function useRecoverSteps(
   const resetPassword = async (
     { email, recoveryKey, password }: RecoverFormValues,
     newKey: Uint8Array,
+    chosenKey: SecretKey | null,
   ) => {
     setLoading(true);
     let done = false;
     try {
       done = local
         ? await recoverLocal(recoveryKey, password, newKey)
-        : await recover(email, recoveryKey, password, newKey);
+        : await recover(email, recoveryKey, password, newKey, chosenKey);
     } finally {
       if (!done) setLoading(false);
     }
     if (!done) return;
     keyFirst.discard();
+    signInKey.current = chosenKey;
     setResetDone(true);
   };
 
-  // The new key is saved before anything commits it (ADR 0008 rule 2).
-  const onReset = (values: RecoverFormValues) => {
-    keyFirst.withSavedKey(values.email, (newKey) => void resetPassword(values, newKey));
+  // Both new keys are saved before anything commits them (ADR 0008 rule 2).
+  const onReset = async (values: RecoverFormValues) => {
+    if (local) {
+      keyFirst.withSavedKey(values.email, (newKey) => void resetPassword(values, newKey, null));
+      return;
+    }
+    let chosen: Awaited<ReturnType<typeof secretKeys.take>>;
+    try {
+      chosen = await secretKeys.take(values.email, secretKey.choice);
+    } catch (err) {
+      logError("Reading the stored secret key failed", err);
+      toast.error("This device's secret key couldn't be read. Choose another option.");
+      return;
+    }
+    // A kit without this key would be incomplete: draw a new one.
+    if (chosen.changed) keyFirst.discard();
+    setAttempt({ account: normalizeEmail(values.email), choice: secretKey.choice });
+    setKitSecretKey(chosen.key);
+    keyFirst.withSavedKey(values.email, (newKey) => void resetPassword(values, newKey, chosen.key));
   };
 
   return {
@@ -227,13 +280,75 @@ function useRecoverSteps(
     goTo,
     loading,
     newRecoveryKey: keyFirst.shown,
+    kitSecretKey,
+    secretKey,
+    accountLocked: !!held,
     onContinue,
     onReset,
-    onKeyStored: keyFirst.onSaved,
+    onKeyStored: () => {
+      // The held key is wiped once the sign-in has it: the closed dialog keeps no reference.
+      setKitSecretKey(null);
+      keyFirst.onSaved();
+    },
   };
 }
 
 type Steps = ReturnType<typeof useRecoverSteps>;
+
+function kitDescription(local: boolean, secretKey: SecretKey | null) {
+  if (local) return COPY.local.newKey;
+  return secretKey ? COPY.account.newKeys : COPY.account.newKey;
+}
+
+type HeldChoice = { account: string; choice: RecoverySecretKeyChoice };
+
+/** The last attempt's choice, held once that attempt may have committed its kit. */
+function useHeldChoice(savedKeysMayHold: (email: string) => boolean) {
+  const [attempt, setAttempt] = useState<HeldChoice>();
+  const held = attempt && savedKeysMayHold(attempt.account) ? attempt : undefined;
+  return { held, setAttempt };
+}
+
+/** The held choice, else the one picked for this account while it's offered, else the default. */
+function currentChoice(
+  account: string,
+  stored: boolean,
+  picked: HeldChoice | undefined,
+  held: HeldChoice | undefined,
+): RecoverySecretKeyChoice {
+  if (held?.account === account) return held.choice;
+  if (picked?.account === account && (stored || picked.choice !== "keep")) return picked.choice;
+  return defaultRecoverySecretKeyChoice(stored);
+}
+
+/**
+ * The secret key choice of an account's reset; none for a local vault (ADR 0008 D7, D8).
+ * `held`: an earlier attempt's, locked since that attempt may have committed it.
+ */
+function useSecretKeyChoice(
+  local: boolean,
+  control: Control<RecoverFormValues>,
+  held: HeldChoice | undefined,
+) {
+  const email = useWatch({ control, name: "email" }) ?? "";
+  const stored = useStoredSecretKey(local ? "" : email) === true;
+  // Picked for one account: another email starts from its default again.
+  const [picked, setPicked] = useState<HeldChoice>();
+  const account = normalizeEmail(email);
+  const locked = held?.account === account;
+  const choice = currentChoice(account, stored, picked, held);
+  return {
+    offered: !local,
+    stored: stored || choice === "keep",
+    choice,
+    locked,
+    choose: (next: RecoverySecretKeyChoice) => {
+      if (!locked) setPicked({ account, choice: next });
+    },
+  };
+}
+
+type SecretKeyChoiceProps = ReturnType<typeof useSecretKeyChoice>;
 
 function RecoverFlow() {
   const [, navigate] = useLocation();
@@ -254,7 +369,8 @@ function RecoverFlow() {
         recoveryKey={steps.newRecoveryKey}
         email={local ? undefined : form.getValues("email")}
         name={local ? origin.name : undefined}
-        description={COPY[local ? "local" : "account"].newKey}
+        secretKey={local ? undefined : steps.kitSecretKey}
+        description={kitDescription(local, steps.kitSecretKey)}
         onDone={steps.onKeyStored}
       />
 
@@ -352,6 +468,7 @@ function RecoverStepForm({
             errorMessage={errorMessage}
             offline={offline}
             loading={steps.loading}
+            emailLocked={steps.accountLocked}
           />
         ) : (
           <PasswordStep
@@ -362,6 +479,7 @@ function RecoverStepForm({
             offline={offline}
             loading={steps.loading}
             onCheckKey={() => steps.goTo("key")}
+            secretKey={steps.secretKey}
           />
         )}
       </FormLock>
@@ -377,7 +495,8 @@ function KeyStep({
   errorMessage,
   offline,
   loading,
-}: Omit<StepFormProps, "steps"> & { loading: boolean }) {
+  emailLocked,
+}: Omit<StepFormProps, "steps"> & { loading: boolean; emailLocked: boolean }) {
   const { profileEmail } = origin;
   return (
     <FieldGroup className="gap-5">
@@ -396,6 +515,7 @@ function KeyStep({
           type="email"
           autoComplete="username"
           leadingIcon={<MailIcon />}
+          readOnly={emailLocked}
         />
       )}
       <RecoveryKeyField form={form} rejected={!!recoveryError} />
@@ -465,6 +585,7 @@ type PasswordStepProps = {
   offline: boolean;
   loading: boolean;
   onCheckKey: () => void;
+  secretKey: SecretKeyChoiceProps;
 };
 
 function keyChip(keyRejected: boolean, local: boolean) {
@@ -481,6 +602,7 @@ function PasswordStep({
   offline,
   loading,
   onCheckKey,
+  secretKey,
 }: PasswordStepProps) {
   const { control, setValue } = form;
   const recoveryKey = useWatch({ control, name: "recoveryKey" });
@@ -519,6 +641,7 @@ function PasswordStep({
         leadingIcon={<LockIcon />}
         hint={<PasswordsMatch control={control} />}
       />
+      {secretKey.offered && <SecretKeyChoiceField {...secretKey} />}
 
       <ResetNotes local={local} recoveryError={recoveryError} />
       <ResetError
@@ -532,6 +655,42 @@ function PasswordStep({
       <SubmitButton loading={loading}>Reset password</SubmitButton>
       {local && <PasswordNote />}
     </FieldGroup>
+  );
+}
+
+/** Recovery is a new registration, so it offers registration's secret key step (ADR 0008 D7). */
+function SecretKeyChoiceField({ stored, choice, locked, choose }: SecretKeyChoiceProps) {
+  const name = useId();
+  const options = SECRET_KEY_CHOICES.filter((option) => stored || option.value !== "keep");
+  return (
+    <fieldset className="flex flex-col gap-2">
+      <legend className="mb-2 font-medium text-sm">Secret key</legend>
+      {options.map((option) => (
+        <label
+          key={option.value}
+          className="flex cursor-pointer items-start gap-3 rounded-lg border border-border p-3 has-checked:border-primary"
+        >
+          <input
+            type="radio"
+            name={name}
+            value={option.value}
+            checked={choice === option.value}
+            onChange={() => choose(option.value)}
+            disabled={locked}
+            className="mt-1 accent-primary"
+          />
+          <span className="flex flex-col gap-0.5">
+            <span className="font-medium text-sm">{option.label}</span>
+            <span className="text-muted-foreground text-xs">{option.hint}</span>
+          </span>
+        </label>
+      ))}
+      {locked && (
+        <p className="text-muted-foreground text-xs">
+          Kept from your last attempt, which may have gone through with the keys you saved.
+        </p>
+      )}
+    </fieldset>
   );
 }
 

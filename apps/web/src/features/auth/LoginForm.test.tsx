@@ -35,6 +35,41 @@ async function submitted(fill: () => Promise<void> = async () => {}) {
 
 const keyInput = () => screen.getByLabelText("Secret key") as HTMLInputElement;
 
+describe("LoginForm after a recovery (ADR 0008 D7)", () => {
+  it("opens with the email and the key the recovery handed over", async () => {
+    const secretKey = generateSecretKey();
+    const onSubmit = vi.fn(async (values: { secretKey?: Uint8Array | null }) => {
+      expect(values.secretKey && Array.from(values.secretKey)).toEqual(Array.from(secretKey));
+    });
+    renderWithProviders(
+      <LoginForm
+        onSubmit={onSubmit}
+        loading={false}
+        initial={{ email: "user@example.com", secretKey: formatSecretKey(secretKey) }}
+      />,
+    );
+
+    expect(screen.getByLabelText("Email")).toHaveValue("user@example.com");
+    expect(keyInput().value).toBe(formatSecretKey(secretKey));
+    await userEvent.type(screen.getByLabelText("Password"), "hunter2hunter2");
+    await userEvent.click(screen.getByRole("button", { name: /^log in$/i }));
+    expect(onSubmit).toHaveBeenCalledOnce();
+  });
+
+  it("opens without a key when the recovery chose none, though the device stores one", () => {
+    stored = true;
+    renderWithProviders(
+      <LoginForm
+        onSubmit={vi.fn()}
+        loading={false}
+        initial={{ email: "user@example.com", secretKey: null }}
+      />,
+    );
+
+    expect(screen.getByText("Signing in without a secret key.")).toBeInTheDocument();
+  });
+});
+
 describe("LoginForm", () => {
   it("submits with form values on happy path", async () => {
     const onSubmit = vi.fn().mockResolvedValue(undefined);

@@ -27,6 +27,7 @@ import AuthTextLink from "./AuthTextLink";
 import PasswordNote from "./PasswordNote";
 import type { RecoverState } from "./recover-email";
 import SignInError from "./SignInError";
+import type { SignInHandoff } from "./sign-in-handoff";
 import { useFormEdit } from "./use-form-edit";
 
 const userCredentialsSchema = z.object({
@@ -53,12 +54,33 @@ type LoginFormProps = {
   loading: boolean;
   /** The user edited a field — a shown error no longer applies. */
   onEdit?: () => void;
+  /** Filled in from a recovery (ADR 0008 D7): its email and the key it chose. */
+  initial?: SignInHandoff;
 };
 
-export default function LoginForm({ onSubmit, error, retry, loading, onEdit }: LoginFormProps) {
+type Picked = { email: string; choice: SecretKeyChoice };
+
+function defaultValues(initial?: SignInHandoff): FormFields {
+  return { email: initial?.email ?? "", password: "", secretKey: initial?.secretKey ?? "" };
+}
+
+/** A recovery that chose no key signs in without one, though the device may store one. */
+function initialPick(initial?: SignInHandoff): Picked | undefined {
+  if (initial?.secretKey !== null) return undefined;
+  return { email: normalizeEmail(initial.email), choice: "none" };
+}
+
+export default function LoginForm({
+  onSubmit,
+  error,
+  retry,
+  loading,
+  onEdit,
+  initial,
+}: LoginFormProps) {
   const { handleSubmit, control, watch, setValue } = useForm<FormFields>({
     resolver: zodResolver(userCredentialsSchema),
-    defaultValues: { email: "", password: "", secretKey: "" },
+    defaultValues: defaultValues(initial),
   });
   const email = useWatch({ control, name: "email" });
   const typedKey = useWatch({ control, name: "secretKey" });
@@ -66,7 +88,7 @@ export default function LoginForm({ onSubmit, error, retry, loading, onEdit }: L
 
   const stored = useStoredSecretKey(email);
   // Picked for one email's profile: another email starts over.
-  const [picked, setPicked] = useState<{ email: string; choice: SecretKeyChoice }>();
+  const [picked, setPicked] = useState(() => initialPick(initial));
   const choice = picked?.email === normalizeEmail(email) ? picked.choice : undefined;
   const view = secretKeyView(stored === true, choice, typedKey);
 

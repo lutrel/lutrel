@@ -133,6 +133,7 @@ describe("account recovery (real Postgres + Redis)", () => {
       toBase64(recoveryKey),
       newPassword,
       genKey(),
+      null,
     );
     // Nothing reached the server yet.
     await expect(loginAndGetAuthKey(email, newPassword)).rejects.toThrow();
