@@ -2,7 +2,7 @@ import { SessionContext } from "@repo/client";
 import { generateLocalVault } from "@repo/client/src/account/create-local-vault";
 import { useRecovery } from "@repo/client/src/hooks/use-recovery";
 import { LoginUnreachableError } from "@repo/client/src/login";
-import { RecoveryFailedError } from "@repo/client/src/recover";
+import { RecoveryFailedError, RecoveryUnconfirmedError } from "@repo/client/src/recover";
 import { unwrapAccountKeyWithPassword } from "@repo/client/src/util/derive-password-kek";
 import {
   deriveRecoveryAuthKey,
@@ -52,15 +52,17 @@ vi.mock("@repo/client/src/providers/StoreProvider", async (importActual) => ({
   useStore: () => store,
 }));
 
+const NEW_KEY = new Uint8Array(32).fill(7);
+
 async function recover(email = "Alice@Example.com") {
   const { result } = renderHook(() => useRecovery());
   await act(async () => {
-    await result.current.recover(email, "recovery-key", "new password");
+    await result.current.recover(email, "recovery-key", "new password", NEW_KEY);
   });
 }
 
 beforeEach(() => {
-  recoverAccount.mockResolvedValue(new Uint8Array(32));
+  recoverAccount.mockReset().mockResolvedValue(undefined);
   // Bob is active: the recovered account's profile needn't be.
   Object.assign(store, { profiles: [profileEntry(BOB), profileEntry(ALICE)], profile: BOB });
 });
@@ -114,6 +116,72 @@ describe("useRecovery — checking the key first", () => {
   });
 });
 
+describe("useRecovery — a finish without an answer", () => {
+  it("doesn't say the old key holds, not even when the retry is then refused", async () => {
+    recoverAccount
+      .mockRejectedValueOnce(new RecoveryUnconfirmedError())
+      .mockRejectedValueOnce(new RecoveryFailedError());
+    const { result } = renderHook(() => useRecovery());
+    const attempt = () =>
+      act(async () => {
+        await result.current.recover(ALICE.email, "recovery-key", "new password", NEW_KEY);
+      });
+
+    await attempt();
+    expect(result.current.recoveryError).toBe("unconfirmed");
+    expect(result.current.recoveryErrorMessage).toMatch(/couldn't tell whether/i);
+    expect(store.removeProfile).not.toHaveBeenCalled();
+
+    await attempt();
+    expect(result.current.recoveryError).toBe("unconfirmed");
+  });
+
+  it("says the old key holds when another email's reset is refused", async () => {
+    recoverAccount
+      .mockRejectedValueOnce(new RecoveryUnconfirmedError())
+      .mockRejectedValueOnce(new RecoveryFailedError());
+    const { result } = renderHook(() => useRecovery());
+    const attempt = (email: string) =>
+      act(async () => {
+        await result.current.recover(email, "recovery-key", "new password", NEW_KEY);
+      });
+
+    await attempt(ALICE.email);
+    await attempt("carol@example.com");
+
+    expect(result.current.recoveryError).toBe("failed");
+    expect(result.current.recoveryErrorMessage).toMatch(/your old one still holds/i);
+  });
+
+  it("sends the saved key although the caller wipes its buffer mid-reset", async () => {
+    let sent: Uint8Array | undefined;
+    recoverAccount.mockImplementationOnce(async (...args: unknown[]) => {
+      sent = (args[4] as Uint8Array).slice();
+    });
+    const { result } = renderHook(() => useRecovery());
+    const key = NEW_KEY.slice();
+
+    await act(async () => {
+      const done = result.current.recover(ALICE.email, "recovery-key", "new password", key);
+      key.fill(0);
+      await done;
+    });
+
+    expect(sent).toEqual(NEW_KEY);
+  });
+
+  it("says a refused reset leaves the old key holding", async () => {
+    recoverAccount.mockRejectedValueOnce(new RecoveryFailedError());
+    const { result } = renderHook(() => useRecovery());
+
+    await act(async () => {
+      await result.current.recover(ALICE.email, "recovery-key", "new password", NEW_KEY);
+    });
+
+    expect(result.current.recoveryErrorMessage).toMatch(/your old one still holds/i);
+  });
+});
+
 describe("useRecovery — offline", () => {
   it("refuses an account's recovery while the device is offline", async () => {
     const session = { networkOffline: true } as ContextType<typeof SessionContext>;
@@ -124,9 +192,9 @@ describe("useRecovery — offline", () => {
     });
 
     await act(async () => {
-      expect(await result.current.recover(ALICE.email, "recovery-key", "new password")).toBe(
-        undefined,
-      );
+      expect(
+        await result.current.recover(ALICE.email, "recovery-key", "new password", NEW_KEY),
+      ).toBe(false);
     });
 
     expect(result.current.recoveryError).toBe("offline");
@@ -158,18 +226,18 @@ describe("useRecovery — local vault", () => {
 
   async function recoverLocal(recoveryKey: string) {
     const { result } = renderHook(() => useRecovery());
-    let newKey: Uint8Array | undefined;
+    let done = false;
     await act(async () => {
-      newKey = await result.current.recoverLocal(recoveryKey, NEW_PASSWORD);
+      done = await result.current.recoverLocal(recoveryKey, NEW_PASSWORD, NEW_KEY);
     });
-    return { newKey, error: result.current.recoveryError };
+    return { done, error: result.current.recoveryError };
   }
 
   it("rewraps the same account key under the new password and a new recovery key", async () => {
-    const { newKey, error } = await recoverLocal(toBase64(local.recoveryKey));
+    const { done, error } = await recoverLocal(toBase64(local.recoveryKey));
 
     expect(error).toBeUndefined();
-    expect(newKey).toHaveLength(32);
+    expect(done).toBe(true);
     const [profileId, material, recovery] = store.saveLocalKeyMaterial.mock.calls[0]!;
     expect(profileId).toBe(local.profile.profileId);
     // Same account key: the vault keys (and every record) still open.
@@ -177,12 +245,26 @@ describe("useRecovery — local vault", () => {
     await expect(unwrapAccountKeyWithPassword(PASSWORD, material)).rejects.toThrow();
     expect(material.userKeyPair).toEqual(local.material.userKeyPair);
     // The new recovery key opens the new wrap; the old one doesn't.
-    expect(await unwrapAccountKeyWithRecoveryKey(newKey!, recovery)).toEqual(local.accountKey);
+    expect(await unwrapAccountKeyWithRecoveryKey(NEW_KEY, recovery)).toEqual(local.accountKey);
     await expect(unwrapAccountKeyWithRecoveryKey(local.recoveryKey, recovery)).rejects.toThrow();
     expect(recovery.recoveryVerifier).not.toBe(local.recovery.recoveryVerifier);
     // Nothing opens it without the new password any more.
     expect(store.forgetQuickUnlock).toHaveBeenCalledWith(local.profile.profileId);
     expect(recoverAccount).not.toHaveBeenCalled();
+  });
+
+  it("stores a wrap for the saved key although the caller wipes its buffer mid-reset", async () => {
+    const { result } = renderHook(() => useRecovery());
+    const key = NEW_KEY.slice();
+
+    await act(async () => {
+      const done = result.current.recoverLocal(toBase64(local.recoveryKey), NEW_PASSWORD, key);
+      key.fill(0);
+      await done;
+    });
+
+    const recovery = store.saveLocalKeyMaterial.mock.calls.at(-1)![2];
+    expect(await unwrapAccountKeyWithRecoveryKey(NEW_KEY, recovery)).toEqual(local.accountKey);
   });
 
   it("works offline: no server involved", async () => {
@@ -195,8 +277,8 @@ describe("useRecovery — local vault", () => {
 
     await act(async () => {
       expect(
-        await result.current.recoverLocal(toBase64(local.recoveryKey), NEW_PASSWORD),
-      ).toHaveLength(32);
+        await result.current.recoverLocal(toBase64(local.recoveryKey), NEW_PASSWORD, NEW_KEY),
+      ).toBe(true);
     });
     expect(store.saveLocalKeyMaterial).toHaveBeenCalled();
   });
@@ -204,9 +286,9 @@ describe("useRecovery — local vault", () => {
   it("refuses a recovery key that doesn't open this vault", async () => {
     const other = await generateLocalVault(PASSWORD);
 
-    const { newKey, error } = await recoverLocal(toBase64(other.recoveryKey));
+    const { done, error } = await recoverLocal(toBase64(other.recoveryKey));
 
-    expect(newKey).toBeUndefined();
+    expect(done).toBe(false);
     expect(error).toBe("wrong_key");
     expect(store.saveLocalKeyMaterial).not.toHaveBeenCalled();
     expect(store.forgetQuickUnlock).not.toHaveBeenCalled();
@@ -217,9 +299,9 @@ describe("useRecovery — local vault", () => {
     const other = await generateLocalVault(PASSWORD);
     store.vault.getRecoveryKeyMaterial.mockResolvedValue(other.recovery);
 
-    const { newKey, error } = await recoverLocal(toBase64(other.recoveryKey));
+    const { done, error } = await recoverLocal(toBase64(other.recoveryKey));
 
-    expect(newKey).toBeUndefined();
+    expect(done).toBe(false);
     expect(error).toBe("failed");
     expect(store.saveLocalKeyMaterial).not.toHaveBeenCalled();
     expect(store.forgetQuickUnlock).not.toHaveBeenCalled();
@@ -298,15 +380,16 @@ describe("useRecovery — account vault on this device", () => {
 
   async function recoverWith(recoveryKey: Uint8Array, networkOffline = true) {
     const result = render(networkOffline);
-    let newKey: Uint8Array | undefined;
+    let done = false;
     await act(async () => {
-      newKey = await result.current.recover(
+      done = await result.current.recover(
         "alice@example.com",
         toBase64(recoveryKey),
         NEW_PASSWORD,
+        NEW_KEY,
       );
     });
-    return { newKey, error: result.current.recoveryError };
+    return { done, error: result.current.recoveryError };
   }
 
   function pendingOf(call: unknown[]) {
@@ -316,7 +399,8 @@ describe("useRecovery — account vault on this device", () => {
   }
 
   it("resets offline on the device and keeps the server's part for later", async () => {
-    const { newKey, error } = await recoverWith(keyring.recoveryKey);
+    const { done, error } = await recoverWith(keyring.recoveryKey);
+    expect(done).toBe(true);
 
     expect(error).toBeUndefined();
     expect(store.selectProfile).toHaveBeenCalledWith(ALICE.profileId);
@@ -324,7 +408,7 @@ describe("useRecovery — account vault on this device", () => {
     const [profileId, material, recoveryWrap] = call;
     expect(profileId).toBe(ALICE.profileId);
     expect(await unwrapAccountKeyWithPassword(NEW_PASSWORD, material)).toEqual(keyring.accountKey);
-    expect(await unwrapAccountKeyWithRecoveryKey(newKey!, recoveryWrap)).toEqual(
+    expect(await unwrapAccountKeyWithRecoveryKey(NEW_KEY, recoveryWrap)).toEqual(
       keyring.accountKey,
     );
     expect(recoveryWrap).not.toHaveProperty("recoveryVerifier");
@@ -344,9 +428,9 @@ describe("useRecovery — account vault on this device", () => {
   it("online, hands the reset to the server right away and keeps nothing pending", async () => {
     finishPendingRecovery.mockResolvedValueOnce(undefined);
 
-    const { newKey } = await recoverWith(keyring.recoveryKey, false);
+    const { done } = await recoverWith(keyring.recoveryKey, false);
 
-    expect(newKey).toHaveLength(32);
+    expect(done).toBe(true);
     const call = store.saveLinkedRecovery.mock.calls[0]!;
     expect(finishPendingRecovery).toHaveBeenCalledWith(
       expect.anything(),
@@ -360,12 +444,43 @@ describe("useRecovery — account vault on this device", () => {
     expect(store.removeProfile).not.toHaveBeenCalled();
   });
 
+  it("stores a wrap for the saved key although the caller wipes its buffer mid-reset", async () => {
+    const result = render(true);
+    const key = NEW_KEY.slice();
+
+    await act(async () => {
+      const done = result.current.recover(
+        "alice@example.com",
+        toBase64(keyring.recoveryKey),
+        NEW_PASSWORD,
+        key,
+      );
+      key.fill(0);
+      await done;
+    });
+
+    const [, , recoveryWrap] = store.saveLinkedRecovery.mock.calls.at(-1)!;
+    expect(await unwrapAccountKeyWithRecoveryKey(NEW_KEY, recoveryWrap)).toEqual(
+      keyring.accountKey,
+    );
+  });
+
+  it("says the account took the reset when the device then can't store it", async () => {
+    finishPendingRecovery.mockResolvedValueOnce(undefined);
+    store.saveLinkedRecovery.mockRejectedValueOnce(new Error("disk full"));
+
+    const { done, error } = await recoverWith(keyring.recoveryKey, false);
+
+    expect(done).toBe(false);
+    expect(error).toBe("not_stored");
+  });
+
   it("online, changes nothing when the server refuses (a stale cached wrap)", async () => {
     finishPendingRecovery.mockRejectedValueOnce(new RecoveryFailedError());
 
-    const { newKey, error } = await recoverWith(keyring.recoveryKey, false);
+    const { done, error } = await recoverWith(keyring.recoveryKey, false);
 
-    expect(newKey).toBeUndefined();
+    expect(done).toBe(false);
     expect(error).toBe("failed");
     expect(store.saveLinkedRecovery).not.toHaveBeenCalled();
     expect(store.forgetQuickUnlock).not.toHaveBeenCalled();
@@ -381,12 +496,12 @@ describe("useRecovery — account vault on this device", () => {
   });
 
   it("keeps an earlier pending reset's proof: the server still knows only that key", async () => {
-    const first = await recoverWith(keyring.recoveryKey);
+    await recoverWith(keyring.recoveryKey);
     const firstCall = store.saveLinkedRecovery.mock.calls[0]!;
     store.vault.getRecoveryWrap.mockResolvedValue(firstCall[2]);
     store.vault.getPendingRecovery.mockResolvedValue(firstCall[3]);
 
-    await recoverWith(first.newKey!);
+    await recoverWith(NEW_KEY);
 
     const pending = pendingOf(store.saveLinkedRecovery.mock.calls[1]!);
     expect(pending.recoveryAuthKey).toBe(pendingOf(firstCall).recoveryAuthKey);
@@ -395,9 +510,9 @@ describe("useRecovery — account vault on this device", () => {
   it("refuses a key that doesn't open the cached wrap while offline", async () => {
     const other = await generateLocalVault(PASSWORD);
 
-    const { newKey, error } = await recoverWith(other.recoveryKey);
+    const { done, error } = await recoverWith(other.recoveryKey);
 
-    expect(newKey).toBeUndefined();
+    expect(done).toBe(false);
     expect(error).toBe("wrong_key");
     expect(store.saveLinkedRecovery).not.toHaveBeenCalled();
   });

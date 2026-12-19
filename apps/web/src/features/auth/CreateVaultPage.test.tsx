@@ -113,20 +113,22 @@ describe("CreateVaultPage", () => {
     expect(holdRedirect).not.toHaveBeenCalledWith(true);
   });
 
-  it("Yes: the local vault becomes an account with the same password", async () => {
+  it("Yes: the key is saved before the local vault becomes an account", async () => {
     renderPage();
     await toEmailStep("Travel");
     await userEvent.click(screen.getByRole("button", { name: /create account/i }));
 
     await screen.findByText(/save your recovery key/i);
     expect(createLocalVault).toHaveBeenCalledWith(PASSWORD, "Travel");
+    expect(linkAccount).not.toHaveBeenCalled();
+
+    await saveRecoveryKey();
     expect(linkAccount).toHaveBeenCalledWith("new@example.com", PASSWORD, undefined);
     expect(finishLocalVault.mock.invocationCallOrder[0]).toBeLessThan(
       linkAccount.mock.invocationCallOrder[0]!,
     );
-    // Held while the key is shown, released once it is saved.
-    await saveRecoveryKey();
-    expect(holdRedirect.mock.calls).toEqual([[true], [false]]);
+    // Held until the account is linked.
+    await waitFor(() => expect(holdRedirect.mock.calls).toEqual([[true], [false]]));
   });
 
   it("passes the invite along to the account", async () => {
@@ -134,6 +136,7 @@ describe("CreateVaultPage", () => {
     renderPage(`${authPaths.create}?invite=abc123`);
     await toEmailStep();
     await userEvent.click(screen.getByRole("button", { name: /create account/i }));
+    await saveRecoveryKey();
 
     await waitFor(() =>
       expect(linkAccount).toHaveBeenCalledWith("new@example.com", PASSWORD, "abc123"),
@@ -148,18 +151,38 @@ describe("CreateVaultPage", () => {
     renderPage();
     await toEmailStep();
     await userEvent.click(screen.getByRole("button", { name: /create account/i }));
+    await saveRecoveryKey();
 
     await screen.findByText(/couldn.t reach the server/i);
-    expect(screen.queryByText(/save your recovery key/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/key you saved still opens the vault/i)).toBeInTheDocument();
+    expect(holdRedirect).not.toHaveBeenCalledWith(false);
 
     await userEvent.click(screen.getByRole("button", { name: /try again/i }));
     await waitFor(() => expect(linkAccount).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText(/save your recovery key/i)).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: /create local vault only/i }));
-    await saveRecoveryKey();
+    expect(holdRedirect).toHaveBeenLastCalledWith(false);
     // Created once, whatever the retries.
     expect(createLocalVault).toHaveBeenCalledTimes(1);
     expect(finishLocalVault).toHaveBeenCalledTimes(1);
+  });
+
+  it("trying again and getting through releases the held redirect", async () => {
+    linkAccount.mockImplementationOnce(async () => {
+      mockLinkError = "unreachable";
+      return false;
+    });
+    renderPage();
+    await toEmailStep();
+    await userEvent.click(screen.getByRole("button", { name: /create account/i }));
+    await saveRecoveryKey();
+    await screen.findByText(/couldn.t reach the server/i);
+    expect(holdRedirect.mock.calls).toEqual([[true]]);
+
+    await userEvent.click(screen.getByRole("button", { name: /try again/i }));
+    await waitFor(() => expect(holdRedirect.mock.calls).toEqual([[true], [false]]));
+    expect(screen.queryByText(/save your recovery key/i)).not.toBeInTheDocument();
   });
 
   it("an email taken: the account's message at the email field", async () => {
@@ -185,6 +208,7 @@ describe("CreateVaultPage", () => {
     await userEvent.click(screen.getByRole("button", { name: /yes, sync this vault/i }));
     await userEvent.type(screen.getByLabelText("Email"), "new@example.com");
     await userEvent.click(screen.getByRole("button", { name: /create account/i }));
+    await saveRecoveryKey();
     await screen.findByText(/couldn.t reach the server/i);
 
     await userEvent.click(screen.getByRole("button", { name: /^back$/i }));
@@ -195,21 +219,16 @@ describe("CreateVaultPage", () => {
     expect(screen.getByLabelText("Email")).toHaveValue("new@example.com");
   });
 
-  it("warns before leaving while a created vault's recovery key wasn't shown", async () => {
-    linkAccount.mockImplementation(async () => {
-      mockLinkError = "unreachable";
-      return false;
-    });
+  it("warns before leaving while a created vault's recovery key wasn't saved", async () => {
     renderPage();
     await toEmailStep();
     await userEvent.click(screen.getByRole("button", { name: /create account/i }));
-    await screen.findByText(/couldn.t reach the server/i);
+    await screen.findByText(/save your recovery key/i);
 
     const leaving = new Event("beforeunload", { cancelable: true });
     window.dispatchEvent(leaving);
     expect(leaving.defaultPrevented).toBe(true);
 
-    await userEvent.click(screen.getByRole("button", { name: /create local vault only/i }));
     await saveRecoveryKey();
     const left = new Event("beforeunload", { cancelable: true });
     window.dispatchEvent(left);

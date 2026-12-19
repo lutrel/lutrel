@@ -1,10 +1,10 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
   accountProfileEntry,
-  RECOVERY_ERROR_MESSAGES,
   RECOVERY_OFFLINE_NOTE,
   SessionContext,
   useRecovery,
+  useRecoveryKeyFirst,
   useStore,
 } from "@repo/client";
 import { localRecoverFormSchema, type RecoverFormValues, recoverFormSchema } from "@repo/schema";
@@ -44,10 +44,9 @@ export function RecoverSheet({
   const { profile, profiles } = useStore();
   const { networkOffline } = useContext(SessionContext);
   const local = localRequested && profile?.mode === "local";
-  const { recover, recoverLocal, recoveryError } = useRecovery();
+  const { recover, recoverLocal, recoveryErrorMessage } = useRecovery();
   const [loading, setLoading] = useState(false);
-  const [newRecoveryKey, setNewRecoveryKey] = useState<Uint8Array | null>(null);
-  const [recoveredEmail, setRecoveredEmail] = useState("");
+  const keyFirst = useRecoveryKeyFirst();
 
   useImperativeHandle(ref, () => ({
     triggerShowHide: (show: boolean) => sheetRef.current?.triggerShowHide(show),
@@ -60,38 +59,47 @@ export function RecoverSheet({
   const email = useWatch({ control, name: "email" });
   const offline = networkOffline && !local && !!accountProfileEntry(profiles, email ?? "");
 
-  const onSubmit = async ({ email, recoveryKey, password }: RecoverFormValues) => {
+  const resetPassword = async (
+    { email, recoveryKey, password }: RecoverFormValues,
+    newKey: Uint8Array,
+  ) => {
+    // Back from the key dialog: errors show here.
+    sheetRef.current?.triggerShowHide(true);
     setLoading(true);
-    let key: Uint8Array | undefined;
+    let done = false;
     try {
-      key = local
-        ? await recoverLocal(recoveryKey, password)
-        : await recover(email, recoveryKey, password);
+      done = local
+        ? await recoverLocal(recoveryKey, password, newKey)
+        : await recover(email, recoveryKey, password, newKey);
     } finally {
       setLoading(false);
     }
-    if (!key) return;
+    if (!done) return;
+    keyFirst.discard();
     dismissThenPresent(sheetRef, () => {
       reset();
-      setRecoveredEmail(local ? "" : email);
-      setNewRecoveryKey(key);
+      onSwitchToSignIn();
     });
+  };
+
+  // The new key is saved before anything commits it (ADR 0008 rule 2).
+  const onSubmit = (values: RecoverFormValues) => {
+    const owner = local ? "" : values.email;
+    const show = keyFirst.withSavedKey(owner, (newKey) => void resetPassword(values, newKey));
+    if (show) sheetRef.current?.triggerShowHide(false);
   };
 
   return (
     <>
       <RecoveryKeyDialog
-        recoveryKey={newRecoveryKey}
-        email={recoveredEmail || undefined}
+        recoveryKey={keyFirst.shown}
+        email={local ? undefined : email}
         description={
           local
-            ? "Your password was reset and your old recovery key no longer works. Store this new key in a safe place. It is shown once and never leaves this device."
-            : "Your password was reset and your old recovery key no longer works. Store this new key in a safe place. It is shown once and never sent to the server."
+            ? "Save this new recovery key before your password is reset. It replaces your old one once the reset goes through, so keep the old one until then. It never leaves this device."
+            : "Save this new recovery key before your password is reset. It replaces your old one once the reset goes through, so keep the old one until then. It is never sent to the server."
         }
-        onDone={() => {
-          setNewRecoveryKey(null);
-          onSwitchToSignIn();
-        }}
+        onDone={keyFirst.onSaved}
       />
 
       <BottomSheet
@@ -150,11 +158,8 @@ export function RecoverSheet({
           />
         </FormLock>
 
-        {recoveryError ? (
-          <FieldError
-            variant="box"
-            errors={[{ message: RECOVERY_ERROR_MESSAGES[recoveryError] }]}
-          />
+        {recoveryErrorMessage ? (
+          <FieldError variant="box" errors={[{ message: recoveryErrorMessage }]} />
         ) : (
           offline && (
             <Text className="text-muted-foreground text-sm">

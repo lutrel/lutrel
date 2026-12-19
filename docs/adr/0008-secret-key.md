@@ -152,10 +152,10 @@ login, `startRegistration`, `startRecovery` or `startPasswordChange`, or, offlin
 replaces a wrap. Both keys are random and need nothing from the server (`generateRecoveryKeys` draws the recovery key
 with `genKey`; only its wrap needs the account key), so each flow draws them first. The requests then run back to
 back as today, inside the 5-minute attempt and fresh-login windows (`LOGIN_ATTEMPT_TTL_SECONDS`,
-`FRESH_AUTH_WINDOW_MS`), however long the user takes over the kit. Today the recovery key is shown after
-`finishRegistration` and `finishRecovery`, so a crash or a lost reply there loses it unseen; rule 2 ends that for
-both keys. When the request is refused after the kit was saved, the dialog says that this kit is void and the earlier
-one still holds (linking: until the link goes through, below).
+`FRESH_AUTH_WINDOW_MS`), however long the user takes over the kit. The recovery key follows this already
+(`docs/architecture/auth.md`, Recovery): shown after `finishRegistration` or `finishRecovery`, a crash or a lost reply
+there would lose it unseen. When the request is refused after the kit was saved, the dialog says that this kit is void
+and the earlier one still holds (linking: until the link goes through, below).
 
 **What a crash leaves.** By rule 2 the user holds every key that may have reached the server. By rule 1 the stored key
 is the last one a login or a taken reset proved. So a crash between a commit and the proof after it leaves the device

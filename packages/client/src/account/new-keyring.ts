@@ -2,8 +2,8 @@ import { createKeyring, wrapAccountKeyForServer } from "@repo/crypto";
 import { wrapGivenAccountKeyForPassword } from "./rekey-password-keys";
 
 /** A new account's keyring: the account key wrapped for the server with the registration's export key (ADR 0007). */
-export function generateAccountKeyring(exportKey: Uint8Array) {
-  return createKeyring((accountKey) => wrapAccountKeyForServer(exportKey, accountKey));
+export function generateAccountKeyring(exportKey: Uint8Array, recoveryKey: Uint8Array) {
+  return createKeyring((accountKey) => wrapAccountKeyForServer(exportKey, accountKey), recoveryKey);
 }
 
 /**

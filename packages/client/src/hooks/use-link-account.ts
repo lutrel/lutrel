@@ -2,7 +2,7 @@ import { normalizeEmail, wipe } from "@repo/crypto";
 import type { AccountKeyMaterial } from "@repo/schema";
 import { type LocalProfile, secretsStore } from "@repo/store";
 import { logError } from "@repo/util";
-import { useCallback, useContext, useState } from "react";
+import { useCallback, useContext, useRef, useState } from "react";
 import { opensPasswordWrap } from "../account/change-password";
 import { HeldSession } from "../account/held-session";
 import {
@@ -15,7 +15,11 @@ import {
 import { LoginThrottledError } from "../login";
 import { SessionContext } from "../providers/SessionProvider";
 import { type ActiveProfile, useStore } from "../providers/StoreProvider";
-import { RegistrationFinishFailedError, RegistrationStartFailedError } from "../register";
+import {
+  RegistrationFinishFailedError,
+  RegistrationStartFailedError,
+  RegistrationUnconfirmedError,
+} from "../register";
 import { endServerSession } from "../util/end-server-session";
 import { persistSession } from "../util/persist-session";
 import { useTRPCClient } from "../util/trpc";
@@ -24,6 +28,8 @@ import { useTRPCClient } from "../util/trpc";
  * - `wrong_password`: the password doesn't open this vault
  * - `registration_failed`: the server refused the account (e.g. registration
  *   needs an invite) or couldn't be reached
+ * - `registration_unconfirmed`: no answer about the account and no login to it:
+ *   it may exist, linking again finishes it
  * - `rejected`: the email belongs to another account
  * - `throttled`: too many login attempts, retry later
  * - `unreachable`: the login after the registration didn't get through; the
@@ -36,6 +42,7 @@ export type LinkAccountError =
   | "demo"
   | "wrong_password"
   | "registration_failed"
+  | "registration_unconfirmed"
   | "rejected"
   | "throttled"
   | "unreachable"
@@ -46,6 +53,8 @@ export const LINK_ACCOUNT_ERROR_MESSAGES: Record<LinkAccountError, string> = {
   wrong_password: "That isn't this vault's password.",
   registration_failed:
     "The server didn't create the account. Registration may need an invite, or the invite is invalid or for another email.",
+  registration_unconfirmed:
+    "We couldn't tell whether the account was created. Try again: if it was, that finishes connecting it. Your recovery key still opens this vault, and it's the account's key too if the account exists.",
   rejected: "This email belongs to another account. Use another email.",
   throttled: "Too many attempts. Wait a few minutes and try again.",
   unreachable: "The server couldn't be reached. Try again; nothing on this device was changed.",
@@ -65,6 +74,8 @@ export function useLinkAccount() {
   const { linkServer } = useContext(SessionContext);
   const store = useStore();
   const trpc = useTRPCClient();
+  // An unanswered attempt may have created the account: a later failure can't deny it.
+  const unanswered = useRef<string>(undefined);
 
   /** `invite`: needed when the server has registration disabled. Resolves whether it worked. */
   async function linkAccount(email: string, password: string, invite?: string): Promise<boolean> {
@@ -102,7 +113,7 @@ export function useLinkAccount() {
       linked = await registerLocalVault(trpc, email, password, keyring, accountKey, invite);
     } catch (e) {
       if (e instanceof LinkAccountMismatchError) await endForeignSession(e.session);
-      return linkFailure(e);
+      return attemptFailure(email, e);
     } finally {
       wipe(accountKey);
     }
@@ -117,6 +128,14 @@ export function useLinkAccount() {
     } finally {
       session.release();
     }
+  }
+
+  function attemptFailure(email: string, e: unknown): LinkAccountError {
+    if (e instanceof RegistrationUnconfirmedError) unanswered.current = email;
+    const failure = linkFailure(e);
+    return failure === "registration_failed" && unanswered.current === email
+      ? "registration_unconfirmed"
+      : failure;
   }
 
   async function readKeyring(active: ActiveProfile, material: AccountKeyMaterial) {
@@ -214,6 +233,8 @@ function linkTarget(
 
 function linkFailure(e: unknown): LinkAccountError {
   if (e instanceof LoginThrottledError) return "throttled";
+  // Before its parent class, which says the server refused.
+  if (e instanceof RegistrationUnconfirmedError) return "registration_unconfirmed";
   if (e instanceof RegistrationStartFailedError || e instanceof RegistrationFinishFailedError)
     return "registration_failed";
   if (e instanceof LinkRejectedError || e instanceof LinkAccountMismatchError) return "rejected";

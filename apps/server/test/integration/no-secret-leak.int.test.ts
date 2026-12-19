@@ -1,5 +1,5 @@
 import { Writable } from "node:stream";
-import { unwrapVaultKey } from "@repo/crypto";
+import { genKey, unwrapVaultKey } from "@repo/crypto";
 import { db, keysTable, usersTable } from "@repo/db";
 import { toBase64 } from "@repo/util";
 import { fastifyTRPCPlugin } from "@trpc/server/adapters/fastify";
@@ -79,7 +79,8 @@ describe("no-secret-leak — real client code, real server (in-process)", () => 
 
     const { trpc, captured } = captureClient();
 
-    const recoveryKey = await registerNewUser(trpc, email, password);
+    const recoveryKey = genKey();
+    await registerNewUser(trpc, email, password, recoveryKey);
 
     const unlock = await loginUser(trpc, async () => {}, email, password);
 

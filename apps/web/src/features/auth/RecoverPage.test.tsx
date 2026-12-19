@@ -1,5 +1,6 @@
 import { SessionContext } from "@repo/client/src/providers/SessionProvider";
 import type { LocalProfile } from "@repo/store";
+import { toBase64 } from "@repo/util";
 import userEvent from "@testing-library/user-event";
 import type { ContextType } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -30,6 +31,9 @@ vi.mock("@repo/client", async () => {
     await vi.importActual<typeof import("@repo/client/src/hooks/use-recovery")>(
       "@repo/client/src/hooks/use-recovery",
     );
+  const { useRecoveryKeyFirst } = await vi.importActual<
+    typeof import("@repo/client/src/hooks/use-recovery-key-first")
+  >("@repo/client/src/hooks/use-recovery-key-first");
   const { SessionContext } = await vi.importActual<
     typeof import("@repo/client/src/providers/SessionProvider")
   >("@repo/client/src/providers/SessionProvider");
@@ -47,6 +51,7 @@ vi.mock("@repo/client", async () => {
     SessionContext,
     signInToAccount: (...args: unknown[]) => signInToAccount(...args),
     useSecondFactorRequest,
+    useRecoveryKeyFirst,
     useServerHost: () => "lutrel.example",
     useLogin: () => ({ loginUser: vi.fn() }),
     useUnlock: () => ({ unlock: vi.fn(), unlockLocal, unlockByEmail: vi.fn() }),
@@ -55,6 +60,9 @@ vi.mock("@repo/client", async () => {
       recover,
       recoverLocal,
       recoveryError: mockRecoveryError,
+      recoveryErrorMessage:
+        mockRecoveryError &&
+        RECOVERY_ERROR_MESSAGES[mockRecoveryError as keyof typeof RECOVERY_ERROR_MESSAGES],
       clearRecoveryError,
     }),
     useStore: () => ({
@@ -115,7 +123,17 @@ async function choosePassword({ confirm = "a new password" } = {}) {
   await userEvent.click(screen.getByRole("button", { name: /^reset password$/i }));
 }
 
+async function saveNewKey() {
+  await userEvent.click(await screen.findByRole("button", { name: /copy to clipboard/i }));
+  await userEvent.click(screen.getByRole("button", { name: /i saved it/i }));
+}
+
 beforeEach(() => {
+  recover.mockReset().mockResolvedValue(false);
+  recoverLocal.mockReset().mockResolvedValue(false);
+  signInToAccount.mockReset();
+  unlockLocal.mockReset();
+  navigate.mockReset();
   checkRecoveryKey.mockResolvedValue(true);
   mockRecoveryError = undefined;
   mockProfile = null;
@@ -135,9 +153,15 @@ describe("RecoverPage from the account login", () => {
     expect(await screen.findByText("Choose a new password")).toBeInTheDocument();
     expect(screen.getByText(/signed out on all your devices/i)).toBeInTheDocument();
     await choosePassword();
+    await saveNewKey();
 
     await waitFor(() => {
-      expect(recover).toHaveBeenCalledWith("alice@example.com", KEY, "a new password");
+      expect(recover).toHaveBeenCalledWith(
+        "alice@example.com",
+        KEY,
+        "a new password",
+        expect.any(Uint8Array),
+      );
     });
   });
 
@@ -170,8 +194,14 @@ describe("RecoverPage from the account login", () => {
     expect(password).toMatch(/^[a-z]+(-[a-z]+){3,7}$/);
     expect(screen.getByLabelText("Confirm new password")).toHaveValue(password);
     await userEvent.click(screen.getByRole("button", { name: /^reset password$/i }));
+    await saveNewKey();
     await waitFor(() => {
-      expect(recover).toHaveBeenCalledWith("alice@example.com", KEY, password);
+      expect(recover).toHaveBeenCalledWith(
+        "alice@example.com",
+        KEY,
+        password,
+        expect.any(Uint8Array),
+      );
     });
   });
 
@@ -216,19 +246,22 @@ describe("RecoverPage from the account login", () => {
     expect(recover).not.toHaveBeenCalled();
   });
 
-  it("shows the new recovery key, wipes it and signs in with the new password", async () => {
-    const key = new Uint8Array([1, 2, 3]);
-    recover.mockResolvedValue(key);
+  it("has the new key saved before the reset, which gets that very key", async () => {
+    let sent = "";
+    recover.mockImplementation(async (_email, _key, _password, newKey: Uint8Array) => {
+      sent = toBase64(newKey);
+      return true;
+    });
     signInToAccount.mockResolvedValue(true);
     renderPage();
     await userEvent.type(screen.getByLabelText("Email"), "alice@example.com");
     await enterKey();
     await choosePassword();
 
-    await screen.findByText(/old recovery key no longer works/i);
-    expect(document.querySelector("code")?.textContent).toBe("AQID");
-    await userEvent.click(screen.getByRole("button", { name: /copy to clipboard/i }));
-    await userEvent.click(screen.getByRole("button", { name: /i saved it/i }));
+    await screen.findByText(/save this new recovery key before/i);
+    const shown = document.querySelector("code")?.textContent;
+    expect(recover).not.toHaveBeenCalled();
+    await saveNewKey();
 
     await waitFor(() => {
       expect(signInToAccount).toHaveBeenCalledWith(
@@ -238,19 +271,37 @@ describe("RecoverPage from the account login", () => {
         expect.any(Function),
       );
     });
-    expect(key.every((b) => b === 0)).toBe(true);
+    expect(sent).toBe(shown);
     expect(navigate).not.toHaveBeenCalled();
   });
 
+  it("retries with the key already saved: an unanswered attempt may have taken it", async () => {
+    const sent: string[] = [];
+    recover.mockImplementation(async (_email, _key, _password, newKey: Uint8Array) => {
+      sent.push(toBase64(newKey));
+      return false;
+    });
+    renderPage();
+    await userEvent.type(screen.getByLabelText("Email"), "alice@example.com");
+    await enterKey();
+    await choosePassword();
+    await saveNewKey();
+    await userEvent.click(await screen.findByRole("button", { name: /^reset password$/i }));
+
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toBe(sent[0]);
+    expect(screen.queryByText(/save your recovery key/i)).not.toBeInTheDocument();
+    expect(signInToAccount).not.toHaveBeenCalled();
+  });
+
   it("goes to the account login when signing in after the reset fails", async () => {
-    recover.mockResolvedValue(new Uint8Array([1, 2, 3]));
+    recover.mockResolvedValue(true);
     signInToAccount.mockResolvedValue(false);
     renderPage();
     await userEvent.type(screen.getByLabelText("Email"), "alice@example.com");
     await enterKey();
     await choosePassword();
-    await userEvent.click(await screen.findByRole("button", { name: /copy to clipboard/i }));
-    await userEvent.click(screen.getByRole("button", { name: /i saved it/i }));
+    await saveNewKey();
 
     await waitFor(() => expect(navigate).toHaveBeenCalledWith(authPaths.accountLogin));
   });
@@ -268,19 +319,6 @@ describe("RecoverPage from the account login", () => {
 
     await userEvent.type(keyGroups()[0] as HTMLElement, "A");
     expect(clearRecoveryError).toHaveBeenCalled();
-  });
-
-  it("asks before the tab closes while the new key is shown", async () => {
-    recover.mockResolvedValue(new Uint8Array([1, 2, 3]));
-    renderPage();
-    await userEvent.type(screen.getByLabelText("Email"), "alice@example.com");
-    await enterKey();
-    await choosePassword();
-    await screen.findByText(/old recovery key no longer works/i);
-
-    const event = new Event("beforeunload", { cancelable: true });
-    window.dispatchEvent(event);
-    expect(event.defaultPrevented).toBe(true);
   });
 
   it("points a refused reset back to the key", async () => {
@@ -334,9 +372,15 @@ describe("RecoverPage from an account's unlock card", () => {
     expect(screen.getByText("alice@example.com")).toBeInTheDocument();
     await enterKey();
     await choosePassword();
+    await saveNewKey();
 
     await waitFor(() => {
-      expect(recover).toHaveBeenCalledWith("alice@example.com", KEY, "a new password");
+      expect(recover).toHaveBeenCalledWith(
+        "alice@example.com",
+        KEY,
+        "a new password",
+        expect.any(Uint8Array),
+      );
     });
   });
 
@@ -344,18 +388,18 @@ describe("RecoverPage from an account's unlock card", () => {
     recover.mockImplementation(async () => {
       // The reset removed the stale profile: a local vault is the active one now.
       mockProfile = LOCAL;
-      return new Uint8Array([1, 2, 3]);
+      return true;
     });
     signInToAccount.mockResolvedValue(true);
     renderPage();
     await enterKey();
     await choosePassword();
-    await userEvent.click(await screen.findByRole("button", { name: /copy to clipboard/i }));
-    await userEvent.click(screen.getByRole("button", { name: /i saved it/i }));
+    await saveNewKey();
 
     await waitFor(() => {
       expect(signInToAccount).toHaveBeenCalledWith(
-        expect.anything(),
+        // The profiles as the reset left them, not as they were when it was sent.
+        expect.objectContaining({ profiles: [LOCAL] }),
         "alice@example.com",
         "a new password",
         expect.any(Function),
@@ -380,7 +424,7 @@ describe("RecoverPage local vault", () => {
   it("asks for no email, recovers on the device, offline too, and unlocks", async () => {
     mockNetworkOffline = true;
     mockBiometrics = true;
-    recoverLocal.mockResolvedValue(new Uint8Array([1, 2, 3]));
+    recoverLocal.mockResolvedValue(true);
     unlockLocal.mockResolvedValue(true);
     renderPage();
 
@@ -395,13 +439,13 @@ describe("RecoverPage local vault", () => {
     expect(screen.queryByText(/signed out on all/i)).not.toBeInTheDocument();
     await choosePassword();
 
+    expect(await screen.findByText(/never leaves this device\./i)).toBeInTheDocument();
+    expect(recoverLocal).not.toHaveBeenCalled();
+    await saveNewKey();
     await waitFor(() => {
-      expect(recoverLocal).toHaveBeenCalledWith(KEY, "a new password");
+      expect(recoverLocal).toHaveBeenCalledWith(KEY, "a new password", expect.any(Uint8Array));
     });
     expect(recover).not.toHaveBeenCalled();
-    expect(await screen.findByText(/never leaves this device\./i)).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: /copy to clipboard/i }));
-    await userEvent.click(screen.getByRole("button", { name: /i saved it/i }));
 
     await waitFor(() => {
       expect(unlockLocal).toHaveBeenCalledWith("a new password", expect.any(Function));

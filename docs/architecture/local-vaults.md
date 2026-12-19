@@ -74,3 +74,5 @@ with a server wrap of its account key made from the registration's `export_key` 
 device, ADR 0007) and logs in; the account must hold the vault's public key and its wrap open to the vault's account key. Then `saveAccount` makes the profile `linked`
 (keeps the login's recovery wrap, drops the verifier) **before** `linkServer` goes online: the first sync pushes the outbox,
 which already holds every local version, so the upload resumes by itself. Repeating a half-done link is safe.
+Web "Create a vault" with an account shows the new vault's recovery key **before** it links (`useCreateVault`,
+ADR 0008 rule 2), so a lost reply can't leave an account whose key was never seen. A failed link says what the key opens.

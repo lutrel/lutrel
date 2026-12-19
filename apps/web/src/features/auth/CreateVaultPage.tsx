@@ -86,10 +86,20 @@ function useCreateVaultFlow() {
     }
   }
 
-  const keepLocal = () => vault && void run(() => keepLocalVault(vault.password, vault.name));
+  const keepLocal = () => {
+    if (!vault) return;
+    // Open, its key saved, linking failed: nothing left to do but leave.
+    if (vaultCreation.keySaved) holdRedirect(false);
+    else void run(() => keepLocalVault(vault.password, vault.name));
+  };
 
   const createAccount = ({ email }: EmailValues) =>
-    run(async () => vault && createAccountVault(vault.password, vault.name, email, invite));
+    run(async () => {
+      if (!vault) return;
+      const next = await createAccountVault(vault.password, vault.name, email, invite);
+      if (next !== "linked") return next;
+      holdRedirect(false);
+    });
 
   const onVaultSubmit = (values: NewVaultValues) => {
     setVault(values);
@@ -97,13 +107,23 @@ function useCreateVaultFlow() {
     else void run(() => keepLocalVault(values.password, values.name));
   };
 
-  const onKeyStored = () => {
+  const onKeyStored = async () => {
     if (!shown) return;
     setShown(undefined);
-    setVault(undefined);
-    // Either leaves the auth routes, unless the vault doesn't open.
-    void vaultCreation.recoveryKeySaved(shown);
-    holdRedirect(false);
+    if (!shown.link) {
+      setVault(undefined);
+      // Leaves the auth routes, unless the vault doesn't open.
+      void vaultCreation.recoveryKeySaved(shown);
+      holdRedirect(false);
+      return;
+    }
+    setLoading(true);
+    try {
+      // A failed link stays here, to try again or keep the vault local.
+      if (await vaultCreation.recoveryKeySaved(shown)) holdRedirect(false);
+    } finally {
+      setLoading(false);
+    }
   };
 
   return {
@@ -174,6 +194,7 @@ export default function CreateVaultPage() {
               onKeepLocal={flow.keepLocal}
               loading={flow.loading}
               linkError={flow.linkError}
+              keySaved={flow.keySaved}
               onEdit={flow.clearLinkError}
               error={createFailure}
             />
@@ -190,7 +211,7 @@ function CreatedKeyDialog({ flow }: { flow: CreateFlow }) {
       recoveryKey={flow.shown?.recoveryKey ?? null}
       email={flow.shown?.email}
       name={flow.vault?.name || undefined}
-      onDone={flow.onKeyStored}
+      onDone={() => void flow.onKeyStored()}
     />
   );
 }
@@ -341,9 +362,12 @@ function EmailStep({
   onKeepLocal,
   loading,
   linkError,
+  keySaved,
   onEdit,
   error,
 }: {
+  /** The recovery key was saved before the account could be created. */
+  keySaved: boolean;
   /** Hidden, not unmounted, on Back: the typed email stays. */
   visible: boolean;
   password: string;
@@ -396,6 +420,12 @@ function EmailStep({
                 }
               />
               {linkError && <LinkErrorBox error={linkError} />}
+              {linkError && linkError !== "registration_unconfirmed" && keySaved && (
+                <p className="text-muted-foreground text-xs">
+                  The recovery key you saved still opens the vault on this device; it also works for
+                  the account once one is created.
+                </p>
+              )}
               {error}
               <div className="flex flex-col gap-3">
                 <CreateAccountButton retry={!!linkError} loading={loading} />

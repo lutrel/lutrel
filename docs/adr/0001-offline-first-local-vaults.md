@@ -614,7 +614,7 @@ There is never a silent wipe.
 > profile on the device is **always local-first**, online too (`useRecovery().recover` →
 > `recoverLinkedVault`): it unwraps the account key with the cached wrap, writes a new password
 > wrap, a new recovery wrap and a *pending recovery* in one transaction (`Vault.setLinkedRecovery`),
-> and shows the new recovery key right away. Online, the server takes it before anything is stored
+> and the new recovery key is shown and saved before any of it (amended: ADR 0008 rule 2). Online, the server takes it before anything is stored
 > (refused: nothing changes, so a cached wrap gone stale can't make the device diverge); offline or
 > unreachable, it is stored pending. The pending recovery is the old recovery key's proof
 > (`recoveryAuthKey`, never the key) and the new key set, sealed under the account key

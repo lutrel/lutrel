@@ -4,6 +4,7 @@ import type { AppRouter } from "@repo/types";
 import type { TRPCClient } from "@trpc/client";
 import { generateAccountKeyring } from "./account/new-keyring";
 import { opaqueInputFor, registerOpaque } from "./opaque";
+import { isServerAnswer, isServerError, isThrottled } from "./util/trpc-errors";
 
 type RegisterProcedures = TRPCClient<AppRouter>["register"];
 
@@ -27,6 +28,11 @@ export class RegistrationFinishFailedError extends Error {
   override message = "RegistrationFinishFailedError";
 }
 
+/** No answer about the finish: the account may or may not have been created. */
+export class RegistrationUnconfirmedError extends RegistrationFinishFailedError {
+  override message = "RegistrationUnconfirmedError";
+}
+
 /** What `finishRegistration` stores: the key set, the personal vault, the keypair, other vaults. */
 export type RegistrationKeyring = Pick<
   FinishRegistrationInput,
@@ -35,23 +41,25 @@ export type RegistrationKeyring = Pick<
 
 /**
  * Drive a full OPAQUE registration handshake + key derivation: a new account
- * key, wrapped for the server with the registration's export key and under a fresh
- * recovery key, plus the personal vault key and the sharing private key, both
+ * key, wrapped for the server with the registration's export key and under
+ * `newRecoveryKey`, plus the personal vault key and the sharing private key, both
  * wrapped under the account key. The device's own wrap comes with the first login.
  *
- * Throws RegistrationStartFailedError or RegistrationFinishFailedError on tRPC failure;
- * on the finish-failure path the recoveryKey buffer has already been wiped.
+ * Throws RegistrationStartFailedError, RegistrationFinishFailedError (refused) or
+ * RegistrationUnconfirmedError.
  *
+ * @param newRecoveryKey saved by the user before this call (ADR 0008 rule 2); never sent to the
+ *   server, and left to the caller to wipe
  * @param invite one-time invite code; required when the server has registration disabled
- * @returns the recoveryKey (must be shown to the user exactly once and never sent to the server)
  */
 export async function registerNewUser(
   trpc: RegistrationTRPCClient,
   rawEmail: string,
   password: string,
+  newRecoveryKey: Uint8Array,
   invite?: string,
-): Promise<Uint8Array> {
-  let recoveryKey: Uint8Array | undefined;
+): Promise<void> {
+  const recoveryKey = newRecoveryKey.slice();
   try {
     await registerAccount(
       trpc,
@@ -59,20 +67,16 @@ export async function registerNewUser(
       password,
       async (exportKey) => {
         // Only its wraps leave this function.
-        const created = await generateAccountKeyring(exportKey);
+        const created = await generateAccountKeyring(exportKey, recoveryKey);
         wipe(created.accountKey);
-        recoveryKey = created.recoveryKey;
         const { accountKeyWrap, recovery, personalVault, userKeyPair } = created;
         return { userKeys: { ...recovery, ...accountKeyWrap }, personalVault, userKeyPair };
       },
       invite,
     );
-  } catch (e) {
-    if (recoveryKey) wipe(recoveryKey);
-    throw e;
+  } finally {
+    wipe(recoveryKey);
   }
-  if (!recoveryKey) throw new RegistrationFinishFailedError();
-  return recoveryKey;
 }
 
 /**
@@ -120,7 +124,8 @@ export async function registerAccount(
       ...keyring,
       invite,
     });
-  } catch {
-    throw new RegistrationFinishFailedError();
+  } catch (err) {
+    const refused = isThrottled(err) || (isServerAnswer(err) && !isServerError(err));
+    throw refused ? new RegistrationFinishFailedError() : new RegistrationUnconfirmedError();
   }
 }

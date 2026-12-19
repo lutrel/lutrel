@@ -45,6 +45,7 @@ export * from "./src/hooks/use-record-history";
 export * from "./src/hooks/use-record-vault";
 export * from "./src/hooks/use-records";
 export * from "./src/hooks/use-recovery";
+export * from "./src/hooks/use-recovery-key-first";
 export * from "./src/hooks/use-register";
 export * from "./src/hooks/use-restore-backup";
 export * from "./src/hooks/use-search-options";

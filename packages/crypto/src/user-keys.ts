@@ -216,8 +216,8 @@ export function createVault(
  */
 export async function generateRecoveryKeys(
   accountKey: Uint8Array,
+  recoveryKey: Uint8Array = genKey(),
 ): Promise<RecoveryKeySchema & { recoveryKey: Uint8Array }> {
-  const recoveryKey = genKey();
   const recoveryKekSaltData = genSalt();
 
   const recoveryKek = await hkdf(recoveryKey, "recoveryRootKey", recoveryKekSaltData);

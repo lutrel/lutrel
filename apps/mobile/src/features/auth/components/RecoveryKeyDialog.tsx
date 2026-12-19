@@ -105,7 +105,7 @@ export function RecoveryKeyDialog({
     <DialogPortal
       visible={recoveryKey !== null && !(kitBusy && Platform.OS === "ios")}
       onRequestClose={() => {
-        if (!kitBusy) onConfirm();
+        if (saved) onConfirm();
       }}
     >
       <View className="flex-1 items-center justify-center bg-black/50 p-5">

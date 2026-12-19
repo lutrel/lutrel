@@ -7,6 +7,10 @@ import {
   LinkAccountMismatchError,
   LinkRejectedError,
 } from "@repo/client/src/account/link-local-vault";
+import {
+  RegistrationFinishFailedError,
+  RegistrationUnconfirmedError,
+} from "@repo/client/src/register";
 import { getPasswordKekParams, setPasswordKekParams } from "@repo/crypto";
 import { secretsStore } from "@repo/store";
 import { act, renderHook } from "@testing-library/react";
@@ -143,6 +147,23 @@ describe("useLinkAccount", () => {
     expect(result.current.linkError).toBe("rejected");
     expect(store.saveAccount).not.toHaveBeenCalled();
     expect(linkServer).not.toHaveBeenCalled();
+  });
+
+  it("doesn't deny an account whose creation went unanswered, not even on the retry", async () => {
+    registerLocalVault
+      .mockRejectedValueOnce(new RegistrationUnconfirmedError())
+      .mockRejectedValueOnce(new RegistrationFinishFailedError());
+    const { result } = renderLink();
+    const attempt = () =>
+      act(async () => {
+        expect(await result.current.linkAccount("alice@example.com", PASSWORD)).toBe(false);
+      });
+
+    await attempt();
+    expect(result.current.linkError).toBe("registration_unconfirmed");
+
+    await attempt();
+    expect(result.current.linkError).toBe("registration_unconfirmed");
   });
 
   it("ends the session of another account behind the email, and never attaches it", async () => {

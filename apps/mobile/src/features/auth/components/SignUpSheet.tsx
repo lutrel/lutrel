@@ -1,5 +1,10 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { usePasswordStrength, useRegistration } from "@repo/client";
+import {
+  REGISTRATION_ERROR_MESSAGES,
+  usePasswordStrength,
+  useRecoveryKeyFirst,
+  useRegistration,
+} from "@repo/client";
 import { passwordSchema } from "@repo/schema";
 import {
   BottomSheet,
@@ -34,7 +39,7 @@ type FormValues = z.infer<typeof credentialsSchema>;
 
 type SignUpSheetProps = {
   ref: Ref<BottomSheetRef>;
-  /** Called after the user saves their recovery key, to open the sign-in sheet. */
+  /** Called once the account is registered, to open the sign-in sheet. */
   onSwitchToSignIn: () => void;
 };
 
@@ -43,8 +48,7 @@ export function SignUpSheet({ ref, onSwitchToSignIn }: SignUpSheetProps) {
   const { registerNewUser, registrationError } = useRegistration();
   const [loading, setLoading] = useState(false);
   const [agreed, setAgreed] = useState(false);
-  const [recoveryKey, setRecoveryKey] = useState<Uint8Array | null>(null);
-  const [registeredEmail, setRegisteredEmail] = useState("");
+  const keyFirst = useRecoveryKeyFirst();
 
   useImperativeHandle(ref, () => ({
     triggerShowHide: (show: boolean) => sheetRef.current?.triggerShowHide(show),
@@ -59,30 +63,34 @@ export function SignUpSheet({ ref, onSwitchToSignIn }: SignUpSheetProps) {
   const strengthInputs = useMemo(() => (email ? [email] : undefined), [email]);
   const strength = usePasswordStrength(password, strengthInputs);
 
-  const onSubmit = async ({ email, password }: FormValues) => {
+  const register = async ({ email, password }: FormValues, recoveryKey: Uint8Array) => {
+    // Back from the key dialog: errors show here.
+    sheetRef.current?.triggerShowHide(true);
     setLoading(true);
-    let key: Uint8Array | undefined;
+    let done = false;
     try {
-      key = await registerNewUser(email, password);
+      done = await registerNewUser(email, password, recoveryKey);
     } finally {
       setLoading(false);
     }
-    if (!key) return;
-    dismissThenPresent(sheetRef, () => {
-      setRegisteredEmail(email);
-      setRecoveryKey(key);
-    });
+    if (!done) return;
+    keyFirst.discard();
+    dismissThenPresent(sheetRef, onSwitchToSignIn);
+  };
+
+  // The recovery key is saved before the account is created (ADR 0008 rule 2).
+  const onSubmit = (values: FormValues) => {
+    const show = keyFirst.withSavedKey(values.email, (key) => void register(values, key));
+    if (show) sheetRef.current?.triggerShowHide(false);
   };
 
   return (
     <>
       <RecoveryKeyDialog
-        recoveryKey={recoveryKey}
-        email={registeredEmail}
-        onDone={() => {
-          setRecoveryKey(null);
-          onSwitchToSignIn();
-        }}
+        recoveryKey={keyFirst.shown}
+        email={email}
+        description="Save this recovery key before your account is created. It is the only way to recover your vault if you forget your password. It is never sent to the server."
+        onDone={keyFirst.onSaved}
       />
 
       <BottomSheet
@@ -140,7 +148,7 @@ export function SignUpSheet({ ref, onSwitchToSignIn }: SignUpSheetProps) {
         {registrationError && (
           <FieldError
             variant="box"
-            errors={[{ message: "Error when trying to register a new account please try again" }]}
+            errors={[{ message: REGISTRATION_ERROR_MESSAGES[registrationError] }]}
           />
         )}
       </BottomSheet>

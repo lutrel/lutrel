@@ -2,10 +2,12 @@ import { type AKEExportKeyPair, OpaqueServer, RegistrationRequest } from "@cloud
 import {
   OPAQUE_SERVER_IDENTITY,
   opaqueConfig,
+  unwrapAccountKeyWithRecoveryKey,
   unwrapServerAccountKey,
   unwrapUserPrivateKey,
   unwrapVaultKey,
 } from "@repo/crypto";
+import { TRPCClientError } from "@trpc/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { generateAccountKeyring } from "../src/account/new-keyring";
 import { b64ToBytes, bytesToB64 } from "../src/opaque";
@@ -13,6 +15,7 @@ import {
   RegistrationFinishFailedError,
   RegistrationStartFailedError,
   type RegistrationTRPCClient,
+  RegistrationUnconfirmedError,
   registerNewUser,
 } from "../src/register";
 
@@ -21,9 +24,9 @@ const exportKeys = vi.hoisted(() => [] as Uint8Array[]);
 vi.mock("../src/account/new-keyring", async (importActual) => {
   const actual = await importActual<typeof import("../src/account/new-keyring")>();
   return {
-    generateAccountKeyring: vi.fn(async (exportKey: Uint8Array) => {
+    generateAccountKeyring: vi.fn(async (exportKey: Uint8Array, recoveryKey: Uint8Array) => {
       exportKeys.push(exportKey.slice());
-      return await actual.generateAccountKeyring(exportKey);
+      return await actual.generateAccountKeyring(exportKey, recoveryKey);
     }),
   };
 });
@@ -34,6 +37,7 @@ type FinishInput = Parameters<
 
 const PASSWORD = "correct horse battery staple";
 const EMAIL = "alice@example.com";
+const RECOVERY_KEY = new Uint8Array(32).fill(7);
 
 /** A fake `register` router backed by a real in-process OPAQUE server; records what finish got. */
 async function fakeServer() {
@@ -80,7 +84,7 @@ describe("registerNewUser", () => {
   it("sends a keypair and a personal vault wrapped under the account key the export key opens", async () => {
     const { trpc, finished } = await fakeServer();
 
-    await registerNewUser(trpc, EMAIL, PASSWORD);
+    await registerNewUser(trpc, EMAIL, PASSWORD, RECOVERY_KEY.slice());
 
     const [input] = finished;
     if (!input) throw new Error("finishRegistration not called");
@@ -104,7 +108,7 @@ describe("registerNewUser", () => {
       throw new Error("FORBIDDEN");
     };
 
-    await expect(registerNewUser(trpc, EMAIL, PASSWORD)).rejects.toThrow(
+    await expect(registerNewUser(trpc, EMAIL, PASSWORD, RECOVERY_KEY.slice())).rejects.toThrow(
       RegistrationStartFailedError,
     );
     expect(generateAccountKeyring).not.toHaveBeenCalled();
@@ -117,31 +121,61 @@ describe("registerNewUser", () => {
       registrationResponse: btoa("nonsense"),
     });
 
-    await expect(registerNewUser(trpc, EMAIL, PASSWORD)).rejects.toBeInstanceOf(
-      RegistrationStartFailedError,
-    );
+    await expect(
+      registerNewUser(trpc, EMAIL, PASSWORD, RECOVERY_KEY.slice()),
+    ).rejects.toBeInstanceOf(RegistrationStartFailedError);
     expect(finished).toHaveLength(0);
   });
 
-  it("wipes the recovery key when the server refuses the finish", async () => {
+  it("wipes its copy of the recovery key, not the caller's", async () => {
     const { trpc } = await fakeServer();
-    trpc.register.finishRegistration.mutate = async () => {
-      throw new Error("FORBIDDEN");
-    };
+    const recoveryKey = RECOVERY_KEY.slice();
 
-    await expect(registerNewUser(trpc, EMAIL, PASSWORD)).rejects.toBeInstanceOf(
-      RegistrationFinishFailedError,
-    );
+    await registerNewUser(trpc, EMAIL, PASSWORD, recoveryKey);
 
     const keyring = await vi.mocked(generateAccountKeyring).mock.results[0]?.value;
-    expect(keyring?.recoveryKey).toEqual(new Uint8Array(keyring!.recoveryKey.length));
+    expect(keyring?.recoveryKey).toEqual(new Uint8Array(RECOVERY_KEY.length));
+    expect(recoveryKey).toEqual(RECOVERY_KEY);
+  });
+
+  it("leaves the saved recovery key working when the finish's reply is lost", async () => {
+    const { trpc, finished } = await fakeServer();
+    const commit = trpc.register.finishRegistration.mutate;
+    trpc.register.finishRegistration.mutate = async (input) => {
+      await commit(input);
+      throw new TRPCClientError("Failed to fetch");
+    };
+
+    await expect(
+      registerNewUser(trpc, EMAIL, PASSWORD, RECOVERY_KEY.slice()),
+    ).rejects.toBeInstanceOf(RegistrationUnconfirmedError);
+
+    const { userKeys } = finished[0]!;
+    const accountKey = await unwrapServerAccountKey(exportKeys[0]!, userKeys);
+    expect(await unwrapAccountKeyWithRecoveryKey(RECOVERY_KEY, userKeys)).toEqual(accountKey);
+  });
+
+  it("tells a refused finish apart from an unknown outcome", async () => {
+    const { trpc } = await fakeServer();
+    trpc.register.finishRegistration.mutate = async () => {
+      throw new TRPCClientError("FORBIDDEN", {
+        result: { error: { message: "FORBIDDEN", code: -32003, data: { httpStatus: 403 } } },
+      } as never);
+    };
+
+    const error = await registerNewUser(trpc, EMAIL, PASSWORD, RECOVERY_KEY.slice()).catch(
+      (e: unknown) => e,
+    );
+
+    expect(error).toBeInstanceOf(RegistrationFinishFailedError);
+    expect(error).not.toBeInstanceOf(RegistrationUnconfirmedError);
   });
 
   it("creates a new keypair per registration", async () => {
     const { trpc, finished } = await fakeServer();
 
-    await registerNewUser(trpc, EMAIL, PASSWORD);
-    await registerNewUser(trpc, "bob@example.com", PASSWORD);
+    await registerNewUser(trpc, EMAIL, PASSWORD, RECOVERY_KEY.slice());
+    await registerNewUser(trpc, "bob@example.com", PASSWORD, RECOVERY_KEY.slice());
 
     expect(finished[0]!.userKeyPair.publicKey).not.toBe(finished[1]!.userKeyPair.publicKey);
   });

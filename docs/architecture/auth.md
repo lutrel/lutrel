@@ -110,6 +110,10 @@ Registration:
 
 Registration stores nothing on the device: the login that follows makes the device's password wrap.
 
+The recovery key is drawn and saved by the user **before** `registerNewUser` (`useRecoveryKeyFirst`, see Recovery).
+No answer to the finish (`RegistrationUnconfirmedError`: the account may exist) says to try signing in; a refusal says
+the saved key isn't in use. A retry for the same email on the same screen reuses the saved key.
+
 Login:
 
 1. Client: normalizes the email (`normalizeEmail`, also enforced server-side by `emailSchema`), `OpaqueClient.authInit` → sends `startLoginRequest` (KE1)
@@ -178,14 +182,21 @@ profile is never offered biometric enrollment.
 
 Recovery (forgotten password, `auth/recovery-router.ts`):
 
+Nothing commits a new recovery key before the user holds it (ADR 0008 rule 2): every reset, server or device, draws
+the key first and shows it (`useRecoveryKeyFirst`); confirming it sends the request or writes the device. A retry for
+the same email on the same screen reuses the saved key, since an unanswered attempt may have committed it. A refused
+reset says the saved key isn't in use (`recoveryErrorMessage`). No answer from `finishRecovery`
+(`RecoveryUnconfirmedError`) says to try the new password and keep both keys, and no later refusal on that screen says
+otherwise. A server-side reset the device then fails to store says the new key holds.
+
 1. Client: parses the recovery key, derives `recoveryAuthKey = HKDF(recoveryKey, "recovery-auth")`, `registerInit` (OPAQUE password of the new one) → `recovery.startRecovery`
 2. Server: checks `SHA-256(recoveryAuthKey)` against `keys.recoveryVerifier` (constant time; unknown email / wrong key both give the same `UNAUTHORIZED`), `registerInit` → returns `registrationResponse`, the recovery-wrapped account key and an `attemptId` (`recovery:<attemptId>`, 5 min, single-use, bound to the active `keySetId`)
-3. Client: unwraps the **existing** account key with the recovery KEK, `registerFinish`, then wraps it for the server with the registration's `export_key` (`wrapAccountKeyForServer`) and makes a **new** recovery key + wrap + verifier (`generateRecoveryKeys`; vault keys untouched; the device's password wrap comes with the next login) → `recovery.finishRecovery`
+3. Client: unwraps the **existing** account key with the recovery KEK, `registerFinish`, then wraps it for the server with the registration's `export_key` (`wrapAccountKeyForServer`) and makes the wrap + verifier of the **new**, already saved recovery key (`generateRecoveryKeys`; vault keys untouched; the device's password wrap comes with the next login) → `recovery.finishRecovery`
 4. Server: in one transaction closes the key set, inserts the new one and replaces `users.registrationRecord` (`replaceKeySet`, also the password change's: record and server wrap never change apart, ADR 0007 D2); then `revokeUserSessions` (`sessionepoch:<userId>` — `getSession` rejects sessions authenticated before it; set first, in one MULTI with reading the session index, and retried, since it runs after the commit)
 5. Client (`useRecovery().recover`): the device's linked profile of that account is now stale (its wrap needs the old password, its quick unlocks hold it), so it is removed and the next login starts clean. A profile with changes that never reached the server stays: only its quick unlocks go (`forgetQuickUnlock`), and the next login with the new password replaces the stale wrap (the stored one doesn't open, so the unlock goes through the server). Other profiles are left alone.
 
 Local recovery (`local` profile, ADR 0001 D10): `useRecovery().recoverLocal` → `recoverLocalVault` unwraps the account key
-with the recovery wrap kept on the device, wraps it under the new password and a new recovery key → `Vault.setLocalKeyMaterial` replaces both wraps
+with the recovery wrap kept on the device, wraps it under the new password and the new recovery key → `Vault.setLocalKeyMaterial` replaces both wraps
 atomically; no server.
 Linked profile on the device (D10 amended 2026-10-23, always local-first, online too): `useRecovery().recover` →
 `recoverLinkedVault` with the recovery wrap cached from the last login → `Vault.setLinkedRecovery` (new password wrap, new
@@ -198,7 +209,8 @@ set drops it. `summarizeSync` shows "Password reset waiting". A key the cached w
 an account without a cached wrap still needs the server (`offline`).
 Web `RecoverPage` (`authPaths.recover` from the account login, `recoverActive` from the unlock card): key step
 (`checkRecoveryKey(key, email?)`: unwrapped when the device has the wrap, else format only and the server checks it with
-the new password), then the new password, the new key (`RecoveryKeyDialog`), then the vault opens with the new password.
+the new password), then the new password, the new key (`RecoveryKeyDialog`), the reset, then the vault opens with the new
+password.
 Mobile `RecoverSheet` ("Forgot password?"): a local vault's reset stays on the device, a linked profile on the device
 resets there too (the server follows once online), any other account needs the server.
 

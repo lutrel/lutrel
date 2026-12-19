@@ -48,7 +48,8 @@ export async function registerUser(page: Page, email: string, password: string):
   await page.locator('input[name="email"]').fill(email);
   await page.getByRole("button", { name: /create account/i }).click();
   const recoveryKey = await saveRecoveryKey(page);
-  await page.waitForURL((url) => !url.pathname.startsWith("/create"), { timeout: 15_000 });
+  // The account is created once the key is saved.
+  await page.waitForURL((url) => !url.pathname.startsWith("/create"), { timeout: 30_000 });
   await verifyEmail(page, email);
   return recoveryKey;
 }

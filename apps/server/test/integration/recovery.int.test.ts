@@ -90,13 +90,7 @@ describe("account recovery (real Postgres + Redis)", () => {
     const [personalVault] = await db.select().from(vaultMembersTable);
     if (!personalVault) throw new Error("no personal vault");
 
-    const newRecoveryKey = await recoverAccount(
-      recoveryClient(),
-      email,
-      toBase64(recoveryKey),
-      newPassword,
-    );
-    expect(newRecoveryKey).toHaveLength(32);
+    await recoverAccount(recoveryClient(), email, toBase64(recoveryKey), newPassword, genKey());
 
     // Same account key under the new password, and the vault key wraps are
     // untouched — existing records stay readable.
@@ -138,6 +132,7 @@ describe("account recovery (real Postgres + Redis)", () => {
       null,
       toBase64(recoveryKey),
       newPassword,
+      genKey(),
     );
     // Nothing reached the server yet.
     await expect(loginAndGetAuthKey(email, newPassword)).rejects.toThrow();
@@ -188,25 +183,28 @@ describe("account recovery (real Postgres + Redis)", () => {
     const { recoveryKey } = await register(email, password);
     const trpc = recoveryClient();
 
-    const rotated = await recoverAccount(trpc, email, toBase64(recoveryKey), newPassword);
+    const rotated = genKey();
+    await recoverAccount(trpc, email, toBase64(recoveryKey), newPassword, rotated);
 
     await expect(
-      recoverAccount(trpc, email, toBase64(recoveryKey), "yet another password"),
+      recoverAccount(trpc, email, toBase64(recoveryKey), "yet another password", genKey()),
     ).rejects.toBeInstanceOf(RecoveryFailedError);
     await expect(
-      recoverAccount(trpc, email, toBase64(rotated), "yet another password"),
-    ).resolves.toHaveLength(32);
+      recoverAccount(trpc, email, toBase64(rotated), "yet another password", genKey()),
+    ).resolves.toBeUndefined();
   });
 
   it("never sends the recovery keys or the new password to the server", async () => {
     const { recoveryKey } = await register(email, password);
     const captured: CapturedCall[] = [];
 
-    const rotated = await recoverAccount(
+    const rotated = genKey();
+    await recoverAccount(
       recoveryClient(captured),
       email,
       toBase64(recoveryKey),
       newPassword,
+      rotated,
     );
 
     expect(captured.map((c) => c.path)).toEqual([
@@ -250,7 +248,7 @@ describe("account recovery (real Postgres + Redis)", () => {
     const trpc = recoveryClient(captured);
 
     for (const bad of ["not base64 !!", toBase64(genKey()).slice(0, 20)]) {
-      await expect(recoverAccount(trpc, email, bad, newPassword)).rejects.toBeInstanceOf(
+      await expect(recoverAccount(trpc, email, bad, newPassword, genKey())).rejects.toBeInstanceOf(
         RecoveryKeyInvalidError,
       );
     }
@@ -262,8 +260,8 @@ describe("account recovery (real Postgres + Redis)", () => {
     const spaced = toBase64(recoveryKey).replace(/(.{11})/g, "$1 \n");
 
     await expect(
-      recoverAccount(recoveryClient(), email, spaced, newPassword),
-    ).resolves.toHaveLength(32);
+      recoverAccount(recoveryClient(), email, spaced, newPassword, genKey()),
+    ).resolves.toBeUndefined();
   });
 
   it("recovery attempts are single-use", async () => {

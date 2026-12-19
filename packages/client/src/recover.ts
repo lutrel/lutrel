@@ -42,9 +42,14 @@ class LocalRecoveryMismatchError extends Error {
   override message = "LocalRecoveryMismatchError";
 }
 
-/** Wrong email / recovery key, expired attempt, or a server-side failure. */
+/** Wrong email / recovery key, expired attempt, or a server-side failure before the commit. */
 export class RecoveryFailedError extends Error {
   override message = "RecoveryFailedError";
+}
+
+/** No answer about the finish: the server may or may not have taken the reset. */
+export class RecoveryUnconfirmedError extends Error {
+  override message = "RecoveryUnconfirmedError";
 }
 
 const RECOVERY_KEY_BYTES = 32;
@@ -72,19 +77,22 @@ export function parseRecoveryKey(input: string): Uint8Array {
  * Rewraps the same account key, so vault keys and records stay; see docs/architecture/auth.md (Recovery).
  * The device's password wrap comes with the next login (ADR 0007 D3).
  *
- * @returns the new recoveryKey (show once, never send to the server; the
- *   old one no longer works)
+ * `newRecoveryKey` was saved by the user before this call (ADR 0008 rule 2); it replaces the old
+ * one, is never sent to the server, and is the caller's to wipe.
  */
 export async function recoverAccount(
   trpc: RecoveryTRPCClient,
   rawEmail: string,
   rawRecoveryKey: string,
   newPassword: string,
-): Promise<Uint8Array> {
+  newRecoveryKey: Uint8Array,
+): Promise<void> {
   const email = normalizeEmail(rawEmail);
   const recoveryKey = parseRecoveryKey(rawRecoveryKey);
   let accountKey: Uint8Array | undefined;
   let exportKey: Uint8Array | undefined;
+  // Copied before the first await: a caller unmounting wipes its buffer.
+  const nextKey = newRecoveryKey.slice();
 
   try {
     const registered = await registerOpaque(
@@ -120,7 +128,7 @@ export async function recoverAccount(
     if (!accountKey) throw new RecoveryFailedError();
 
     const serverKeyWrap = await wrapAccountKeyForServer(exportKey, accountKey);
-    const { recoveryKey: newRecoveryKey, ...recovery } = await generateRecoveryKeys(accountKey);
+    const recovery = await wrapRecovery(accountKey, nextKey);
 
     try {
       await trpc.recovery.finishRecovery.mutate({
@@ -130,13 +138,11 @@ export async function recoverAccount(
         userKeys: { ...recovery, ...serverKeyWrap },
       });
     } catch (err) {
-      wipe(newRecoveryKey);
-      if (isThrottled(err)) throw new LoginThrottledError();
-      throw new RecoveryFailedError();
+      const failure = recoveryRequestFailure(err);
+      throw failure instanceof LoginUnreachableError ? new RecoveryUnconfirmedError() : failure;
     }
-
-    return newRecoveryKey;
   } finally {
+    wipe(nextKey);
     wipe(recoveryKey);
     if (accountKey) wipe(accountKey);
     if (exportKey) wipe(exportKey);
@@ -162,20 +168,18 @@ export async function checkLocalRecoveryKey(
   }
 }
 
-/** What a local recovery stores in place of the old key wraps, and the key to show once. */
+/** What a local recovery stores in place of the old key wraps. */
 export type LocalRecovery = {
   material: AccountKeyMaterial;
   recovery: RecoveryKeySchema;
-  /** Plaintext: the caller shows it once, then wipes it. Never sent anywhere. */
-  recoveryKey: Uint8Array;
 };
 
 /**
  * Reset the master password of a `local` profile with the recovery key (ADR
  * 0001 D10), on the device only: unwrap the account key with the recovery
  * wrap kept at creation and wrap that same key under the new password (Argon2
- * in the worker) and a fresh recovery key. Vault keys and the keypair stay, so
- * every record stays readable; the old recovery key stops working once the
+ * in the worker) and `newRecoveryKey`, which the user saved already. Vault keys
+ * and the keypair stay, so every record stays readable; the old recovery key stops working once the
  * result is stored.
  *
  * Throws `RecoveryKeyInvalidError` (malformed key), `RecoveryFailedError`
@@ -187,19 +191,19 @@ export async function recoverLocalVault(
   vaults: readonly MemberVault[],
   rawRecoveryKey: string,
   newPassword: string,
+  newRecoveryKey: Uint8Array,
 ): Promise<LocalRecovery> {
   return await rewrapOnDevice(recovery, vaults, rawRecoveryKey, async (accountKey) => {
     const passwordWrap = await wrapGivenAccountKeyForPassword(newPassword, accountKey);
-    const { recoveryKey, ...newRecovery } = await generateRecoveryKeys(accountKey);
+    const newRecovery = await wrapRecovery(accountKey, newRecoveryKey);
     return {
       material: { ...passwordWrap, userKeyPair: material.userKeyPair },
       recovery: newRecovery,
-      recoveryKey,
     };
   });
 }
 
-/** What a linked profile's offline reset stores, and the key to show once. */
+/** What a linked profile's offline reset stores. */
 export type LinkedRecovery = {
   material: AccountKeyMaterial;
   recoveryWrap: RecoveryWrapSchema;
@@ -208,7 +212,6 @@ export type LinkedRecovery = {
   serverRecovery: PendingRecovery;
   /** For the server's wrap when it is finished right away. The caller wipes it. */
   accountKey: Uint8Array;
-  recoveryKey: Uint8Array;
 };
 
 /**
@@ -224,6 +227,7 @@ export async function recoverLinkedVault(
   earlier: SealedPendingRecovery | null,
   rawRecoveryKey: string,
   newPassword: string,
+  newRecoveryKey: Uint8Array,
 ): Promise<LinkedRecovery> {
   return await rewrapOnDevice(
     recoveryWrap,
@@ -234,8 +238,7 @@ export async function recoverLinkedVault(
         ? parsePendingRecovery(openPendingRecovery(accountKey, earlier)).recoveryAuthKey
         : await recoveryAuthKeyOf(recoveryKey);
       const passwordWrap = await wrapGivenAccountKeyForPassword(newPassword, accountKey);
-      const { recoveryKey: newRecoveryKey, ...newRecovery } =
-        await generateRecoveryKeys(accountKey);
+      const newRecovery = await wrapRecovery(accountKey, newRecoveryKey);
       const pending: PendingRecovery = {
         recoveryAuthKey,
         recoveryKeys: newRecovery,
@@ -249,13 +252,22 @@ export async function recoverLinkedVault(
           pending: sealPendingRecovery(accountKey, plaintext),
           serverRecovery: pending,
           accountKey: accountKey.slice(),
-          recoveryKey: newRecoveryKey,
         };
       } finally {
         wipe(plaintext);
       }
     },
   );
+}
+
+/** The recovery wrap and verifier for a key the user holds; works on a copy, then wipes it. */
+async function wrapRecovery(accountKey: Uint8Array, newRecoveryKey: Uint8Array) {
+  const { recoveryKey, ...recovery } = await generateRecoveryKeys(
+    accountKey,
+    newRecoveryKey.slice(),
+  );
+  wipe(recoveryKey);
+  return recovery;
 }
 
 async function recoveryAuthKeyOf(recoveryKey: Uint8Array): Promise<string> {

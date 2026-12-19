@@ -44,8 +44,8 @@ test.describe("forgotten password → recover with recovery key", () => {
     await device.locator('input[name="confirmPassword"]').fill(newPassword);
     await device.locator('form button[type="submit"]').click();
 
-    // A new recovery key replaces the old one (Argon2id re-wrap dominates timing).
-    await expect(device.getByText(/old recovery key no longer works/i)).toBeVisible({
+    // The new key is saved before the reset is sent.
+    await expect(device.getByText(/save this new recovery key before/i)).toBeVisible({
       timeout: 30_000,
     });
     const newRecoveryKey = (await device.locator("code").first().textContent())?.trim() ?? "";
@@ -96,7 +96,7 @@ test.describe("forgotten password, offline → reset on the device, account foll
     await page.locator('input[name="confirmPassword"]').fill(newPassword);
     await page.locator('form button[type="submit"]').click();
 
-    await expect(page.getByText(/old recovery key no longer works/i)).toBeVisible({
+    await expect(page.getByText(/save this new recovery key before/i)).toBeVisible({
       timeout: 30_000,
     });
     const newRecoveryKey = (await page.locator("code").first().textContent())?.trim() ?? "";

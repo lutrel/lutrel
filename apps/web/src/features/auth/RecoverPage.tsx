@@ -2,12 +2,12 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import {
   accountProfileEntry,
   profileHue,
-  RECOVERY_ERROR_MESSAGES,
   RECOVERY_OFFLINE_NOTE,
   SessionContext,
   signInToAccount,
   useLogin,
   useRecovery,
+  useRecoveryKeyFirst,
   useSecondFactorRequest,
   useServerHost,
   useStore,
@@ -36,13 +36,12 @@ import {
   TriangleAlertIcon,
   WifiOffIcon,
 } from "lucide-react";
-import { useContext, useEffect, useId, useMemo, useState } from "react";
+import { useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { type Control, type UseFormReturn, useWatch } from "react-hook-form";
 import { useLocation, useSearchParams } from "wouter";
 import { authPaths, recoverActiveSearch } from "@/app/route-paths";
 import { PageMeta } from "@/components/PageMeta";
 import { NewPasswordLabelAction, PasswordStrengthMeter } from "@/features/password-generation";
-import { useWarnBeforeUnload } from "@/hooks/use-warn-before-unload";
 import AuthCardHeader from "./AuthCardHeader";
 import AuthChip from "./AuthChip";
 import PasswordNote from "./PasswordNote";
@@ -64,13 +63,13 @@ const COPY = {
     keyStep: "Your recovery key opens this vault again. Then you choose a new password for it.",
     passwordStep: "It replaces the old one for this vault. Your records stay as they are.",
     newKey:
-      "Your password was reset and your old recovery key no longer works. Store this new key in a safe place. It is shown once and never leaves this device.",
+      "Save this new recovery key before your password is reset. It replaces your old one once the reset goes through, so keep the old one until then. It never leaves this device.",
   },
   account: {
     keyStep: "Your recovery key opens your vault again. Then you choose a new password for it.",
     passwordStep: "It replaces your old one on every device. Your records stay as they are.",
     newKey:
-      "Your password was reset and your old recovery key no longer works. Store this new key in a safe place. It is shown once and never sent to the server.",
+      "Save this new recovery key before your password is reset. It replaces your old one once the reset goes through, so keep the old one until then. It is never sent to the server.",
   },
 };
 
@@ -142,8 +141,7 @@ function useRecoverSteps(
   const { unlock, unlockLocal, unlockByEmail } = useUnlock();
   const [step, setStep] = useState<Step>("key");
   const [loading, setLoading] = useState(false);
-  const [newRecoveryKey, setNewRecoveryKey] = useState<Uint8Array | null>(null);
-  useWarnBeforeUnload(newRecoveryKey !== null);
+  const keyFirst = useRecoveryKeyFirst();
   const { trigger, getValues, reset } = form;
   const { checkRecoveryKey, recover, recoverLocal, clearRecoveryError } = recovery;
 
@@ -158,18 +156,6 @@ function useRecoverSteps(
     try {
       if (await checkRecoveryKey(getValues("recoveryKey"), local ? undefined : getValues("email")))
         goTo("password");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const onReset = async ({ email, recoveryKey, password }: RecoverFormValues) => {
-    setLoading(true);
-    try {
-      const key = local
-        ? await recoverLocal(recoveryKey, password)
-        : await recover(email, recoveryKey, password);
-      if (key) setNewRecoveryKey(key);
     } finally {
       setLoading(false);
     }
@@ -205,12 +191,46 @@ function useRecoverSteps(
     navigate(local ? authPaths.unlock : authPaths.accountLogin);
   };
 
-  const onKeyStored = () => {
-    setNewRecoveryKey(null);
-    void openVault();
+  // Signing in reads the store as the reset left it, so it runs from a later render's closure.
+  const [resetDone, setResetDone] = useState(false);
+  const openVaultRef = useRef(openVault);
+  openVaultRef.current = openVault;
+  useEffect(() => {
+    if (resetDone) void openVaultRef.current();
+  }, [resetDone]);
+
+  const resetPassword = async (
+    { email, recoveryKey, password }: RecoverFormValues,
+    newKey: Uint8Array,
+  ) => {
+    setLoading(true);
+    let done = false;
+    try {
+      done = local
+        ? await recoverLocal(recoveryKey, password, newKey)
+        : await recover(email, recoveryKey, password, newKey);
+    } finally {
+      if (!done) setLoading(false);
+    }
+    if (!done) return;
+    keyFirst.discard();
+    setResetDone(true);
   };
 
-  return { step, goTo, loading, newRecoveryKey, onContinue, onReset, onKeyStored };
+  // The new key is saved before anything commits it (ADR 0008 rule 2).
+  const onReset = (values: RecoverFormValues) => {
+    keyFirst.withSavedKey(values.email, (newKey) => void resetPassword(values, newKey));
+  };
+
+  return {
+    step,
+    goTo,
+    loading,
+    newRecoveryKey: keyFirst.shown,
+    onContinue,
+    onReset,
+    onKeyStored: keyFirst.onSaved,
+  };
 }
 
 type Steps = ReturnType<typeof useRecoverSteps>;
@@ -260,6 +280,7 @@ function RecoverFlow() {
                 origin={origin}
                 serverHost={serverHost}
                 recoveryError={recovery.recoveryError}
+                errorMessage={recovery.recoveryErrorMessage}
                 offline={offline}
               />
             )}
@@ -296,6 +317,7 @@ type StepFormProps = {
   origin: Origin;
   serverHost: string;
   recoveryError: RecoveryError;
+  errorMessage?: string;
   offline: boolean;
 };
 
@@ -305,6 +327,7 @@ function RecoverStepForm({
   origin,
   serverHost,
   recoveryError,
+  errorMessage,
   offline,
 }: StepFormProps) {
   const keyStep = steps.step === "key";
@@ -326,6 +349,7 @@ function RecoverStepForm({
             origin={origin}
             serverHost={serverHost}
             recoveryError={recoveryError}
+            errorMessage={errorMessage}
             offline={offline}
             loading={steps.loading}
           />
@@ -334,6 +358,7 @@ function RecoverStepForm({
             form={form}
             local={origin.local}
             recoveryError={recoveryError}
+            errorMessage={errorMessage}
             offline={offline}
             loading={steps.loading}
             onCheckKey={() => steps.goTo("key")}
@@ -349,6 +374,7 @@ function KeyStep({
   origin,
   serverHost,
   recoveryError,
+  errorMessage,
   offline,
   loading,
 }: Omit<StepFormProps, "steps"> & { loading: boolean }) {
@@ -375,7 +401,7 @@ function KeyStep({
       <RecoveryKeyField form={form} rejected={!!recoveryError} />
 
       {recoveryError ? (
-        <FieldError variant="box">{RECOVERY_ERROR_MESSAGES[recoveryError]}</FieldError>
+        <FieldError variant="box">{errorMessage}</FieldError>
       ) : (
         offline && <OfflineNote />
       )}
@@ -435,6 +461,7 @@ type PasswordStepProps = {
   form: RecoverForm;
   local: boolean;
   recoveryError: RecoveryError;
+  errorMessage?: string;
   offline: boolean;
   loading: boolean;
   onCheckKey: () => void;
@@ -450,6 +477,7 @@ function PasswordStep({
   form,
   local,
   recoveryError,
+  errorMessage,
   offline,
   loading,
   onCheckKey,
@@ -495,6 +523,7 @@ function PasswordStep({
       <ResetNotes local={local} recoveryError={recoveryError} />
       <ResetError
         recoveryError={recoveryError}
+        errorMessage={errorMessage}
         keyRejected={keyRejected}
         offline={offline}
         onCheckKey={onCheckKey}
@@ -536,16 +565,23 @@ function ResetNotes({ local, recoveryError }: { local: boolean; recoveryError: R
 
 type ResetErrorProps = {
   recoveryError: RecoveryError;
+  errorMessage?: string;
   keyRejected: boolean;
   offline: boolean;
   onCheckKey: () => void;
 };
 
-function ResetError({ recoveryError, keyRejected, offline, onCheckKey }: ResetErrorProps) {
+function ResetError({
+  recoveryError,
+  errorMessage,
+  keyRejected,
+  offline,
+  onCheckKey,
+}: ResetErrorProps) {
   if (recoveryError === "throttled") {
     return (
       <Note tone="warning" icon={<ClockIcon />}>
-        {RECOVERY_ERROR_MESSAGES.throttled}
+        {errorMessage}
       </Note>
     );
   }
@@ -553,7 +589,7 @@ function ResetError({ recoveryError, keyRejected, offline, onCheckKey }: ResetEr
     return (
       <FieldError variant="box">
         <span>
-          {RECOVERY_ERROR_MESSAGES.failed}{" "}
+          {errorMessage}{" "}
           <button
             type="button"
             onClick={onCheckKey}
@@ -566,7 +602,7 @@ function ResetError({ recoveryError, keyRejected, offline, onCheckKey }: ResetEr
     );
   }
   if (recoveryError) {
-    return <FieldError variant="box">{RECOVERY_ERROR_MESSAGES[recoveryError]}</FieldError>;
+    return <FieldError variant="box">{errorMessage}</FieldError>;
   }
   return offline && <OfflineNote />;
 }

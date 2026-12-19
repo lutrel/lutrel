@@ -1,7 +1,7 @@
 import { deriveOpaquePassword, normalizeEmail, wipe, wrapAccountKeyForServer } from "@repo/crypto";
 import type { ProfileEntry } from "@repo/store";
 import { logError } from "@repo/util";
-import { useCallback, useContext, useState } from "react";
+import { useCallback, useContext, useRef, useState } from "react";
 import { LoginThrottledError } from "../login";
 import { SessionContext } from "../providers/SessionProvider";
 import { useStore } from "../providers/StoreProvider";
@@ -11,6 +11,7 @@ import {
   parseRecoveryKey,
   RecoveryFailedError,
   RecoveryKeyInvalidError,
+  RecoveryUnconfirmedError,
   recoverAccount,
   recoverLinkedVault,
   recoverLocalVault,
@@ -24,8 +25,17 @@ import { useTRPCClient } from "../util/trpc";
  * - `throttled`: too many attempts, retry later
  * - `offline`: the account has no recovery wrap on this device, so its
  *   recovery needs the server (ADR 0001 D10 amended)
+ * - `unconfirmed`: the server's answer didn't arrive, so the reset may or may not have gone through
+ * - `not_stored`: the server took the reset, but the device couldn't store it
  */
-export type RecoveryError = "invalid_key" | "failed" | "wrong_key" | "throttled" | "offline";
+export type RecoveryError =
+  | "invalid_key"
+  | "failed"
+  | "wrong_key"
+  | "throttled"
+  | "offline"
+  | "unconfirmed"
+  | "not_stored";
 
 export const RECOVERY_ERROR_MESSAGES: Record<RecoveryError, string> = {
   invalid_key: "That doesn't look like a recovery key. Paste it exactly as it was shown.",
@@ -34,7 +44,15 @@ export const RECOVERY_ERROR_MESSAGES: Record<RecoveryError, string> = {
   throttled: "Too many attempts. Please wait and try again.",
   offline:
     "This device can't reset this account's password on its own. Try again once you're online.",
+  unconfirmed:
+    "We couldn't tell whether the reset went through. Try logging in with your new password. If that works, the new recovery key you saved is the one that holds; if not, your old password and recovery key still do. Keep both keys until then.",
+  not_stored:
+    "Your account was reset, but this device couldn't store it. Log in with your new password. The new recovery key you saved is the one that holds now.",
 };
+
+/** After a refused reset, what the key saved beforehand is worth. */
+export const UNUSED_RECOVERY_KEY_NOTE =
+  "The new recovery key you saved isn't in use: your old one still holds.";
 
 /** The linked profile of an account on this device, by email. */
 export function accountProfileEntry(profiles: readonly ProfileEntry[], email: string) {
@@ -55,11 +73,41 @@ function keyCheckError(err: unknown, what: string): RecoveryError {
   return "failed";
 }
 
+/** `run` with its own copy, taken before the first await: an unmounting screen wipes `key`. */
+async function withKeyCopy<T>(key: Uint8Array, run: (copy: Uint8Array) => Promise<T>): Promise<T> {
+  const copy = key.slice();
+  try {
+    return await run(copy);
+  } finally {
+    wipe(copy);
+  }
+}
+
 export function useRecovery() {
   const trpc = useTRPCClient();
   const store = useStore();
   const { networkOffline } = useContext(SessionContext);
-  const [recoveryError, setRecoveryError] = useState<RecoveryError | undefined>();
+  const [failure, setFailure] = useState<{ error: RecoveryError; unusedKey?: boolean }>();
+  // Once an attempt went unanswered, a later refusal doesn't say that the old key still holds.
+  const unanswered = useRef<string>(undefined);
+
+  const setRecoveryError = (error: RecoveryError | undefined) => setFailure(error && { error });
+
+  /** A reset that failed after the new key was saved. */
+  function failReset(error: RecoveryError, email?: string) {
+    const account = email === undefined ? undefined : normalizeEmail(email);
+    if (error === "unconfirmed") unanswered.current = account;
+    const mayHold = account !== undefined && unanswered.current === account;
+    const shown = mayHold && error === "failed" ? "unconfirmed" : error;
+    setFailure({ error: shown, unusedKey: !mayHold && shown !== "not_stored" });
+  }
+
+  const recoveryError = failure?.error;
+  const recoveryErrorMessage =
+    failure &&
+    [RECOVERY_ERROR_MESSAGES[failure.error], failure.unusedKey && UNUSED_RECOVERY_KEY_NOTE]
+      .filter(Boolean)
+      .join(" ");
 
   /**
    * The recovery key on its own, before the new password: its format, and
@@ -113,39 +161,60 @@ export function useRecovery() {
     return (await (await accountProfile(email))?.vault.getRecoveryWrap()) ?? null;
   }
 
-  const clearRecoveryError = useCallback(() => setRecoveryError(undefined), []);
+  const clearRecoveryError = useCallback(() => setFailure(undefined), []);
 
   /**
    * On this device first when it has the account's recovery wrap, else through the server; see
    * docs/architecture/auth.md (Recovery).
    *
-   * @returns the new recovery key (show once, then wipe), or undefined on failure
+   * @param newKey saved by the user before this call (ADR 0008 rule 2); the caller's to wipe
+   * @returns whether the password was reset
    */
   async function recover(
     email: string,
     recoveryKey: string,
     newPassword: string,
-  ): Promise<Uint8Array | undefined> {
-    setRecoveryError(undefined);
-    const onDevice = await recoverOnDevice(email, recoveryKey, newPassword);
+    newKey: Uint8Array,
+  ): Promise<boolean> {
+    return await withKeyCopy(newKey, (key) => resetAccount(email, recoveryKey, newPassword, key));
+  }
+
+  async function resetAccount(
+    email: string,
+    recoveryKey: string,
+    newPassword: string,
+    newKey: Uint8Array,
+  ): Promise<boolean> {
+    setFailure(undefined);
+    const onDevice = await recoverOnDevice(email, recoveryKey, newPassword, newKey);
     if (onDevice !== "server") return onDevice;
     if (networkOffline) {
-      setRecoveryError("offline");
-      return;
+      failReset("offline", email);
+      return false;
     }
-    let newRecoveryKey: Uint8Array;
     try {
-      newRecoveryKey = await recoverAccount(trpc, email, recoveryKey, newPassword);
+      await recoverAccount(trpc, email, recoveryKey, newPassword, newKey);
     } catch (err) {
-      if (err instanceof RecoveryKeyInvalidError) setRecoveryError("invalid_key");
-      else if (err instanceof LoginThrottledError) setRecoveryError("throttled");
-      else if (err instanceof RecoveryFailedError) setRecoveryError("failed");
+      if (err instanceof RecoveryKeyInvalidError) failReset("invalid_key", email);
+      else if (err instanceof LoginThrottledError) failReset("throttled", email);
+      else if (err instanceof RecoveryFailedError) failReset("failed", email);
+      else if (err instanceof RecoveryUnconfirmedError) failReset("unconfirmed", email);
       else throw err;
-      return;
+      return false;
     }
 
-    // The stale profile goes unless it holds unsent changes (docs/architecture/auth.md, Recovery).
-    // Recovery is a locked-screen flow, so removing it never needs a lock.
+    try {
+      await dropStaleProfile(email);
+    } catch (err) {
+      // The reset is done: the next login replaces the stale wrap.
+      logError("Removing the stale profile failed", err);
+    }
+    return true;
+  }
+
+  // The stale profile goes unless it holds unsent changes (docs/architecture/auth.md, Recovery).
+  // Recovery is a locked-screen flow, so removing it never needs a lock.
+  async function dropStaleProfile(email: string) {
     const stale = store.profiles.find(
       (p) => p.mode === "linked" && p.email === normalizeEmail(email),
     );
@@ -154,21 +223,21 @@ export function useRecovery() {
         await store.forgetQuickUnlock(stale.profileId);
       else await store.removeProfile(stale.profileId);
     }
-
-    return newRecoveryKey;
   }
 
   /**
-   * `recover`'s reset on the device: the new key, undefined on failure, or
-   * "server" when the device can't do it.
+   * `recover`'s reset on the device: whether it went through, or "server" when the device can't
+   * do it.
    */
   async function recoverOnDevice(
     email: string,
     recoveryKey: string,
     newPassword: string,
-  ): Promise<Uint8Array | undefined | "server"> {
-    const opened = await recoverWithDeviceWrap(email, recoveryKey, newPassword);
-    if (!opened || opened === "server") return opened;
+    newKey: Uint8Array,
+  ): Promise<boolean | "server"> {
+    const opened = await recoverWithDeviceWrap(email, recoveryKey, newPassword, newKey);
+    if (opened === "server") return opened;
+    if (!opened) return false;
     const { profileId, recovered } = opened;
 
     // Online, the server learns of it before the device does: a cached wrap
@@ -180,12 +249,14 @@ export function useRecovery() {
       wipe(recovered.accountKey);
     }
     if (sent === "refused" || sent === "throttled") {
-      wipe(recovered.recoveryKey);
-      setRecoveryError(sent === "refused" ? "failed" : "throttled");
-      return;
+      failReset(sent === "refused" ? "failed" : "throttled", email);
+      return false;
     }
 
-    return await keepRecovered(profileId, recovered.recoveryKey, async () => {
+    // What a failed write leaves: the server's part is taken, unknown, or never sent.
+    const unstored =
+      sent === "done" ? "not_stored" : networkOffline ? "failed" : ("unconfirmed" as const);
+    const save = async () => {
       await store.saveLinkedRecovery(
         profileId,
         recovered.material,
@@ -193,7 +264,8 @@ export function useRecovery() {
         recovered.pending,
       );
       if (sent === "done") await store.clearPendingRecovery(profileId);
-    });
+    };
+    return await keepRecovered(profileId, unstored, save, email);
   }
 
   /** The reset with the account's recovery wrap on this device; "server" without one. */
@@ -201,6 +273,7 @@ export function useRecovery() {
     email: string,
     recoveryKey: string,
     newPassword: string,
+    newKey: Uint8Array,
   ): Promise<{ profileId: string; recovered: LinkedRecovery } | undefined | "server"> {
     try {
       const active = await accountProfile(email);
@@ -219,38 +292,39 @@ export function useRecovery() {
         earlier,
         recoveryKey,
         newPassword,
+        newKey,
       );
       return { profileId: active.entry.profileId, recovered };
     } catch (err) {
       if (err instanceof RecoveryFailedError && !networkOffline) return "server";
-      setRecoveryError(keyCheckError(err, "Resetting the password on this device failed"));
+      failReset(keyCheckError(err, "Resetting the password on this device failed"), email);
       return undefined;
     }
   }
 
   /**
    * Stores a reset's key material (`save`) and drops the quick unlock, which holds the old
-   * password. The new recovery key, or undefined (wiped) when storing failed.
+   * password. False when storing failed, reported as `unstored`.
    */
   async function keepRecovered(
     profileId: string,
-    recoveryKey: Uint8Array,
+    unstored: RecoveryError,
     save: () => Promise<void>,
-  ): Promise<Uint8Array | undefined> {
+    email?: string,
+  ): Promise<boolean> {
     try {
       await save();
     } catch (err) {
       logError("Storing the recovered key material failed", err);
-      wipe(recoveryKey);
-      setRecoveryError("failed");
-      return undefined;
+      failReset(unstored, email);
+      return false;
     }
     try {
       await store.forgetQuickUnlock(profileId);
     } catch (err) {
       logError("Removing the biometric unlock failed", err);
     }
-    return recoveryKey;
+    return true;
   }
 
   async function sendNow(
@@ -279,18 +353,28 @@ export function useRecovery() {
    * wrap, new recovery key. Biometric unlock goes (it holds the old password):
    * afterwards only the new password opens the vault.
    *
-   * @returns the new recovery key (show once, then wipe), or undefined on failure
+   * @param newKey saved by the user before this call (ADR 0008 rule 2); the caller's to wipe
+   * @returns whether the password was reset
    */
   async function recoverLocal(
     recoveryKey: string,
     newPassword: string,
-  ): Promise<Uint8Array | undefined> {
-    setRecoveryError(undefined);
+    newKey: Uint8Array,
+  ): Promise<boolean> {
+    return await withKeyCopy(newKey, (key) => resetLocal(recoveryKey, newPassword, key));
+  }
+
+  async function resetLocal(
+    recoveryKey: string,
+    newPassword: string,
+    newKey: Uint8Array,
+  ): Promise<boolean> {
+    setFailure(undefined);
     const active = store.current();
     const material = active?.accountKeyMaterial;
     if (!active || active.profile?.mode !== "local" || !material) {
-      setRecoveryError("failed");
-      return;
+      failReset("failed");
+      return false;
     }
 
     let recovered: Awaited<ReturnType<typeof recoverLocalVault>>;
@@ -300,18 +384,32 @@ export function useRecovery() {
         active.vault.getVaults(),
       ]);
       if (!recovery) throw new Error("The local vault has no recovery wrap");
-      recovered = await recoverLocalVault(material, recovery, vaults, recoveryKey, newPassword);
+      recovered = await recoverLocalVault(
+        material,
+        recovery,
+        vaults,
+        recoveryKey,
+        newPassword,
+        newKey,
+      );
     } catch (err) {
-      setRecoveryError(keyCheckError(err, "Local recovery failed"));
-      return;
+      failReset(keyCheckError(err, "Local recovery failed"));
+      return false;
     }
 
     // Should storing fail, nothing changed: the old recovery key still works.
     const { profileId } = active.entry;
-    return await keepRecovered(profileId, recovered.recoveryKey, () =>
+    return await keepRecovered(profileId, "failed", () =>
       store.saveLocalKeyMaterial(profileId, recovered.material, recovered.recovery),
     );
   }
 
-  return { checkRecoveryKey, recover, recoverLocal, recoveryError, clearRecoveryError };
+  return {
+    checkRecoveryKey,
+    recover,
+    recoverLocal,
+    recoveryError,
+    recoveryErrorMessage,
+    clearRecoveryError,
+  };
 }
