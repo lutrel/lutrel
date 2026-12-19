@@ -17,7 +17,9 @@ password login of the client takes one (`signInToAccount` â†’ `unlockByEmail` â†
 reconnect's `connect`, the fresh logins `freshLogin`): the one given (the form's; `null` signs in without one), else
 the profile's stored key (`chosenSecretKey`). The profile stores it through `ProfileStore.loadSecretKey` /
 `saveSecretKey`: in the profile database (`key_material`, `secretKey`) on web and the extension, or a platform's
-own `SecretKeyStorage` (desktop: the keychain, `apps/desktop/CLAUDE.md`, Secret keys in the keychain). Removing the profile deletes it, a sign-out keeps it. The kept OPAQUE password keeps the key
+own `SecretKeyStorage` (desktop: the keychain, `apps/desktop/CLAUDE.md`, Secret keys in the keychain; mobile:
+`expo-secure-store`, one item per profile, `AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY`, no biometric gate,
+`@repo/store` `secret-keys.native.ts`). Removing the profile deletes it, a sign-out keeps it. The kept OPAQUE password keeps the key
 it was derived with (`keepOpaquePassword`, `keptSecretKey`), so the reconnect's login uses that one. Only a checked
 login changes the stored key (ADR 0008 D4, rule 1, `storeProvenSecretKey`): `useUnlock().unlock` and the
 reconnect's `adoptSession` store the key the login used, `null` deletes it, a refused login changes nothing.
@@ -25,7 +27,8 @@ The web sign-in form (`LoginForm`, also in the desktop app) and the extension po
 "Secret key" field (ADR 0008 D3; `@repo/client` `secret-key-input.ts`). For a profile that stores a key it shows it
 masked, with "Type another" and "Sign in without a secret key"; the login uses what the form shows. A typed key is
 checked on the device before anything is sent, and a refused login there always says "Email, password or secret key
-is wrong", with a hint to enter the key when none was sent. The popup asks the host whether the email's profile
+is wrong", with a hint to enter the key when none was sent. Mobile's `SignInSheet` (not when it unlocks a profile
+of the device) and `ReconnectSheet` have the same field. The popup asks the host whether the email's profile
 stores one (`secretKeyStored`); the typed key goes to the host as text, the stored one never leaves it.
 
 Every base64 field a client sends must be canonical (`canonicalBase64` in `@repo/schema`, over the shared

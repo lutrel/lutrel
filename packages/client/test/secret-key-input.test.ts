@@ -5,6 +5,7 @@ import {
   secretKeyView,
   shownSecretKey,
   signInRefusedDetail,
+  submittedSecretKey,
 } from "../src/account/secret-key-input";
 import { signInErrorMessage } from "../src/hooks/use-login";
 
@@ -25,6 +26,13 @@ describe("secret key field", () => {
     expect(shownSecretKey("type", "  ", false)).toBeNull();
     // The profile's key isn't read yet: the sign-in looks it up.
     expect(shownSecretKey("type", "", undefined)).toBeUndefined();
+  });
+
+  it("hands the sign-in the typed key as bytes", () => {
+    const secretKey = generateSecretKey();
+    expect(submittedSecretKey(formatSecretKey(secretKey))).toEqual(secretKey);
+    expect(submittedSecretKey(null)).toBeNull();
+    expect(submittedSecretKey(undefined)).toBeUndefined();
   });
 
   it("rejects a typo and names a recovery key", () => {

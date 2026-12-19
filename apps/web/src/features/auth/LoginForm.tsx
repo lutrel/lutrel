@@ -5,9 +5,10 @@ import {
   secretKeyInputError,
   secretKeyView,
   shownSecretKey,
+  submittedSecretKey,
   useStoredSecretKey,
 } from "@repo/client";
-import { normalizeEmail, parseSecretKey, type SecretKey, wipe } from "@repo/crypto";
+import { normalizeEmail, type SecretKey, wipe } from "@repo/crypto";
 import { passwordSchema } from "@repo/schema";
 import { useForm } from "@repo/ui";
 import { Button } from "@repo/ui/components/Button";
@@ -78,10 +79,7 @@ export default function LoginForm({ onSubmit, error, retry, loading, onEdit }: L
   }
 
   async function submit({ secretKey: input, ...values }: FormFields) {
-    const shown = shownSecretKey(view, input, stored);
-    // The schema let only a valid key through.
-    const parsed = typeof shown === "string" ? parseSecretKey(shown) : undefined;
-    const secretKey = parsed?.ok ? parsed.secretKey : shown === null ? null : undefined;
+    const secretKey = submittedSecretKey(shownSecretKey(view, input, stored));
     try {
       await onSubmit({ ...values, secretKey });
     } finally {

@@ -1,6 +1,6 @@
-import { parseSecretKey } from "@repo/crypto";
+import { parseSecretKey, type SecretKey } from "@repo/crypto";
 
-/** The "Secret key" field of a sign-in form (ADR 0008 D3, D4): shared by web and the extension. */
+/** The "Secret key" field of a sign-in form (ADR 0008 D3, D4). */
 export type SecretKeyChoice = "stored" | "type" | "none";
 
 /**
@@ -29,6 +29,16 @@ export function shownSecretKey(
   if (view === "none") return null;
   if (input.trim()) return input;
   return stored === undefined ? undefined : null;
+}
+
+/**
+ * `shownSecretKey` as the sign-in takes it; the caller wipes a key. A typed text reaches this only
+ * after `secretKeyInputError` passed it.
+ */
+export function submittedSecretKey(shown: string | null | undefined): SecretKey | null | undefined {
+  if (typeof shown !== "string") return shown;
+  const parsed = parseSecretKey(shown);
+  return parsed.ok ? parsed.secretKey : undefined;
 }
 
 /** Why a typed key can't be used, checked before anything is sent; none for an empty field. */

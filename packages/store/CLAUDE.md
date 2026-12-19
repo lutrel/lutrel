@@ -39,7 +39,7 @@ hold ciphertext and metadata only. Not in the desktop shell (native SQLite files
 files from the simulator or with `adb`. Usage: `docs/debugging-local-databases.md`.
 
 A profile's secret key (ADR 0008 D4) goes through `ProfileStore.loadSecretKey` / `saveSecretKey`: `key_material`
-(`secretKey`) unless the platform hands `ProfileStore` its own `SecretKeyStorage` (`secretKeys`); `remove` clears both.
+(`secretKey`) unless the platform hands `ProfileStore` its own `SecretKeyStorage` (`secretKeys`; mobile: `src/secret-keys.native.ts`); `remove` clears both.
 
 What a device copy exposes: `docs/security/threat-model-inputs.md` — keep it current when on-device storage or key
 caching changes.

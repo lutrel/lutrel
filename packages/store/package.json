@@ -9,6 +9,7 @@
     "./drivers/web": "./src/drivers/web.ts",
     "./drivers/native": "./src/drivers/native.ts",
     "./drivers/ipc": "./src/drivers/ipc.ts",
+    "./secret-keys/native": "./src/secret-keys.native.ts",
     "./testing": "./test/node-sqlite-driver.ts",
     "./testing/fake-sealer": "./test/fake-sealer.ts",
     "./testing/session-persistence": "./src/session-persistence.ts",

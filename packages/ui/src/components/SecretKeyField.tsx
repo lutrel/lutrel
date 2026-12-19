@@ -1,9 +1,8 @@
 import { Button } from "@repo/ui/components/Button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@repo/ui/components/Field";
 import { Input } from "@repo/ui/components/Input";
+import { MASKED_SECRET_KEY } from "@repo/ui-shared";
 import { type Ref, useId } from "react";
-
-const MASKED_KEY = "L1-•••••-•••••-•••••-•••••-•••••-••";
 
 type SecretKeyFieldProps = {
   /** `stored`: the device's key, masked; `type`: the input; `none`: signing in without one. */
@@ -43,7 +42,7 @@ export function SecretKeyField(props: SecretKeyFieldProps) {
           id={id}
           ref={inputRef}
           className="font-mono"
-          value={view === "stored" ? MASKED_KEY : value}
+          value={view === "stored" ? MASKED_SECRET_KEY : value}
           readOnly={view === "stored"}
           onChange={(event) => onChange(event.target.value)}
           onBlur={onBlur}

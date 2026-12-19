@@ -21,24 +21,40 @@ import {
   FieldWarning,
   FormLock,
 } from "@repo/ui-native";
-import { type Ref, useEffect, useImperativeHandle, useRef, useState } from "react";
-import { useForm } from "react-hook-form";
+import { type Ref, useEffect, useRef, useState } from "react";
+import { useForm, useWatch } from "react-hook-form";
 import { Pressable, Text, View } from "react-native";
 import z from "zod";
+import { useSecretKeyField, useSheetOpenings } from "../use-secret-key-field";
 import { SecondFactorStep } from "./SecondFactorStep";
+import { SecretKeyField, secretKeySchema } from "./SecretKeyField";
 
 const credentialsSchema = z.object({
   email: z.email(),
   password: passwordSchema,
+  secretKey: secretKeySchema,
+});
+
+// Unlocking a profile here has no key field: it uses the stored one.
+const linkedUnlockSchema = z.object({
+  email: z.email(),
+  password: passwordSchema,
+  secretKey: z.string(),
 });
 
 // A local vault opens with the password alone: the email isn't checked.
 const localUnlockSchema = z.object({
   email: z.string(),
   password: passwordSchema,
+  secretKey: z.string(),
 });
 
 type FormValues = z.infer<typeof credentialsSchema>;
+
+function signInSchema(unlocking: boolean, localVault: boolean) {
+  if (localVault) return localUnlockSchema;
+  return unlocking ? linkedUnlockSchema : credentialsSchema;
+}
 
 type SignInSheetProps = {
   ref: Ref<BottomSheetRef>;
@@ -64,7 +80,6 @@ export function SignInSheet({ ref, onForgotPassword }: SignInSheetProps) {
   const localVault = unlocking && unlockable.mode === "local";
   const storedEmail = unlocking && unlockable.mode === "linked" ? unlockable.email : undefined;
   const activeLabel = active ? profileLabel(active.entry) : undefined;
-  const error = signInErrorMessage(loginError, unlockError, localVault);
 
   // Picking another profile on the welcome screen opens its unlock.
   const activeProfileId = active?.entry.profileId;
@@ -72,9 +87,7 @@ export function SignInSheet({ ref, onForgotPassword }: SignInSheetProps) {
     setOtherAccount(false);
   }, [activeProfileId]);
 
-  useImperativeHandle(ref, () => ({
-    triggerShowHide: (show: boolean) => sheetRef.current?.triggerShowHide(show),
-  }));
+  const openings = useSheetOpenings(ref, sheetRef);
 
   // The sheet may be dismissed already (sheet-first unlock): bring it back for the code.
   useEffect(() => {
@@ -82,9 +95,14 @@ export function SignInSheet({ ref, onForgotPassword }: SignInSheetProps) {
   }, [secondFactorRequest]);
 
   const { handleSubmit, control, watch, setValue } = useForm<FormValues>({
-    resolver: zodResolver(localVault ? localUnlockSchema : credentialsSchema),
-    defaultValues: { email: "", password: "" },
+    resolver: zodResolver(signInSchema(unlocking, localVault)),
+    defaultValues: { email: "", password: "", secretKey: "" },
   });
+  const [email, typedKey] = useWatch({ control, name: ["email", "secretKey"] });
+  const secretKeyField = useSecretKeyField(email, typedKey, openings);
+  // Unlocking has no key field.
+  const keySent = unlocking ? undefined : secretKeyField.sent;
+  const error = signInErrorMessage(loginError, unlockError, localVault, keySent);
 
   // The hidden email field carries the stored account while unlocking.
   useEffect(() => {
@@ -119,12 +137,15 @@ export function SignInSheet({ ref, onForgotPassword }: SignInSheetProps) {
       // Close the sheet before a vault opens: `unlock()` flips `loggedIn`, which makes the
       // root `!loggedIn` guard swap to `(app)`; dismissing the native sheet first keeps
       // its window-level gesture recogniser from lingering over the new screen.
-      await signInToAccount(
-        { profiles, unlockByEmail, loginUser, unlock },
-        email,
-        password,
-        secondFactor.prompt,
-        (opening) => sheetRef.current?.triggerShowHide(!opening),
+      await secretKeyField.submit((secretKey) =>
+        signInToAccount(
+          { profiles, unlockByEmail, loginUser, unlock },
+          email,
+          password,
+          secondFactor.prompt,
+          (vaultOpening) => sheetRef.current?.triggerShowHide(!vaultOpening),
+          secretKey,
+        ),
       );
     } finally {
       setLoading(false);
@@ -196,6 +217,10 @@ export function SignInSheet({ ref, onForgotPassword }: SignInSheetProps) {
               </Pressable>
             }
           />
+
+          {!unlocking && (
+            <SecretKeyField control={control} name="secretKey" state={secretKeyField} />
+          )}
         </FormLock>
 
         {unlockable !== null && (
