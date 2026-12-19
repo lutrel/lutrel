@@ -15,7 +15,12 @@ import {
   wrapAccountKeyWithPrf,
 } from "@repo/crypto";
 import { DESKTOP_KEY_ALG } from "@repo/schema";
-import { type LoginBundleStorage, type OpenDatabase, setLoginBundleStorage } from "@repo/store";
+import {
+  type LoginBundleStorage,
+  type OpenDatabase,
+  type SecretKeyStorage,
+  setLoginBundleStorage,
+} from "@repo/store";
 import { createIpcDriver } from "@repo/store/drivers/ipc";
 import { fromBase64, logError, toBase64 } from "@repo/util";
 import { focusManager } from "@tanstack/react-query";
@@ -74,6 +79,18 @@ const desktopLoginBundleStorage: LoginBundleStorage = {
   save: (profileId, bundle) => invoke("session_store", { profileId, bundle }),
   load: (profileId) => invoke<string | null>("session_load", { profileId }),
   clear: (profileId) => invoke("session_clear", { profileId }),
+};
+
+/** The profiles' secret keys in the OS keychain, never in their databases (ADR 0008 D4). The quick
+ * access panel isn't granted these: its read fails, which the login takes as no stored key. */
+export const desktopSecretKeys: SecretKeyStorage = {
+  async load(profileId) {
+    const encoded = await invoke<string | null>("secret_key_read", { profileId });
+    return encoded === null ? null : fromBase64(encoded);
+  },
+  save: (profileId, secretKey) =>
+    invoke("secret_key_write", { profileId, secretKey: toBase64(secretKey) }),
+  clear: (profileId) => invoke("secret_key_delete", { profileId }),
 };
 
 async function signWithTouchIdSecret(secret: Uint8Array, challenge: Uint8Array) {

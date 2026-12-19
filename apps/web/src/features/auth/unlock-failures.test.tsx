@@ -1099,6 +1099,24 @@ describe("unlock: which profile?", () => {
   });
 
   describe("secret key (ADR 0008 D4, rule 1)", () => {
+    it.each([
+      ["is missing", () => store.loadSecretKey.mockResolvedValueOnce(null)],
+      ["can't be read", () => store.loadSecretKey.mockRejectedValueOnce(new Error("keychain"))],
+    ])("unlocks offline when the stored key %s", async (_, fail) => {
+      session.networkOffline = true;
+      const keys = account();
+      store.accountKeyMaterial = { ...keys.passwordWrap, userKeyPair: keys.userKeyPair };
+      store.vault.getVaults.mockResolvedValue(keys.wraps);
+      fail();
+      const { result } = renderHook(() => useUnlock(), { wrapper });
+      await act(async () => {
+        expect(await result.current.unlockLocal("pw")).toBe(true);
+      });
+      expect(store.loadSecretKey).toHaveBeenCalled();
+      expect(secretsStore.isVaultUnlocked).toBe(true);
+      session.networkOffline = false;
+    });
+
     afterEach(() => store.secretKeys.clear());
 
     it("stores the key a checked login used", async () => {

@@ -17,7 +17,7 @@ password login of the client takes one (`signInToAccount` â†’ `unlockByEmail` â†
 reconnect's `connect`, the fresh logins `freshLogin`): the one given (the form's; `null` signs in without one), else
 the profile's stored key (`chosenSecretKey`). The profile stores it through `ProfileStore.loadSecretKey` /
 `saveSecretKey`: in the profile database (`key_material`, `secretKey`) on web and the extension, or a platform's
-own `SecretKeyStorage`. Removing the profile deletes it, a sign-out keeps it. The kept OPAQUE password keeps the key
+own `SecretKeyStorage` (desktop: the keychain, `apps/desktop/CLAUDE.md`, Secret keys in the keychain). Removing the profile deletes it, a sign-out keeps it. The kept OPAQUE password keeps the key
 it was derived with (`keepOpaquePassword`, `keptSecretKey`), so the reconnect's login uses that one. Only a checked
 login changes the stored key (ADR 0008 D4, rule 1, `storeProvenSecretKey`): `useUnlock().unlock` and the
 reconnect's `adoptSession` store the key the login used, `null` deletes it, a refused login changes nothing.

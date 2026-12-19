@@ -8,6 +8,7 @@ mod native_pairing;
 #[cfg(target_os = "macos")]
 mod os_lock;
 mod quick_access;
+mod secret_keychain;
 mod session_keychain;
 #[cfg(target_os = "macos")]
 mod touch_id;
@@ -25,6 +26,7 @@ use native_pairing::{
     native_pairing_cancel, native_pairing_confirm, native_pairing_revoke, native_pairings_list,
 };
 use quick_access::{open_url, AppShell, QuickAccess};
+use secret_keychain::{secret_key_delete, secret_key_read, secret_key_write};
 use session_keychain::{session_clear, session_load, session_store, Keychain, SessionGate};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -241,6 +243,9 @@ fn main() {
             session_store,
             session_load,
             session_clear,
+            secret_key_read,
+            secret_key_write,
+            secret_key_delete,
             biometric_available,
             biometric_enroll,
             biometric_unlock,

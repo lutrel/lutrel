@@ -50,18 +50,18 @@ your keychain, listed in `docs/ops/desktop-releases.md` (Apple signing). The sig
 
 ## Security
 
-- The web content gets the session keychain, Touch ID, database, quick access, clipboard, device name and
+- The web content gets the session keychain, secret key, Touch ID, database, quick access, clipboard, device name and
   extension pairing commands and nothing else. The quick access panel's window has its own, smaller capability
   (`capabilities/quick-access.json`, Quick access below); the main window's `capabilities/main.json` grants
-  `allow-session-store` / `-load` / `-clear`, `allow-biometric-available` / `-enroll` / `-unlock` / `-remove`,
+  `allow-session-store` / `-load` / `-clear`, `allow-secret-key-read` / `-write` / `-delete`,
+  `allow-biometric-available` / `-enroll` / `-unlock` / `-remove`,
   `allow-db-query` / `-exists` / `-close` / `-delete`, `allow-app-quit`, `allow-open-url`,
   `allow-clipboard-change-count` / `-clear`, `allow-device-name`, `allow-native-pairing-confirm` / `-cancel` /
   `-revoke`, `allow-native-pairings-list` (declared in `build.rs`, `AppManifest::commands`); no plugin
   permission is granted (the updater and the global shortcut run in Rust only), no `withGlobalTauri`
   (`@tauri-apps/api` `invoke` uses Tauri's internal bridge). `test/shell-config.test.mjs` pins the list in the
-  capabilities, `build.rs`, `generate_handler!`, the web shell's keychain, Touch ID, quick access, clipboard and device
-  name calls and the
-  store's IPC driver's database calls. A new
+  capabilities, `build.rs`, `generate_handler!`, the web shell's keychain, secret key, Touch ID, quick access,
+  clipboard and device name calls and the store's IPC driver's database calls. A new
   command needs its own permission, that test's list changed, and a Rust unit test.
 - CSP, COOP and `nosniff` mirror the `Caddyfile` (CSP pinned by `test/shell-config.test.mjs`), except that
   `connect-src` adds Tauri's IPC sources `ipc: http://ipc.localhost` (else `invoke` logs a CSP error and falls back
@@ -81,6 +81,22 @@ your keychain, listed in `docs/ops/desktop-releases.md` (Apple signing). The sig
 the vault without the password; flow in `docs/architecture/auth.md` (Session modes), exposure in
 `docs/security/threat-model-inputs.md`. A load for another profile gets nothing, a clear for another profile leaves it.
 The logic runs on a `SecretSlot` trait, so the unit tests never touch the real keychain.
+
+## Secret keys in the keychain
+
+`src/secret_keychain.rs`: each profile's secret key (ADR 0008 D4) is a keychain item of its own, never in the profile
+files. Commands `secret_key_read(profileId)` (`null` without an item), `secret_key_write(profileId, secretKey)`
+(base64) and `secret_key_delete(profileId)`; the web app hands them to `ProfileStore` as its `SecretKeyStorage`
+(`desktopSecretKeys` in `apps/web/src/lib/desktop-shell.ts`).
+
+- Which keychain: a write and delete of a throwaway data protection item, per command. It passes: a data protection
+  item (service `com.lutrel.pass.desktop.secret-key`, account = profile id, `WhenUnlockedThisDeviceOnly`, no
+  biometry; needs the signing under Touch ID, not Touch ID itself). It fails: a login keychain item (service
+  `com.lutrel.pass.desktop`, account `secret-key:<profileId>`). A data protection write removes the login copy;
+  delete clears both.
+- Main window only. The quick access panel's read is refused and counts as no stored key: its password unlock opens
+  the vault on the device, but its server login has no key.
+- The logic runs on `SecretKeyKeychains`, so the unit tests never touch a real keychain.
 
 ## Touch ID
 

@@ -1,4 +1,5 @@
-import { isPrfSupported } from "@repo/crypto";
+import { generateSecretKey, isPrfSupported } from "@repo/crypto";
+import { toBase64 } from "@repo/util";
 import { focusManager } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import { act, renderHook } from "@testing-library/react";
@@ -10,6 +11,7 @@ import {
   closeQuickAccess,
   DESKTOP_SESSION_STORED_EVENT,
   desktopDeviceName,
+  desktopSecretKeys,
   installBlankLinkHandler,
   installDesktopShell,
   isDesktopShell,
@@ -81,6 +83,20 @@ describe("_blank links", () => {
 });
 
 describe("desktop shell", () => {
+  it("writes and deletes a profile's secret key through the keychain commands", async () => {
+    const secretKey = generateSecretKey();
+    vi.mocked(invoke).mockResolvedValue(undefined);
+    vi.mocked(invoke).mockClear();
+
+    await desktopSecretKeys.save("p-alice", secretKey);
+    expect(invoke).toHaveBeenCalledWith("secret_key_write", {
+      profileId: "p-alice",
+      secretKey: toBase64(secretKey),
+    });
+    await desktopSecretKeys.clear("p-alice");
+    expect(invoke).toHaveBeenCalledWith("secret_key_delete", { profileId: "p-alice" });
+  });
+
   it("is detected by Tauri's window marker", () => {
     expect(isDesktopShell()).toBe(false);
     vi.stubGlobal("isTauri", true);

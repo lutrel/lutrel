@@ -17,17 +17,18 @@ pub trait SecretSlot {
     fn delete(&self) -> Result<(), String>;
 }
 
-pub struct Keychain;
+/// An item of the app's in the login keychain, by account.
+pub(crate) struct LoginItem(pub String);
 
-impl Keychain {
-    fn entry() -> Result<keyring::Entry, String> {
-        keyring::Entry::new(SERVICE, ACCOUNT).map_err(|e| e.to_string())
+impl LoginItem {
+    fn entry(&self) -> Result<keyring::Entry, String> {
+        keyring::Entry::new(SERVICE, &self.0).map_err(|e| e.to_string())
     }
 }
 
-impl SecretSlot for Keychain {
+impl SecretSlot for LoginItem {
     fn read(&self) -> Result<Option<String>, String> {
-        match Self::entry()?.get_password() {
+        match self.entry()?.get_password() {
             Ok(value) => Ok(Some(value)),
             Err(keyring::Error::NoEntry) => Ok(None),
             Err(e) => Err(e.to_string()),
@@ -35,16 +36,36 @@ impl SecretSlot for Keychain {
     }
 
     fn write(&self, value: &str) -> Result<(), String> {
-        Self::entry()?
-            .set_password(value)
-            .map_err(|e| e.to_string())
+        self.entry()?.set_password(value).map_err(|e| e.to_string())
     }
 
     fn delete(&self) -> Result<(), String> {
-        match Self::entry()?.delete_credential() {
+        match self.entry()?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(e) => Err(e.to_string()),
         }
+    }
+}
+
+pub struct Keychain;
+
+impl Keychain {
+    fn item() -> LoginItem {
+        LoginItem(ACCOUNT.into())
+    }
+}
+
+impl SecretSlot for Keychain {
+    fn read(&self) -> Result<Option<String>, String> {
+        Self::item().read()
+    }
+
+    fn write(&self, value: &str) -> Result<(), String> {
+        Self::item().write(value)
+    }
+
+    fn delete(&self) -> Result<(), String> {
+        Self::item().delete()
     }
 }
 

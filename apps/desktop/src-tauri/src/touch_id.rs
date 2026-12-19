@@ -24,7 +24,7 @@ const SERVICE: &str = "com.lutrel.pass.desktop.touch-id";
 const PROMPT: &str = "unlock your vault";
 const LABEL: &str = "Lutrel Touch ID unlock";
 // OSStatus codes (SecBase.h).
-const ERR_SEC_ITEM_NOT_FOUND: i32 = -25300;
+pub(crate) const ERR_SEC_ITEM_NOT_FOUND: i32 = -25300;
 /// Never a profile id: those are UUIDs (`check_profile_id`).
 const PROBE_ACCOUNT: &str = "probe";
 /// `LAPolicyDeviceOwnerAuthenticationWithBiometrics`: Touch ID only, no password fallback.
@@ -42,10 +42,15 @@ extern "C" {
 
 pub struct TouchId;
 
-fn item(profile_id: &str) -> PasswordOptions {
-    let mut options = PasswordOptions::new_generic_password(SERVICE, profile_id);
+/// An item in the data protection keychain.
+pub(crate) fn protected_item(service: &str, account: &str) -> PasswordOptions {
+    let mut options = PasswordOptions::new_generic_password(service, account);
     options.use_protected_keychain();
     options
+}
+
+fn item(profile_id: &str) -> PasswordOptions {
+    protected_item(SERVICE, profile_id)
 }
 
 fn with_query(mut options: PasswordOptions, key: CFStringRef, value: CFType) -> PasswordOptions {
@@ -92,14 +97,15 @@ pub fn confirm_owner(timeout: Duration) -> bool {
 /// Only an app signed with an application identifier its provisioning profile allows may use the data
 /// protection keychain (apps/desktop/CLAUDE.md, Touch ID). A write, since an unsigned build's read of a missing
 /// item can fail with codes other than a missing entitlement; the item has no access control, so no prompt.
-fn keychain_allowed() -> bool {
-    set_generic_password_options(b"probe", item(PROBE_ACCOUNT)).is_ok()
-        && delete_generic_password_options(item(PROBE_ACCOUNT)).is_ok()
+pub(crate) fn keychain_allowed(service: &str) -> bool {
+    let probe = || protected_item(service, PROBE_ACCOUNT);
+    set_generic_password_options(b"probe", probe()).is_ok()
+        && delete_generic_password_options(probe()).is_ok()
 }
 
 impl TouchIdStore for TouchId {
     fn available(&self) -> bool {
-        touch_id_usable() && keychain_allowed()
+        touch_id_usable() && keychain_allowed(SERVICE)
     }
 
     fn write(&self, profile_id: &str, secret: &[u8]) -> Result<(), String> {

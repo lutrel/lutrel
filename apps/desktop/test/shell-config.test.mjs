@@ -41,6 +41,8 @@ const TOUCH_ID_COMMANDS = [
   "biometric_remove",
   "biometric_unlock",
 ];
+// The secret key (ADR 0008 D4): the main window only, so the quick access panel can't read it.
+const SECRET_KEY_COMMANDS = ["secret_key_delete", "secret_key_read", "secret_key_write"];
 const DATABASE_COMMANDS = ["db_close", "db_delete", "db_exists", "db_query"];
 const QUIT_COMMANDS = ["app_quit"];
 // Cmd+O opens only http(s) URLs (`web_url` in quick_access.rs).
@@ -64,6 +66,7 @@ const COMMANDS = [
   ...PAIRING_COMMANDS,
   ...QUICK_ACCESS_COMMANDS,
   ...QUIT_COMMANDS,
+  ...SECRET_KEY_COMMANDS,
   ...TOUCH_ID_COMMANDS,
 ].sort();
 // What each window's page may call. The quick access panel reads the main window's session and unlocks; it
@@ -138,6 +141,7 @@ test("the shell declares and handles exactly the granted commands, the web shell
       ...PAIRING_COMMANDS,
       ...QUICK_ACCESS_COMMANDS,
       ...QUIT_COMMANDS,
+      ...SECRET_KEY_COMMANDS,
       ...TOUCH_ID_COMMANDS,
     ].sort(),
   );
@@ -206,6 +210,7 @@ test("the keychain services and the host's socket are named after the app's bund
   assert.equal(channel.match(/pub const APP_IDENTIFIER: &str = "([^"]+)";/)[1], conf.identifier);
   assert.equal(service("../src-tauri/src/session_keychain.rs"), conf.identifier);
   assert.equal(service("../src-tauri/src/touch_id.rs"), `${conf.identifier}.touch-id`);
+  assert.equal(service("../src-tauri/src/secret_keychain.rs"), `${conf.identifier}.secret-key`);
 });
 
 test("the window loads the bundled web build, not a hosted site", () => {
