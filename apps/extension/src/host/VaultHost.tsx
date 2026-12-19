@@ -1,5 +1,6 @@
 import {
   ClientProvider,
+  chosenSecretKey,
   deviceNameFromUserAgent,
   endServerSession,
   hasDeviceLogin,
@@ -10,7 +11,6 @@ import {
   SessionContext,
   SessionProvider,
   StoreProvider,
-  signInToAccount,
   startDeviceLogin,
   useAutoReconnect,
   useConnectServer,
@@ -48,6 +48,7 @@ import { clearClipboard } from "./clipboard";
 import { createDeviceLogins } from "./device-login";
 import { isFirstSyncPending } from "./first-sync";
 import type { BiometricEnrollment, BiometricUnlockResult, HostDeps } from "./host-api";
+import { signInWithTypedKey } from "./sign-in";
 import { createUnlockedReporter, trackServerSession } from "./unlocked-report";
 
 const DEVICE_NAME = `${deviceNameFromUserAgent(navigator.userAgent)} (extension)`;
@@ -371,14 +372,20 @@ function hostDeps(bridge: Bridge): HostDeps {
     settled: () => when(() => true, true),
     status: () => hostStatus(current()),
     exportUnlocked: () => exportUnlocked(current().store.current()?.entry.profileId),
-    signIn: (email, password, prompt) => {
+    signIn: async (email, password, prompt, typedKey) => {
       const { store, unlockByEmail, unlock, loginUser } = current();
-      return signInToAccount(
+      return await signInWithTypedKey(
         { profiles: store.profiles, unlockByEmail, loginUser, unlock },
         email,
         password,
         prompt,
+        typedKey,
       );
+    },
+    hasSecretKey: async (profileId) => {
+      const key = await chosenSecretKey(current().store, profileId);
+      if (key) wipe(key);
+      return key !== null;
     },
     unlock: async (profileId, password, prompt) => {
       await current().store.selectProfile(profileId);

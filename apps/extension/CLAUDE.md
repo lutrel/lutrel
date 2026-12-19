@@ -82,6 +82,8 @@ Passkeys), never anything of the vault.
   whose keys don't open is forgotten. The host reports its own changes (session attached, swapped or dropped,
   signed out elsewhere) so a restore gets the current session. No password and no OPAQUE password are kept: after a
   restore without a live session the vault stays `offline` until the next password unlock.
+- **Secret key** (ADR 0008). The popup's sign-in form has the field (docs/architecture/auth.md): `signIn` carries
+  `secretKey` (text, `null` none, absent the stored one), `secretKeyStored` asks whether a profile keeps one.
 - **Two-factor.** The popup can't answer a prompt mid-login: it sends the code with the sign-in or unlock. None or a
   wrong one cancels the login with `second_factor_required` / `second_factor_invalid`, and the popup sends it again.
 - **Auto-lock.** `AUTO_LOCK_MS` (the web app's default, `AUTO_LOCK_PREFERENCE.fallback`) after the popup was last used:

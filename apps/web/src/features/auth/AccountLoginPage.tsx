@@ -37,9 +37,11 @@ export default function AccountLoginPage() {
   const { unlock, unlockByEmail, unlockError, clearUnlockError } = useUnlock();
   const [loading, setLoading] = useState(false);
   const [email, setEmail] = useState("");
+  const [keySent, setKeySent] = useState<"sent" | "empty">("empty");
 
-  const onLogin = async ({ password, email }: LoginFormValues) => {
+  const onLogin = async ({ password, email, secretKey }: LoginFormValues) => {
     setEmail(email);
+    setKeySent(secretKey === null ? "empty" : "sent");
     setLoading(true);
     try {
       await signInToAccount(
@@ -47,6 +49,8 @@ export default function AccountLoginPage() {
         email,
         password,
         secondFactor.prompt,
+        undefined,
+        secretKey,
       );
     } finally {
       setLoading(false);
@@ -93,7 +97,7 @@ export default function AccountLoginPage() {
             <div hidden={secondFactor.request !== null}>
               <LoginForm
                 onSubmit={onLogin}
-                error={signInErrorMessage(loginError, unlockError, false)}
+                error={signInErrorMessage(loginError, unlockError, false, keySent)}
                 retry={loginError === "unreachable"}
                 loading={loading}
                 onEdit={onEdit}

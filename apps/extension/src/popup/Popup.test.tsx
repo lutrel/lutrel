@@ -1044,3 +1044,59 @@ describe("Touch ID", () => {
     expect(createPrfCredential).not.toHaveBeenCalled();
   });
 });
+
+describe("sign-in with a secret key", () => {
+  const signIns = () => requests.filter((r) => r.type === "signIn");
+
+  async function openSignIn(email: string, stored = false) {
+    status = locked;
+    vi.mocked(askBackground).mockImplementation(async (request) => {
+      requests.push(request);
+      if (request.type === "secretKeyStored") return { status, secretKeyStored: stored };
+      return request.type === "signIn" ? { status, error: "credentials" } : answer(request);
+    });
+    await render();
+    await click(button("Sign in to another account"));
+    type("Email", email);
+    // The profile's unlock form has a password field too: the sign-in's is the last one.
+    const fields = container.querySelectorAll<HTMLInputElement>("input[type=password]");
+    const password = fields[fields.length - 1]!;
+    act(() => {
+      Reflect.set(HTMLInputElement.prototype, "value", "hunter2hunter2", password);
+      password.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await settle();
+  }
+
+  const submit = () => click(button("Sign in"));
+  const alert = () => container.querySelector("[role=alert]")?.textContent;
+
+  it("sends none for an empty field and hints at the key", async () => {
+    await openSignIn("new@example.com");
+    await submit();
+    expect(signIns()).toEqual([expect.objectContaining({ secretKey: null })]);
+    expect(alert()).toBe(
+      "Email, password or secret key is wrong. If your account uses a secret key, enter it.",
+    );
+  });
+
+  it("sends nothing for a typo", async () => {
+    await openSignIn("new@example.com");
+    type("Secret key", "L1-nope");
+    await submit();
+    expect(signIns()).toEqual([]);
+    expect(container.textContent).toContain("That's not a valid secret key.");
+  });
+
+  it("leaves a stored key to the host, or sends none when asked to", async () => {
+    await openSignIn("me@example.com", true);
+    expect(container.textContent).toContain("Stored secret key");
+    await submit();
+    expect(signIns().at(-1)).toHaveProperty("secretKey", undefined);
+    expect(alert()).toBe("Email, password or secret key is wrong.");
+
+    await click(button("Sign in without a secret key"));
+    await submit();
+    expect(signIns().at(-1)).toHaveProperty("secretKey", null);
+  });
+});

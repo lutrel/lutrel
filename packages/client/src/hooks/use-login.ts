@@ -1,6 +1,7 @@
 import type { SecretKey } from "@repo/crypto";
 import type { VaultUnlockInfo } from "@repo/schema";
 import { useCallback, useContext, useState } from "react";
+import { signInRefusedDetail } from "../account/secret-key-input";
 import {
   LoginFinishFailedError,
   LoginStartFailedError,
@@ -31,6 +32,8 @@ export function signInErrorMessage(
   loginError: LoginError | undefined,
   unlockError: UnlockError | undefined,
   localVault: boolean,
+  /** A sign-in form with a secret key field: whether it sent one (ADR 0008 D3). */
+  secretKey?: "sent" | "empty",
 ): SignInErrorMessage | undefined {
   if (loginError === "throttled")
     return {
@@ -53,6 +56,8 @@ export function signInErrorMessage(
       title: "Can't add an account offline.",
       detail: "Only the vaults on this device can be unlocked without a connection.",
     };
+  if (secretKey && (loginError === "credentials" || unlockError === "failed"))
+    return { title: "That didn't work.", detail: signInRefusedDetail(secretKey === "empty") };
   if (loginError || unlockError)
     return {
       title: "That didn't work.",

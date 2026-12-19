@@ -119,10 +119,11 @@ next to it in memory for as long as it keeps the OPAQUE password (`keepOpaquePas
 both back). The key comes from exactly one of four places:
 
 - **The form.** Every form that runs a password login shows the field: web `LoginForm` (`LoginPage`,
-  `AccountLoginPage`), the reconnect in `SyncStatusCard`, the extension's login in `VaultHost`, mobile
-  `SignInSheet` and `ReconnectSheet`, and the desktop app through the web forms. A profile that stores a key shows
-  it there as "Stored secret key" (masked) with two actions: type another, or "Sign in without a secret key". The
-  login uses exactly what the form shows. `signInToAccount` takes the key with the email and password and passes it
+  `AccountLoginPage`), the extension's login in `VaultHost`, mobile `SignInSheet` and `ReconnectSheet`, and the
+  desktop app through the web forms (web's "Connect now" has no form: it uses the kept OPAQUE password). A profile
+  that stores a key shows it there as "Stored secret key" (masked) with two actions: type another, or "Sign in
+  without a secret key". The login
+  uses exactly what the form shows. `signInToAccount` takes the key with the email and password and passes it
   through `unlockByEmail` to `unlockLocal` and to `loginUser`. The key a recovery hands to the sign-in (D7) comes
   this way too: mobile `SignInSheet` opens with it filled in, and web `RecoverPage` passes it to `signInToAccount`
   (or fills `AccountLoginPage`'s field when it falls back to it).

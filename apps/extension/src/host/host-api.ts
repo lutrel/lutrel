@@ -30,7 +30,13 @@ export type HostDeps = {
   status: () => VaultStatus;
   /** The unlocked vault to keep in `storage.session`; null while locked. */
   exportUnlocked: () => UnlockedState | null;
-  signIn: (email: string, password: string, prompt: SecondFactorPrompt) => Promise<boolean>;
+  signIn: (
+    email: string,
+    password: string,
+    prompt: SecondFactorPrompt,
+    secretKey?: string | null,
+  ) => Promise<boolean>;
+  hasSecretKey: (profileId: string) => Promise<boolean>;
   unlock: (profileId: string, password: string, prompt: SecondFactorPrompt) => Promise<boolean>;
   /** Why the last sign-in or unlock failed, as the client hooks recorded it. */
   failure: () => { loginError?: LoginError; unlockError?: UnlockError };
@@ -276,7 +282,7 @@ export function createHostApi(deps: HostDeps) {
     status: statusOnly,
     signIn: (request) =>
       open(
-        (prompt) => deps.signIn(request.email, request.password, prompt),
+        (prompt) => deps.signIn(request.email, request.password, prompt, request.secretKey),
         request.secondFactorCode,
       ),
     unlock: (request) =>
@@ -284,6 +290,10 @@ export function createHostApi(deps: HostDeps) {
         (prompt) => deps.unlock(request.profileId, request.password, prompt),
         request.secondFactorCode,
       ),
+    secretKeyStored: async (request) => {
+      const secretKeyStored = await deps.hasSecretKey(request.profileId);
+      return { ...(await reply()), secretKeyStored };
+    },
     restore: (request) => restore(request.unlocked),
     lock: async () => {
       await deps.lock();

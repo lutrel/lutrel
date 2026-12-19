@@ -134,7 +134,15 @@ export type SaveOfferView = SaveOffer & { host: string; username: string };
 /** What the popup asks the background. */
 export type PopupRequest =
   | { type: "status" }
-  | { type: "signIn"; email: string; password: string; secondFactorCode?: string }
+  | {
+      type: "signIn";
+      email: string;
+      password: string;
+      /** The secret key as typed (ADR 0008 D4): `null` none, absent the profile's stored one. */
+      secretKey?: string | null;
+      secondFactorCode?: string;
+    }
+  | { type: "secretKeyStored"; profileId: string }
   | { type: "unlock"; profileId: string; password: string; secondFactorCode?: string }
   | { type: "lock" }
   | { type: "logins"; query: string; pageUrl?: string }
@@ -177,6 +185,8 @@ export type PopupReply = {
   totp?: TotpCode;
   /** The captured login waiting for a save or update, once unlocked. */
   pendingLogin?: SaveOfferView;
+  /** A `secretKeyStored`'s answer: the profile keeps a secret key. */
+  secretKeyStored?: boolean;
   /** Whether a `savePending` saved the login. */
   saved?: boolean;
   /** A `biometricPrompt`'s answer; missing for a profile without an enrollment. */
@@ -244,6 +254,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 const isString = (value: unknown) => typeof value === "string";
 const isOptionalString = (value: unknown) => value === undefined || isString(value);
+const isOptionalSecretKey = (value: unknown) => value === null || isOptionalString(value);
 const isOptionalNumber = (value: unknown) => value === undefined || Number.isInteger(value);
 const ASSERTION_FIELDS = ["authenticatorData", "clientDataJSON", "signature"];
 const isOptionalAssertion = (value: unknown) =>
@@ -266,7 +277,13 @@ type FieldChecks = Record<string, (value: unknown) => boolean>;
  */
 const POPUP_REQUEST_FIELDS: Record<PopupRequest["type"], FieldChecks> = {
   status: {},
-  signIn: { email: isString, password: isString, secondFactorCode: isOptionalString },
+  signIn: {
+    email: isString,
+    password: isString,
+    secretKey: isOptionalSecretKey,
+    secondFactorCode: isOptionalString,
+  },
+  secretKeyStored: { profileId: isString },
   unlock: { profileId: isString, password: isString, secondFactorCode: isOptionalString },
   lock: {},
   logins: { query: isString, pageUrl: isOptionalString },

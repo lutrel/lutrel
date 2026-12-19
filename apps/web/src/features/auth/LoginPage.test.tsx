@@ -13,6 +13,8 @@ import { staleDeviceCredentialKey } from "@repo/client/src/preferences/preferenc
 import {
   createUserKeyPair,
   deriveOpaquePassword,
+  formatSecretKey,
+  generateSecretKey,
   genKey,
   getPasswordKekParams,
   wrapAccountKey,
@@ -191,6 +193,7 @@ let keepOpaquePassword: MockInstance<typeof secretsStore.keepOpaquePassword>;
 function resetMocks() {
   vi.mocked(useStoragePersistent).mockReturnValue(true);
   secretsStore.lock();
+  store.secretKeys.clear();
   Object.assign(store, {
     profiles: [profileEntry(linkedProfile)],
     profile: linkedProfile,
@@ -408,6 +411,43 @@ describe("AccountLoginPage errors", () => {
   });
 });
 
+describe("AccountLoginPage secret key", () => {
+  let sent: unknown[];
+  beforeEach(() => {
+    resetMocks();
+    sent = [];
+    vi.mocked(loginUserCore).mockImplementation(async (...args) => {
+      sent.push(args[5] && Array.from(args[5]));
+      throw new OpaqueLoginFailedError();
+    });
+  });
+
+  it("logs in with the typed secret key", async () => {
+    const secretKey = generateSecretKey();
+    renderAccountLogin({ networkOffline: false });
+    await userEvent.type(screen.getByLabelText("Secret key"), formatSecretKey(secretKey));
+    await login("bob@example.com", "some password");
+
+    await waitFor(() => expect(sent).toEqual([Array.from(secretKey)]));
+  });
+
+  it("logs in without the stored key when asked to", async () => {
+    store.secretKeys.set(linkedProfile.profileId, generateSecretKey());
+    unlockVault.mockImplementation(() => {
+      throw new Error("decrypt failed");
+    });
+    renderAccountLogin({ networkOffline: false });
+    await userEvent.type(screen.getByLabelText("Email"), "alice@example.com");
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Sign in without a secret key" }),
+    );
+    await userEvent.type(screen.getByLabelText("Password"), "some password");
+    await userEvent.click(screen.getByRole("button", { name: /^log in$/i }));
+
+    await waitFor(() => expect(sent).toEqual([undefined]));
+  });
+});
+
 describe("AccountLoginPage online", () => {
   beforeEach(() => {
     resetMocks();
@@ -421,7 +461,7 @@ describe("AccountLoginPage online", () => {
     renderAccountLogin({ networkOffline: false });
     await login("alice@example.com", "right password");
 
-    await screen.findByText(/check your email and password/i);
+    await screen.findByText(/email, password or secret key is wrong/i);
     expect(trpcClient.login.logout.mutate).toHaveBeenCalledTimes(1);
     expect(lock).toHaveBeenCalledTimes(1);
     expect(secretsStore.hasServerSession).toBe(false);
@@ -448,7 +488,7 @@ describe("AccountLoginPage online", () => {
     await login("bob@example.com", "some password");
 
     await screen.findByText(/can't reach the server/i);
-    expect(screen.queryByText(/check your email and password/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/email, password or secret key is wrong/i)).not.toBeInTheDocument();
   });
 
   it("blames the credentials when the server refuses them", async () => {
@@ -456,7 +496,7 @@ describe("AccountLoginPage online", () => {
     renderAccountLogin({ networkOffline: false });
     await login("bob@example.com", "wrong password");
 
-    await screen.findByText(/check your email and password/i);
+    await screen.findByText(/email, password or secret key is wrong/i);
     expect(screen.queryByText(/can't reach the server/i)).not.toBeInTheDocument();
   });
 
@@ -550,7 +590,7 @@ describe("two-factor", () => {
     await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
     await waitFor(() => expect(screen.getByLabelText("Password")).toBeVisible());
-    expect(screen.queryByText(/check your email and password/i)).toBeNull();
+    expect(screen.queryByText(/email, password or secret key is wrong/i)).toBeNull();
     expect(unlockWithAccountKey).not.toHaveBeenCalled();
   });
 

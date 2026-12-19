@@ -1,14 +1,39 @@
+import { formatSecretKey, generateSecretKey } from "@repo/crypto";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { authPaths } from "@/app/route-paths";
 import { renderWithProviders, screen } from "@/test/render";
 import LoginForm from "./LoginForm";
 
 const credentialsError = { title: "That didn't work.", detail: "Check your email and password." };
 
-vi.mock("@repo/client", () => ({
+let stored: boolean | undefined = false;
+
+vi.mock("@repo/client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@repo/client")>()),
   useAppConfig: () => ({ registrationEnabled: true, isLoading: false }),
+  useStoredSecretKey: () => stored,
 }));
+
+beforeEach(() => {
+  stored = false;
+});
+
+/** Submits the form; resolves what it sent as the secret key (copied: the form wipes it). */
+async function submitted(fill: () => Promise<void> = async () => {}) {
+  const sent: unknown[] = [];
+  const onSubmit = vi.fn(async (values: { secretKey?: Uint8Array | null }) => {
+    sent.push(values.secretKey && Array.from(values.secretKey));
+  });
+  renderWithProviders(<LoginForm onSubmit={onSubmit} loading={false} />);
+  await userEvent.type(screen.getByLabelText("Email"), "user@example.com");
+  await userEvent.type(screen.getByLabelText("Password"), "hunter2hunter2");
+  await fill();
+  await userEvent.click(screen.getByRole("button", { name: /^log in$/i }));
+  return sent;
+}
+
+const keyInput = () => screen.getByLabelText("Secret key") as HTMLInputElement;
 
 describe("LoginForm", () => {
   it("submits with form values on happy path", async () => {
@@ -20,10 +45,54 @@ describe("LoginForm", () => {
     await userEvent.click(screen.getByRole("button", { name: /^log in$/i }));
 
     expect(onSubmit).toHaveBeenCalledTimes(1);
-    expect(onSubmit).toHaveBeenCalledWith(
-      { email: "user@example.com", password: "hunter2hunter2" },
-      expect.anything(),
+    expect(onSubmit).toHaveBeenCalledWith({
+      email: "user@example.com",
+      password: "hunter2hunter2",
+      secretKey: null,
+    });
+  });
+
+  it("sends the typed secret key as its bytes", async () => {
+    const secretKey = generateSecretKey();
+    const sent = await submitted(() => userEvent.type(keyInput(), formatSecretKey(secretKey)));
+    expect(sent).toEqual([Array.from(secretKey)]);
+  });
+
+  it.each([
+    ["a typo", "L1-00000-00000-00000-00000-00000-01", /not a valid secret key/],
+    ["a recovery key", `${"A".repeat(43)}=`, /your recovery key/],
+  ])("sends nothing for %s", async (_, input, message) => {
+    const sent = await submitted(() => userEvent.type(keyInput(), input));
+    expect(sent).toEqual([]);
+    expect(screen.getByText(message)).toBeInTheDocument();
+  });
+
+  it("shows a stored key masked and leaves it to the sign-in", async () => {
+    stored = true;
+    const sent = await submitted(async () => {
+      expect(keyInput().readOnly).toBe(true);
+      expect(keyInput().value).toContain("•••••");
+      expect(screen.getByText("Stored secret key")).toBeInTheDocument();
+    });
+    expect(sent).toEqual([undefined]);
+  });
+
+  it("takes another key in place of the stored one", async () => {
+    stored = true;
+    const secretKey = generateSecretKey();
+    const sent = await submitted(async () => {
+      await userEvent.click(screen.getByRole("button", { name: "Type another" }));
+      await userEvent.type(keyInput(), formatSecretKey(secretKey));
+    });
+    expect(sent).toEqual([Array.from(secretKey)]);
+  });
+
+  it("signs in without the stored key when asked to", async () => {
+    stored = true;
+    const sent = await submitted(() =>
+      userEvent.click(screen.getByRole("button", { name: "Sign in without a secret key" })),
     );
+    expect(sent).toEqual([null]);
   });
 
   it("renders the error without leaking the password to the DOM", async () => {

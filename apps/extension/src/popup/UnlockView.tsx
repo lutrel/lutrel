@@ -1,8 +1,17 @@
+import {
+  type SecretKeyChoice,
+  secretKeyInputError,
+  secretKeyView,
+  shownSecretKey,
+  signInRefusedDetail,
+} from "@repo/client";
+import { normalizeEmail } from "@repo/crypto";
 import { Button } from "@repo/ui/components/Button";
 import { Field, FieldError, FieldLabel } from "@repo/ui/components/Field";
 import { Input } from "@repo/ui/components/Input";
+import { SecretKeyField } from "@repo/ui/components/SecretKeyField";
 import { PaletteIcon } from "lucide-react";
-import { type FormEvent, useId, useState } from "react";
+import { type FormEvent, useEffect, useId, useState } from "react";
 import type { PopupReply, PopupRequest, ProfileSummary, SignInError } from "../shared/protocol";
 import { BiometricUnlockButton } from "./BiometricView";
 import { DesktopUnlockButton } from "./DesktopView";
@@ -71,12 +80,67 @@ function QuickUnlocks({
 /** An unlock of `profile`, or a sign-in without one; the code only once the account asked. */
 function openRequest(
   profile: ProfileSummary | undefined,
-  { email, password, code }: { email: string; password: string; code: string },
+  form: { email: string; password: string; code: string; secretKey: string | null | undefined },
 ): PopupRequest {
-  const secondFactorCode = code.trim() || undefined;
+  const { email, password, secretKey } = form;
+  const secondFactorCode = form.code.trim() || undefined;
   return profile
     ? { type: "unlock", profileId: profile.profileId, password, secondFactorCode }
-    : { type: "signIn", email, password, secondFactorCode };
+    : { type: "signIn", email, password, secretKey, secondFactorCode };
+}
+
+/** The sign-in's secret key field; `profiles` are asked whether the email's one stores a key. */
+function useSecretKeyEntry(profiles: readonly ProfileSummary[], email: string, send: Send) {
+  const address = normalizeEmail(email);
+  const profileId = profiles.find((p) => p.mode === "linked" && p.email === address)?.profileId;
+  const [input, setInput] = useState("");
+  const [picked, setPicked] = useState<{ address: string; choice: SecretKeyChoice }>();
+  const [read, setRead] = useState<{ profileId: string; stored: boolean }>();
+  const [error, setError] = useState<string>();
+
+  useEffect(() => {
+    if (!profileId) return;
+    void send({ type: "secretKeyStored", profileId }).then((reply) =>
+      setRead({ profileId, stored: reply?.secretKeyStored === true }),
+    );
+  }, [profileId, send]);
+
+  const known = read?.profileId === profileId ? read?.stored : undefined;
+  const stored = profileId ? known : false;
+  const choice = picked?.address === address ? picked.choice : undefined;
+  const view = secretKeyView(stored === true, choice, input);
+
+  return {
+    field: {
+      view,
+      hasStored: stored === true,
+      value: input,
+      error,
+      onChange: (value: string) => {
+        setInput(value);
+        setError(undefined);
+      },
+      onChoose: (next: SecretKeyChoice) => {
+        if (next !== "type") setInput("");
+        setError(undefined);
+        setPicked({ address, choice: next });
+      },
+    },
+    sent: () => shownSecretKey(view, input, stored),
+    /** False for a typed key that can't be one: nothing is sent then. */
+    check: () => {
+      const problem = secretKeyInputError(input);
+      setError(problem);
+      return !problem;
+    },
+  };
+}
+
+/** The popup's text for a failed unlock or sign-in; a sign-in never says which part was wrong. */
+function errorText(error: SignInError, signIn: boolean, sentNoKey: boolean) {
+  return signIn && (error === "credentials" || error === "failed")
+    ? signInRefusedDetail(sentNoKey)
+    : SIGN_IN_ERRORS[error];
 }
 
 /** One form for an unlock or a sign-in; asks for the two-factor code once the account wants one. */
@@ -86,8 +150,11 @@ function OpenForm({
   autoFocus,
   biometric,
   desktop,
+  profiles = [],
 }: {
   profile?: ProfileSummary;
+  /** The device's profiles, for a sign-in to one of their accounts. */
+  profiles?: readonly ProfileSummary[];
   send: Send;
   autoFocus: boolean;
   /** The profile has a Touch ID unlock. */
@@ -100,6 +167,8 @@ function OpenForm({
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [ownError, setOwnError] = useState<SignInError>();
+  const [sentNoKey, setSentNoKey] = useState(false);
+  const secretKey = useSecretKeyEntry(profiles, email, send);
 
   function settle(error: SignInError | undefined) {
     setOwnError(error);
@@ -108,8 +177,11 @@ function OpenForm({
 
   async function submit(event: FormEvent) {
     event.preventDefault();
+    if (!profile && !secretKey.check()) return setOwnError(undefined);
     setBusy(true);
-    const reply = await send(openRequest(profile, { email, password, code }));
+    const sent = secretKey.sent();
+    setSentNoKey(sent === null);
+    const reply = await send(openRequest(profile, { email, password, code, secretKey: sent }));
     setBusy(false);
     settle(reply?.error);
   }
@@ -139,6 +211,7 @@ function OpenForm({
         autoComplete="current-password"
         autoFocus={autoFocus}
       />
+      {!profile && <SecretKeyField {...secretKey.field} />}
       {asksForCode(ownError) && (
         <TextField
           label="Two-factor code"
@@ -148,7 +221,9 @@ function OpenForm({
           autoFocus
         />
       )}
-      {ownError && <FieldError variant="box">{SIGN_IN_ERRORS[ownError]}</FieldError>}
+      {ownError && (
+        <FieldError variant="box">{errorText(ownError, !profile, sentNoKey)}</FieldError>
+      )}
       <Button type="submit" disabled={busy}>
         {profile ? "Unlock" : "Sign in"}
       </Button>
@@ -206,7 +281,7 @@ export function UnlockView({
         />
       ))}
       {signingIn ? (
-        <OpenForm send={send} autoFocus={profiles.length === 0} />
+        <OpenForm send={send} profiles={profiles} autoFocus={profiles.length === 0} />
       ) : (
         <Button
           type="button"

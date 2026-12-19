@@ -195,6 +195,7 @@ function popupReply({
   totp,
   saved,
   biometricPrompt,
+  secretKeyStored,
 }: HostReply): PopupReply {
   return {
     status,
@@ -204,6 +205,7 @@ function popupReply({
     ...(credentials && { credentials }),
     ...(totp && { totp }),
     ...(saved !== undefined && { saved }),
+    ...(secretKeyStored !== undefined && { secretKeyStored }),
   };
 }
 

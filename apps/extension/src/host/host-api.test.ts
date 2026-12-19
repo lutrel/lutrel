@@ -76,6 +76,7 @@ function fakeDeps({ twoFactor = false } = {}) {
     signIn: vi.fn((_email: string, password: string, prompt: SecondFactorPrompt) =>
       login(password, prompt),
     ),
+    hasSecretKey: vi.fn(async (profileId: string) => profileId === "p1"),
     unlock: vi.fn((_profileId: string, password: string, prompt: SecondFactorPrompt) =>
       login(password, prompt),
     ),
@@ -125,6 +126,26 @@ function fakeDeps({ twoFactor = false } = {}) {
 }
 
 describe("createHostApi", () => {
+  it.each([["typed key"], [null], [undefined]])(
+    "hands the sign-in the secret key %s",
+    async (secretKey) => {
+      const { deps } = fakeDeps();
+      await createHostApi(deps)({
+        type: "signIn",
+        email: "a@example.com",
+        password: "right",
+        secretKey,
+      });
+      expect(vi.mocked(deps.signIn).mock.calls[0]?.[3]).toBe(secretKey);
+    },
+  );
+
+  it("says whether a profile stores a secret key", async () => {
+    const { deps } = fakeDeps();
+    const reply = await createHostApi(deps)({ type: "secretKeyStored", profileId: "p1" });
+    expect(reply.secretKeyStored).toBe(true);
+  });
+
   it("signs in and hands back the state to keep", async () => {
     const { deps } = fakeDeps();
     const reply = await createHostApi(deps)({

@@ -1,6 +1,8 @@
 export * from "./src/account/account-sign-in";
 export { DEMO_VAULT_NAME } from "./src/account/demo-vault";
 export * from "./src/account/emergency-kit";
+export { chosenSecretKey } from "./src/account/secret-key";
+export * from "./src/account/secret-key-input";
 
 export * from "./src/errors";
 
@@ -54,6 +56,7 @@ export * from "./src/hooks/use-session-restore";
 export * from "./src/hooks/use-sessions";
 export * from "./src/hooks/use-shortcut";
 export * from "./src/hooks/use-sign-out";
+export * from "./src/hooks/use-stored-secret-key";
 export * from "./src/hooks/use-sync-status";
 export * from "./src/hooks/use-tags";
 export * from "./src/hooks/use-target-vault";
