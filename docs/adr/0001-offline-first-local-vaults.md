@@ -637,6 +637,10 @@ There is never a silent wipe.
 > a local profile stores it from creation. `Vault.getRecoveryWrap` is null only for a profile whose
 > database holds no key set yet.
 
+> **Amended 2026-12-19** (ADR 0007): the password wrap is each device's own and never uploaded; the server's wrap
+> is made from OPAQUE's `export_key`. The Argon2 rekey happens on the device only, in both modes, so nothing is
+> deferred until online. A pending recovery holds the new recovery wrap and verifier, no password or server wrap.
+
 ### D11 — Binding ciphertext to its context (crypto v2)
 
 With no existing data there is no lazy migration to wait for. AEAD binding (*Bind record

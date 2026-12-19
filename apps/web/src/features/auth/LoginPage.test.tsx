@@ -170,7 +170,7 @@ function serverLogin(userId: string = linkedProfile.userId) {
       email: "alice@example.com",
       userId,
       password: "right password",
-      userPasswordKeys: accountKeyMaterial,
+      accountKey: accountKey.slice(),
       recoveryKeys: recoveryWrap,
       vaultKeys: [personalVault],
       userKeyPair: accountKeyMaterial.userKeyPair,
@@ -201,7 +201,11 @@ function resetMocks() {
   store.vault.getVaults.mockResolvedValue([personalVault]);
   derive.mockResolvedValue(new Uint8Array(32));
   keepOpaquePassword = vi.spyOn(secretsStore, "keepOpaquePassword");
-  // `unlockVault` is a mock: let the background connect see an unlocked vault.
+  // `unlockVault` is a mock: let the background connect see an unlocked vault and its password.
+  unlockVault.mockImplementation((...args: unknown[]) => {
+    const opaquePassword = args[6] as Uint8Array | undefined;
+    if (opaquePassword) secretsStore.keepOpaquePassword(opaquePassword);
+  });
   vi.spyOn(secretsStore, "isVaultUnlocked", "get").mockReturnValue(true);
   vi.spyOn(secretsStore, "exportAccountKey").mockImplementation(() => accountKey.slice());
   vi.spyOn(secretsStore, "exportVaultKeysForWorker").mockReturnValue(new Map());
@@ -245,7 +249,8 @@ describe("LoginPage offline", () => {
     expect(unlockVault.mock.calls[0]?.[6]).toEqual(
       await deriveOpaquePassword("right password", linkedProfile.email),
     );
-    expect(keepOpaquePassword).not.toHaveBeenCalled();
+    // By `unlockVault` alone.
+    expect(keepOpaquePassword).toHaveBeenCalledTimes(1);
     // No server: no login, and the key material isn't rewritten.
     expect(loginUserCore).not.toHaveBeenCalled();
     expect(store.saveAccount).not.toHaveBeenCalled();
@@ -357,14 +362,19 @@ describe("LoginPage stored vault", () => {
     await unlockStored("new password");
 
     await waitFor(() => expect(unlockWithAccountKey).toHaveBeenCalledTimes(1));
-    // The server's (newer) key material replaces the profile's local copy.
+    // A wrap made here from the typed password replaces the profile's, and the quick unlock goes.
     expect(store.openAccountProfile).toHaveBeenCalledWith(
       { userId: linkedProfile.userId, email: "alice@example.com" },
-      accountKeyMaterial,
+      expect.objectContaining({ userKeyPair: accountKeyMaterial.userKeyPair }),
       [personalVault],
       recoveryWrap,
       expect.any(Uint8Array),
     );
+    const saved = store.openAccountProfile.mock.calls[0]![1];
+    expect(saved.encryptedAccountKey).not.toBe(accountKeyMaterial.encryptedAccountKey);
+    expect(store.forgetQuickUnlock).toHaveBeenCalledWith(linkedProfile.profileId, {
+      keepSession: true,
+    });
     expect(store.profile?.profileId).toBe(linkedProfile.profileId);
     expect(screen.queryByText(/check your email and password/i)).not.toBeInTheDocument();
   });
@@ -803,14 +813,14 @@ describe("LoginPage local vault", () => {
       encryptedAccountKey: "rewrapped",
       userKeyPair: stale.userKeyPair,
     });
-    expect(vaults).toEqual([personalVault]);
+    expect(vaults).toBeNull();
     expect(profile).toBeUndefined();
-    // Unlock, two calibration runs and the rekey, all in the worker; no server involved.
-    expect(derive).toHaveBeenCalledTimes(4);
+    // Unlock and rekey in the worker (the calibration too, once per run); no server involved.
+    expect(derive.mock.calls.length).toBeGreaterThanOrEqual(2);
     expect(loginUserCore).not.toHaveBeenCalled();
   });
 
-  it("keeps a wrap at or above the floor made by another device", async () => {
+  it("keeps a wrap at or above the floor, weaker than this device's choice", async () => {
     store.accountKeyMaterial = {
       ...accountKeyMaterial,
       passwordKekParams: { t: 3, m: 64 * 1024, p: 4 },

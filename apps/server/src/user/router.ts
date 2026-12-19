@@ -7,8 +7,6 @@ import {
   emailVerificationStatusSchema,
   emptyInputSchema,
   finishPasswordChangeInputSchema,
-  type PasswordKeySchema,
-  passwordKeySchema,
   registerDeviceCredentialInputSchema,
   startPasswordChangeInputSchema,
   startPasswordChangeOutputSchema,
@@ -55,6 +53,7 @@ import { notifyVaultMembers } from "../vault/access";
 import { recordAction } from "./account-events";
 import { deleteAccount } from "./delete-account";
 import { isEmailVerified, sendVerificationCode, verifyEmail } from "./email-verification";
+import { replaceKeySet } from "./replace-key-set";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -68,37 +67,6 @@ async function lockActiveKeySet(tx: Tx, userId: string) {
     )
     .for("update");
   return active;
-}
-
-/**
- * Close the active key set and insert its successor with a new password wrap;
- * the recovery wrap + verifier carry over unchanged. Never updates key
- * material in place, so a bad change can be rolled back until the closed set
- * is purged (`purgeClosedKeySets`).
- */
-async function replacePasswordWrap(
-  tx: Tx,
-  active: typeof keysTable.$inferSelect,
-  passwordKeys: PasswordKeySchema,
-  now: Date,
-) {
-  await tx
-    .update(keysTable)
-    .set({ valid_to: now, updated_at: now })
-    .where(eq(keysTable.keySetId, active.keySetId));
-
-  await tx.insert(keysTable).values({
-    userId: active.userId,
-    recoveryKekSalt: active.recoveryKekSalt,
-    encryptedAccountKeyRecovery: active.encryptedAccountKeyRecovery,
-    accountKeyEncryptionNonceRecovery: active.accountKeyEncryptionNonceRecovery,
-    recoveryVerifier: active.recoveryVerifier,
-    passwordKekParams: passwordKeys.passwordKekParams,
-    passwordKekSalt: passwordKeys.passwordKekSalt,
-    encryptedAccountKey: passwordKeys.encryptedAccountKey,
-    accountKeyEncryptionNonce: passwordKeys.accountKeyEncryptionNonce,
-    valid_from: now,
-  });
 }
 
 /**
@@ -237,18 +205,6 @@ export const userRouter = router({
       return { ok: true } as const;
     }),
 
-  // Re-wrap the account key under new Argon2 params (wrapped on the client), versioned as in `replacePasswordWrap`.
-  rekeyPasswordKeys: freshAuthProcedure
-    .input(passwordKeySchema)
-    .mutation(async ({ ctx, input }) => {
-      await db.transaction(async (tx) => {
-        const active = await lockActiveKeySet(tx, ctx.userId);
-        if (!active) throw new TRPCError({ code: "NOT_FOUND" });
-        await replacePasswordWrap(tx, active, input, new Date());
-      });
-      await recordAction(ctx, "password_keys_updated");
-    }),
-
   // Needs a fresh OPAQUE login with the current password; the swap revokes every session.
   // See docs/architecture/auth.md (Password change).
   startPasswordChange: freshAuthProcedure
@@ -286,7 +242,7 @@ export const userRouter = router({
   finishPasswordChange: freshAuthProcedure
     .input(finishPasswordChangeInputSchema)
     .mutation(async ({ ctx, input }) => {
-      const { attemptId, registrationRecord, passwordKeys } = input;
+      const { attemptId, registrationRecord, serverKeyWrap } = input;
       const attempt = await passwordChangeAttempts.take(attemptId);
       if (attempt?.userId !== ctx.userId) {
         throw new TRPCError({ code: "NOT_FOUND", message: "no password change attempt" });
@@ -294,22 +250,26 @@ export const userRouter = router({
 
       const emailHash = await db.transaction(async (tx) => {
         const active = await lockActiveKeySet(tx, ctx.userId);
-        // The key set changed since startPasswordChange (concurrent rekey,
+        // The key set changed since startPasswordChange (a concurrent
         // recovery or change): the wrap may be of a key set that's gone.
         if (active?.keySetId !== attempt.keySetId) {
           throw new TRPCError({ code: "CONFLICT", message: "key set changed" });
         }
 
-        const now = new Date();
-        await replacePasswordWrap(tx, active, passwordKeys, now);
-        const [user] = await tx
-          .update(usersTable)
-          .set({ registrationRecord, updated_at: now })
-          .where(and(eq(usersTable.userId, ctx.userId), isNull(usersTable.deleted_at)))
-          .returning({ emailHash: usersTable.emailHash });
-        if (!user) throw new TRPCError({ code: "NOT_FOUND" });
+        // The recovery wrap + verifier carry over unchanged.
+        const recoveryKeys = {
+          recoveryKekSalt: active.recoveryKekSalt,
+          encryptedAccountKeyRecovery: active.encryptedAccountKeyRecovery,
+          accountKeyEncryptionNonceRecovery: active.accountKeyEncryptionNonceRecovery,
+          recoveryVerifier: active.recoveryVerifier,
+        };
+        const replacedFor = await replaceKeySet(tx, active, {
+          userKeys: { ...recoveryKeys, ...serverKeyWrap },
+          registrationRecord,
+        });
+        if (!replacedFor) throw new TRPCError({ code: "NOT_FOUND" });
         await deleteDeviceCredentials(ctx.userId, undefined, tx);
-        return user.emailHash;
+        return replacedFor;
       });
 
       // This device logs in again with the new password; every other one is signed out.

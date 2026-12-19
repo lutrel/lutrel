@@ -1,6 +1,6 @@
 import { Writable } from "node:stream";
 import { unwrapVaultKey } from "@repo/crypto";
-import { db } from "@repo/db";
+import { db, keysTable, usersTable } from "@repo/db";
 import { toBase64 } from "@repo/util";
 import { fastifyTRPCPlugin } from "@trpc/server/adapters/fastify";
 import { sql } from "drizzle-orm";
@@ -11,7 +11,6 @@ import {
   type RegistrationTRPCClient,
   registerNewUser,
 } from "../../../../packages/client/src/register";
-import { unwrapAccountKeyWithPassword } from "../../../../packages/client/src/util/derive-password-kek";
 import { logRedact, logSerializers } from "../../src/log-options";
 import { redis } from "../../src/redis";
 import { appRouter } from "../../src/router";
@@ -24,6 +23,7 @@ import {
 import { createTrpcOptions } from "../../src/trpc-options";
 import { truncateAll } from "../setup/db-helpers";
 import { buildTestContext } from "../setup/test-context";
+import { loginAndGetAuthKey } from "./_helpers";
 
 const createCaller = createCallerFactory(appRouter);
 
@@ -61,13 +61,19 @@ function captureClient(): {
   return { trpc, captured };
 }
 
+async function sessionValues() {
+  const keys = await redis.keys("session:*");
+  expect(keys.length).toBeGreaterThan(0);
+  return await Promise.all(keys.map((key) => redis.get(key)));
+}
+
 beforeEach(async () => {
   await truncateAll();
   await redis.flushall();
 });
 
 describe("no-secret-leak — real client code, real server (in-process)", () => {
-  it("password, recoveryKey, accountKey and vault keys never appear in any tRPC input", async () => {
+  it("password, recoveryKey, accountKey, export key and vault keys never reach the server", async () => {
     const email = "alice@example.com";
     const password = "correct-horse-battery-staple-DO-NOT-LEAK-XYZ";
 
@@ -81,18 +87,29 @@ describe("no-secret-leak — real client code, real server (in-process)", () => 
 
     // Recover the plaintext keys the way the client does after login, so the
     // captured traffic can be searched for them.
-    const accountKey = await unwrapAccountKeyWithPassword(password, unlock.userPasswordKeys);
+    const { accountKey } = unlock;
+    if (!accountKey) throw new Error("the server's wrap didn't open");
+    // The client wiped its own; a registration's export key is the same at every login.
+    const { exportKey } = await loginAndGetAuthKey(email, password);
     const vaultKeys = unlock.vaultKeys.map((wrap) => unwrapVaultKey(accountKey, wrap));
     expect(vaultKeys).toHaveLength(1);
 
     const secrets: [label: string, bytes: Uint8Array][] = [
       ["recoveryKey", recoveryKey],
       ["accountKey", accountKey],
+      ["exportKey", exportKey],
       ...vaultKeys.map((key, i): [string, Uint8Array] => [`vaultKey[${i}]`, key]),
     ];
 
-    for (const call of captured) {
+    // What it stores counts as reached, too.
+    const stored = [
+      { path: "postgres keys", input: await db.select().from(keysTable) },
+      { path: "postgres users", input: await db.select().from(usersTable) },
+      { path: "redis sessions", input: await sessionValues() },
+    ];
+    for (const call of [...captured, ...stored]) {
       const serialized = JSON.stringify(call.input);
+      expect(serialized.includes("passwordKek"), `device wrap leaked in ${call.path}`).toBe(false);
       expect(serialized.includes(password), `password plaintext leaked in ${call.path}`).toBe(
         false,
       );

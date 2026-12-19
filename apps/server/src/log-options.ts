@@ -12,6 +12,9 @@ const SECRET_KEYS = [
   "recoveryAuthKey",
   "passwordKekSalt",
   "userKeys",
+  "serverKeyWrap",
+  "exportKey",
+  "export_key",
 ];
 
 export const logRedact = {

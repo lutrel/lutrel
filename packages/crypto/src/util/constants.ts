@@ -21,6 +21,7 @@ export const hkdfInfo = {
   deviceNameHashKey: fromString("lutrel/device-name-hash/v1"),
   emailCode: fromString("lutrel/email-code/v1"),
   mailDomain: fromString("lutrel/mail-domain/v1"),
+  serverAccountKey: fromString("lutrel/server-account-key/v1"),
 };
 
 // OPAQUE binds it into every registration envelope: a different value breaks

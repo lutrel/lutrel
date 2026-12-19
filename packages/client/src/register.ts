@@ -2,7 +2,7 @@ import { normalizeEmail, wipe } from "@repo/crypto";
 import type { FinishRegistrationInput } from "@repo/schema";
 import type { AppRouter } from "@repo/types";
 import type { TRPCClient } from "@trpc/client";
-import { generateKeyring } from "./account/new-keyring";
+import { generateAccountKeyring } from "./account/new-keyring";
 import { opaqueInputFor, registerOpaque } from "./opaque";
 
 type RegisterProcedures = TRPCClient<AppRouter>["register"];
@@ -35,8 +35,9 @@ export type RegistrationKeyring = Pick<
 
 /**
  * Drive a full OPAQUE registration handshake + key derivation: a new account
- * key, wrapped under the password and a fresh recovery key, plus the personal
- * vault key and the sharing private key, both wrapped under the account key.
+ * key, wrapped for the server with the registration's export key and under a fresh
+ * recovery key, plus the personal vault key and the sharing private key, both
+ * wrapped under the account key. The device's own wrap comes with the first login.
  *
  * Throws RegistrationStartFailedError or RegistrationFinishFailedError on tRPC failure;
  * on the finish-failure path the recoveryKey buffer has already been wiped.
@@ -52,17 +53,17 @@ export async function registerNewUser(
 ): Promise<Uint8Array> {
   let recoveryKey: Uint8Array | undefined;
   try {
-    // Derived once the server took the request: a refused one costs no Argon2.
     await registerAccount(
       trpc,
       rawEmail,
       password,
-      async () => {
+      async (exportKey) => {
         // Only its wraps leave this function.
-        const { accountKey, recoveryKey: key, ...keyring } = await generateKeyring(password);
-        wipe(accountKey);
-        recoveryKey = key;
-        return keyring;
+        const created = await generateAccountKeyring(exportKey);
+        wipe(created.accountKey);
+        recoveryKey = created.recoveryKey;
+        const { accountKeyWrap, recovery, personalVault, userKeyPair } = created;
+        return { userKeys: { ...recovery, ...accountKeyWrap }, personalVault, userKeyPair };
       },
       invite,
     );
@@ -78,7 +79,8 @@ export async function registerNewUser(
  * The OPAQUE registration for `email` + `password`, storing the keyring
  * `getKeyring` resolves on the server as the account's keys: a new one
  * (`registerNewUser`) or a local vault's (linking, ADR 0001 D9). It's asked
- * for only once the server answered the registration request. Like the server, it doesn't tell whether the
+ * for only once the server answered the registration request, with the export key to make the
+ * server's wrap with (ADR 0007 D2; wiped here). Like the server, it doesn't tell whether the
  * email was taken: an account that exists already is left as it is.
  *
  * Throws RegistrationStartFailedError or RegistrationFinishFailedError.
@@ -87,11 +89,11 @@ export async function registerAccount(
   trpc: RegistrationTRPCClient,
   rawEmail: string,
   password: string,
-  getKeyring: () => RegistrationKeyring | Promise<RegistrationKeyring>,
+  getKeyring: (exportKey: Uint8Array) => RegistrationKeyring | Promise<RegistrationKeyring>,
   invite?: string,
 ): Promise<void> {
   const email = normalizeEmail(rawEmail);
-  const { registrationRecord } = await registerOpaque(
+  const { registrationRecord, exportKey } = await registerOpaque(
     await opaqueInputFor(password, email),
     email,
     async (registrationRequest) => {
@@ -104,7 +106,12 @@ export async function registerAccount(
     (phase) =>
       phase === "start" ? new RegistrationStartFailedError() : new RegistrationFinishFailedError(),
   );
-  const keyring = await getKeyring();
+  let keyring: RegistrationKeyring;
+  try {
+    keyring = await getKeyring(exportKey);
+  } finally {
+    wipe(exportKey);
+  }
 
   try {
     await trpc.register.finishRegistration.mutate({

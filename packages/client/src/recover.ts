@@ -1,12 +1,12 @@
 import {
   deriveRecoveryAuthKey,
   generateRecoveryKeys,
-  generateUserKeys,
   normalizeEmail,
   openPendingRecovery,
   sealPendingRecovery,
   unwrapAccountKeyWithRecoveryKey,
   wipe,
+  wrapAccountKeyForServer,
 } from "@repo/crypto";
 import {
   type AccountKeyMaterial,
@@ -16,16 +16,15 @@ import {
   type RecoveryKeySchema,
   type RecoveryWrapSchema,
   type SealedPendingRecovery,
+  type ServerKeyWrap,
 } from "@repo/schema";
 import type { AppRouter } from "@repo/types";
 import { fromBase64, fromString, toBase64 } from "@repo/util";
 import type { TRPCClient } from "@trpc/client";
-import { devicePasswordKekParams } from "./account/password-kek-params";
 import { wrapGivenAccountKeyForPassword } from "./account/rekey-password-keys";
 import { assertOpensPersonalVault } from "./account/verify-server-keyring";
 import { LoginThrottledError, LoginUnreachableError } from "./login";
 import { opaqueInput, opaqueInputFor, registerOpaque } from "./opaque";
-import { deriveArgon2InWorker } from "./util/derive-password-kek";
 import { isServerAnswer, isServerError, isThrottled } from "./util/trpc-errors";
 
 export type RecoveryTRPCClient = Pick<TRPCClient<AppRouter>, "recovery">;
@@ -71,6 +70,7 @@ export function parseRecoveryKey(input: string): Uint8Array {
 
 /**
  * Rewraps the same account key, so vault keys and records stay; see docs/architecture/auth.md (Recovery).
+ * The device's password wrap comes with the next login (ADR 0007 D3).
  *
  * @returns the new recoveryKey (show once, never send to the server; the
  *   old one no longer works)
@@ -84,12 +84,10 @@ export async function recoverAccount(
   const email = normalizeEmail(rawEmail);
   const recoveryKey = parseRecoveryKey(rawRecoveryKey);
   let accountKey: Uint8Array | undefined;
+  let exportKey: Uint8Array | undefined;
 
   try {
-    const {
-      reply: { attemptId },
-      registrationRecord,
-    } = await registerOpaque(
+    const registered = await registerOpaque(
       await opaqueInputFor(newPassword, email),
       email,
       async (registrationRequest) => {
@@ -118,21 +116,18 @@ export async function recoverAccount(
       },
       () => new RecoveryFailedError(),
     );
+    exportKey = registered.exportKey;
     if (!accountKey) throw new RecoveryFailedError();
 
-    const { recoveryKey: newRecoveryKey, ...userKeys } = await generateUserKeys(
-      newPassword,
-      accountKey,
-      await devicePasswordKekParams(),
-      deriveArgon2InWorker,
-    );
+    const serverKeyWrap = await wrapAccountKeyForServer(exportKey, accountKey);
+    const { recoveryKey: newRecoveryKey, ...recovery } = await generateRecoveryKeys(accountKey);
 
     try {
       await trpc.recovery.finishRecovery.mutate({
         email,
-        attemptId,
-        registrationRecord,
-        userKeys,
+        attemptId: registered.reply.attemptId,
+        registrationRecord: registered.registrationRecord,
+        userKeys: { ...recovery, ...serverKeyWrap },
       });
     } catch (err) {
       wipe(newRecoveryKey);
@@ -144,6 +139,7 @@ export async function recoverAccount(
   } finally {
     wipe(recoveryKey);
     if (accountKey) wipe(accountKey);
+    if (exportKey) wipe(exportKey);
   }
 }
 
@@ -210,6 +206,8 @@ export type LinkedRecovery = {
   pending: SealedPendingRecovery;
   /** `pending` opened, for finishing it right away when online. */
   serverRecovery: PendingRecovery;
+  /** For the server's wrap when it is finished right away. The caller wipes it. */
+  accountKey: Uint8Array;
   recoveryKey: Uint8Array;
 };
 
@@ -240,7 +238,7 @@ export async function recoverLinkedVault(
         await generateRecoveryKeys(accountKey);
       const pending: PendingRecovery = {
         recoveryAuthKey,
-        userKeys: { ...passwordWrap, ...newRecovery },
+        recoveryKeys: newRecovery,
       };
       const { recoveryVerifier: _, ...newWrap } = newRecovery;
       const plaintext = fromString(JSON.stringify(pending));
@@ -250,6 +248,7 @@ export async function recoverLinkedVault(
           recoveryWrap: newWrap,
           pending: sealPendingRecovery(accountKey, plaintext),
           serverRecovery: pending,
+          accountKey: accountKey.slice(),
           recoveryKey: newRecoveryKey,
         };
       } finally {
@@ -314,7 +313,8 @@ export function parsePendingRecovery(plaintext: Uint8Array): PendingRecovery {
  * Finish a linked profile's offline reset on the server (`recovery.startRecovery`
  * + `finishRecovery`): the old recovery key's proof, a new OPAQUE registration
  * for the new password (`opaquePassword`, its `deriveOpaquePassword`) and the
- * key set made on the device. The server swaps the OPAQUE record and key set
+ * key set: the recovery wrap made on the device plus the server's wrap, which
+ * `wrapForServer` makes with the registration's export key (ADR 0007 D3). The server swaps the OPAQUE record and key set
  * and revokes every session, as for `recoverAccount`.
  *
  * Throws `RecoveryFailedError` (the server refused: the account's recovery key
@@ -326,11 +326,13 @@ export async function finishPendingRecovery(
   rawEmail: string,
   opaquePassword: Uint8Array,
   pending: PendingRecovery,
+  wrapForServer: (exportKey: Uint8Array) => Promise<ServerKeyWrap>,
 ): Promise<void> {
   const email = normalizeEmail(rawEmail);
   const {
     reply: { attemptId },
     registrationRecord,
+    exportKey,
   } = await registerOpaque(
     opaqueInput(opaquePassword),
     email,
@@ -348,12 +350,18 @@ export async function finishPendingRecovery(
     () => new RecoveryFailedError(),
   );
 
+  let serverKeyWrap: ServerKeyWrap;
+  try {
+    serverKeyWrap = await wrapForServer(exportKey);
+  } finally {
+    wipe(exportKey);
+  }
   try {
     await trpc.recovery.finishRecovery.mutate({
       email,
       attemptId,
       registrationRecord,
-      userKeys: pending.userKeys,
+      userKeys: { ...pending.recoveryKeys, ...serverKeyWrap },
     });
   } catch (err) {
     throw recoveryRequestFailure(err);

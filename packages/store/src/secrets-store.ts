@@ -24,6 +24,7 @@ import {
   vaultKeyId,
   wipe,
   wrapAccountKey,
+  wrapAccountKeyForServer,
   wrapVaultKey,
 } from "@repo/crypto";
 import {
@@ -33,6 +34,7 @@ import {
   type PasswordKeySchema,
   RECORD_CRYPTO_VERSION,
   type SealedPendingRecovery,
+  type ServerKeyWrap,
   type UserKeyPair,
   type UserPublicKey,
   type VaultInvitation,
@@ -311,8 +313,8 @@ class SecretsStore {
 
   /**
    * Takes over the buffer. `passwordKeys`: the password wrap this device made
-   * for it (a password change the server didn't confirm), which the reconnect
-   * may take from the server without the typed password.
+   * for the same password (a change the server didn't confirm), to be stored
+   * once a login with it works (ADR 0007 D3).
    */
   keepOpaquePassword(opaquePassword: Uint8Array, passwordKeys?: PasswordKeySchema) {
     if (opaquePassword === this.opaquePassword) return;
@@ -321,8 +323,10 @@ class SecretsStore {
     this.opaquePasswordKeys = passwordKeys;
   }
 
-  get keptPasswordKeys(): PasswordKeySchema | undefined {
-    return this.opaquePasswordKeys;
+  /** The wrap kept with `opaquePassword`; none when another one is kept: it would be another password's. */
+  keptPasswordKeys(opaquePassword: Uint8Array): PasswordKeySchema | undefined {
+    const kept = this.opaquePassword;
+    return kept && equalBytes(kept, opaquePassword) ? this.opaquePasswordKeys : undefined;
   }
 
   /** A copy, the caller wipes it: a lock wipes the kept one. */
@@ -798,6 +802,17 @@ class SecretsStore {
   rewrapAccountKey(passwordKek: Uint8Array): [encryptedAccountKey: string, nonce: string] {
     if (!this.accountKey) throw new SessionLockedError();
     return wrapAccountKey(passwordKek, this.accountKey);
+  }
+
+  /** The server's wrap of the account key (ADR 0007). The caller wipes `exportKey`. */
+  async wrapAccountKeyForServer(exportKey: Uint8Array): Promise<ServerKeyWrap> {
+    // A copy: a lock meanwhile zeroes the kept one, and a wrap of zeros would be uploaded.
+    const accountKey = this.exportAccountKey();
+    try {
+      return await wrapAccountKeyForServer(exportKey, accountKey);
+    } finally {
+      wipe(accountKey);
+    }
   }
 
   /** Replace the account key, wiping the previous buffer (unless it is the same one). */

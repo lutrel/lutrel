@@ -29,7 +29,9 @@ async function opaqueInputFor(password: string, email: string): Promise<string> 
 
 type StartedRegistration = {
   registrationRequest: string;
-  finish: (registrationResponse: string) => Promise<{ registrationRecord: string }>;
+  finish: (
+    registrationResponse: string,
+  ) => Promise<{ registrationRecord: string; exportKey: Uint8Array }>;
 };
 
 export async function clientStartRegistration(
@@ -50,7 +52,10 @@ export async function clientStartRegistration(
         normalizeEmail(email),
       );
       if (finished instanceof Error) throw finished;
-      return { registrationRecord: bytesToB64(finished.record.serialize()) };
+      return {
+        registrationRecord: bytesToB64(finished.record.serialize()),
+        exportKey: Uint8Array.from(finished.export_key),
+      };
     },
   };
 }
@@ -59,7 +64,7 @@ type StartedLogin = {
   startLoginRequest: string;
   finish: (
     loginResponse: string,
-  ) => Promise<{ finishLoginRequest: string; sessionKey: string } | null>;
+  ) => Promise<{ finishLoginRequest: string; sessionKey: string; exportKey: Uint8Array } | null>;
 };
 
 export async function clientStartLogin(password: string, email: string): Promise<StartedLogin> {
@@ -75,10 +80,11 @@ export async function clientStartLogin(password: string, email: string): Promise
       // Wrong-password failures may be client-detected here — surface as null so
       // callers can treat client- and server-side rejection symmetrically.
       if (finished instanceof Error) return null;
-      const { ke3, session_key } = finished;
+      const { ke3, session_key, export_key } = finished;
       return {
         finishLoginRequest: bytesToB64(ke3.serialize()),
         sessionKey: bytesToB64(session_key),
+        exportKey: Uint8Array.from(export_key),
       };
     },
   };

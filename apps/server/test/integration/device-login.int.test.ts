@@ -116,6 +116,8 @@ describe("device login (real Postgres + Redis)", () => {
     const { session, finished } = await deviceLogin(authenticator);
 
     expect(finished.vaultKeys).toHaveLength(1);
+    // It has no export key to open the server's wrap with (ADR 0007 D3).
+    expect(finished).not.toHaveProperty("serverKeyWrap");
     const caller = await signed(session, "query", "user.heartbeat");
     await expect(caller.user.heartbeat()).resolves.toEqual({ ok: true });
     const [row] = await db.select().from(deviceCredentialsTable);
@@ -332,7 +334,8 @@ describe("device login (real Postgres + Redis)", () => {
         code,
       });
     await expect(verify("000000")).rejects.toMatchObject({ code: "UNAUTHORIZED" });
-    await verify(backupCodes[0]!);
+    const done = await verify(backupCodes[0]!);
+    expect(done).not.toHaveProperty("serverKeyWrap");
 
     expect(await redis.get(`loginthrottle:${hash}`)).toBe(String(LOGIN_FREE_ATTEMPTS));
     expect(await redis.exists(`loginlock:${hash}`)).toBe(0);

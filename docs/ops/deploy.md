@@ -88,7 +88,13 @@ can't handle, restore the pre-deploy backup.
 ### Backups
 
 `infra/deploy/remote-deploy.sh` takes a `pg_dump` before each migrate step (kept on the host, last 10). That is not an
-off-site backup. Back up `.env.production` separately: a database without its `OPAQUE_*` secrets is useless.
+off-site backup. Back up `.env.production` as well: a database without its `OPAQUE_*` secrets is useless. Losing
+`OPAQUE_OPRF_SEED` breaks every login and loses the server's copies of the account keys: only a device's own copy or
+a recovery key then opens a vault.
+
+**Keep the backup of `OPAQUE_OPRF_SEED` (`.env.production`) apart from the database backups**: another place, other
+credentials, never in the same archive. Without the seed a leaked database allows no guessing of master passwords;
+with both, it does ([ADR 0007](../adr/0007-export-key-server-wrap.md)).
 
 ### Upgrading Postgres to a new major version
 
@@ -127,7 +133,8 @@ SQL
 ```
 
 1. Announce a window: monitoring scrapes `/health` and the status page shows the downtime.
-2. Take an off-site backup: a fresh `pg_dump` copied off the host, plus `.env.production` (see [Backups](#backups)).
+2. Take an off-site backup: a fresh `pg_dump` copied off the host, and `.env.production` to a separate place (see
+   [Backups](#backups)).
 3. Stop the stack but keep the old database up: `compose stop web server` (and any other service using the
    database). Save the counts: `counts > ~/counts-pg17.txt`.
 4. Dump everything (roles included) from the 17 container. The dump holds every user's data: write it with mode 600
@@ -213,7 +220,7 @@ All variables go in `.env.production` (root of the repo). `.env.production.examp
 | `POSTGRES_PASSWORD` | Password of the owner role `lutrel` (migrations). |
 | `POSTGRES_APP_PASSWORD` | Password of `lutrel_app`, the server's data-only role (created by the migrate step). |
 | `REDIS_PASSWORD` | Redis `requirepass`. Redis holds live session keys. No quotes or backslashes. |
-| `OPAQUE_OPRF_SEED`, `OPAQUE_AKE_PRIVATE_KEY` | OPAQUE server secrets (`opaque-cf-bootstrap.ts`). Must stay stable. |
+| `OPAQUE_OPRF_SEED`, `OPAQUE_AKE_PRIVATE_KEY` | OPAQUE server secrets (`opaque-cf-bootstrap.ts`). Must stay stable. Back them up apart from the database (see [Backups](#backups)). |
 | `SERVER_DATA_KEY` | Key for email hashing, email at rest, TOTP secrets and backup codes. Must stay stable. |
 
 ### Optional

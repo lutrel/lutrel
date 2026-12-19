@@ -82,6 +82,7 @@ export const recoveryKeySchema = z.object({
   recoveryVerifier: canonicalBase64().length(44),
 });
 
+/** The account key under the Argon2id password KEK: made and kept on one device, never sent (ADR 0007). */
 export const passwordKeySchema = z.object({
   passwordKekParams: argonParamsSchema,
   passwordKekSalt: canonicalBase64().length(44),
@@ -90,9 +91,18 @@ export const passwordKeySchema = z.object({
   accountKeyEncryptionNonce: canonicalBase64().length(32),
 });
 
+/** The server's copy of the account key, under a KEK from OPAQUE's export key (ADR 0007). */
+export const serverKeyWrapSchema = z.object({
+  encryptedAccountKey: canonicalBase64().length(64),
+  accountKeyEncryptionNonce: canonicalBase64().length(32),
+  // Refuses a device's password wrap, in types and on the server: its other fields are the same.
+  passwordKekParams: z.never().optional(),
+});
+
+/** An account's key set on the server. */
 export const userKeySchema = z.object({
   ...recoveryKeySchema.shape,
-  ...passwordKeySchema.shape,
+  ...serverKeyWrapSchema.shape,
 });
 
 /** A vault key wrapped by the account key; the AAD binds it to vaultId + keyVersion. */
@@ -148,6 +158,7 @@ export const userPublicKeyInputSchema = z.object({ email: emailSchema });
 export type RecoveryWrapSchema = z.infer<typeof recoveryWrapSchema>;
 export type RecoveryKeySchema = z.infer<typeof recoveryKeySchema>;
 export type PasswordKeySchema = z.infer<typeof passwordKeySchema>;
+export type ServerKeyWrap = z.infer<typeof serverKeyWrapSchema>;
 export type UserKeySchema = z.infer<typeof userKeySchema>;
 export type VaultKeyWrap = z.infer<typeof vaultKeyWrapSchema>;
 export type VaultKeyLink = z.infer<typeof vaultKeyLinkSchema>;

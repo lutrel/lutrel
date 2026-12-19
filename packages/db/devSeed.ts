@@ -11,13 +11,14 @@ import {
   deriveOpaquePassword,
   encryptEmail,
   encryptRecordData,
-  generateUserKeys,
+  generateRecoveryKeys,
   genKey,
   hashEmail,
   OPAQUE_SERVER_IDENTITY,
   opaqueKsfInThread,
   unwrapVaultKey,
   wipe,
+  wrapAccountKeyForServer,
 } from "@repo/crypto";
 import {
   type DemoSeedRecord,
@@ -90,7 +91,11 @@ async function seed() {
 
   // The same code path as a client registration.
   const accountKey = genKey();
-  const { recoveryKey, ...userKeys } = await generateUserKeys(PASSWORD, accountKey);
+  const exportKey = Uint8Array.from(finished.export_key);
+  finished.export_key.fill(0);
+  const serverKeyWrap = await wrapAccountKeyForServer(exportKey, accountKey);
+  wipe(exportKey);
+  const { recoveryKey, ...recovery } = await generateRecoveryKeys(accountKey);
   const vaults = SEED_VAULTS.map((seedVault) => {
     const vault = createVault(accountKey, seedVault.meta);
     return { ...seedVault, vault, vaultKey: unwrapVaultKey(accountKey, vault) };
@@ -119,7 +124,7 @@ async function seed() {
   const { userId } = user;
   console.log(`User created: ${userId}`);
 
-  await db.insert(keysTable).values({ userId, ...userKeys });
+  await db.insert(keysTable).values({ userId, ...recovery, ...serverKeyWrap });
   await db.insert(userKeyPairsTable).values({ userId, ...userKeyPair });
   for (const { vault, kind } of vaults) {
     const { vaultId, encryptedMeta, metaEncryptionNonce, ...vaultKeyWrap } = vault;

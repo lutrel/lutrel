@@ -159,10 +159,10 @@ async function signIn(app: App) {
 function loginWithNewPassword(app: App) {
   return async (_trpc: unknown, session: LoginSessionFn): Promise<AccountLogin> => {
     await session("s-new", new Uint8Array(32).fill(2), salt());
-    const { userKeyPair, ...userPasswordKeys } = app.store.current()!.accountKeyMaterial!;
+    const { userKeyPair } = app.store.current()!.accountKeyMaterial!;
     return {
       userId: ALICE.userId,
-      userPasswordKeys,
+      accountKey: local.accountKey.slice(),
       recoveryKeys: local.recovery,
       vaultKeys: local.vaults,
       userKeyPair,

@@ -46,7 +46,7 @@ password change and recovery therefore replace both in one transaction, and no c
 
 | Flow | Server wrap | Device wrap |
 | --- | --- | --- |
-| Registration, linking a local vault | made from the registration's `export_key` | registration makes one; linking keeps the existing one |
+| Registration, linking a local vault | made from the registration's `export_key` | registration: made by the login that follows; linking keeps the existing one |
 | Login on a new device | opened with the login's `export_key` | made from the typed password |
 | Offline unlock | not used | opened with the password |
 | Reconnect (kept OPAQUE password) | opened and compared with the unlocked account key | unchanged |
@@ -55,11 +55,19 @@ password change and recovery therefore replace both in one transaction, and no c
 | Recovery through the server | remade from the new registration | made at the next login |
 | Recovery started offline | made when the reset reaches the server | remade on the device at once |
 
+> **Amended 2026-12-19** (implementation): registration makes no device wrap itself. It stores nothing on the device,
+> and the sign-in that follows it makes one like any login on a new device. Offline unlock therefore works after that
+> first sign-in, as it did before.
+
 - **A device wrap is replaced only by one this device made** from a typed password, after a login with that password
   opened the server wrap to the same account key. `verifyServerKeyring` still checks the vault keys and the keypair.
 - **Password changed elsewhere.** The old device wrap still opens offline with the old password, as today. The next
   online unlock with the new password replaces it. That also drops the quick unlocks, which the extension currently
   decides by seeing a new password wrap from the server.
+> **Amended 2026-12-19** (implementation): one more case replaces the device wrap. When a password change got no answer
+> from the server, the device keeps the wrap it made for it in memory, next to the OPAQUE password it belongs to. A
+> reconnect with exactly that OPAQUE password stores it, after the same check of the server wrap.
+
 - **Offline reset.** The pending recovery holds the old recovery key's proof and the new recovery wrap, but no server
   wrap. The client adds it when the reset is sent, while the vault is unlocked.
 - **Argon2 floor rekey** happens on the device only, and `user.rekeyPasswordKeys` is removed.

@@ -15,6 +15,7 @@ import { registrationResponse, serverKey } from "../opaque";
 import { router } from "../trpc";
 import { recordAccountEvent } from "../user/account-events";
 import { accountDisabledError, isUserDisabled } from "../user/disabled";
+import { replaceKeySet } from "../user/replace-key-set";
 import { recoveryAttempts, resetLoginThrottle, revokeUserSessions } from "../util/redis-utils";
 import { deleteDeviceCredentials } from "./device-credentials";
 
@@ -131,22 +132,17 @@ export const recoveryRouter = router({
           )
           .for("update");
 
-        // The key set changed since startRecovery (concurrent rekey/recovery):
+        // The key set changed since startRecovery (a concurrent change or recovery):
         // the client wrapped an account key the server no longer vouches for.
         if (active?.keySetId !== attempt.keySetId) return false;
         // Disabled since startRecovery.
         if (await isUserDisabled(userId, tx)) return "disabled";
 
-        const now = new Date();
-        await tx
-          .update(keysTable)
-          .set({ valid_to: now, updated_at: now })
-          .where(eq(keysTable.keySetId, active.keySetId));
-        await tx.insert(keysTable).values({ userId, ...userKeys, valid_from: now });
-        await tx
-          .update(usersTable)
-          .set({ registrationRecord, updated_at: now })
-          .where(and(eq(usersTable.userId, userId), isNull(usersTable.deleted_at)));
+        await replaceKeySet(
+          tx,
+          { userId, keySetId: active.keySetId },
+          { userKeys, registrationRecord },
+        );
         await deleteDeviceCredentials(userId, undefined, tx);
         return true;
       });

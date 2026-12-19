@@ -12,6 +12,7 @@ import {
   sealPendingRecovery,
   sealVaultKey,
   unwrapAccountKey,
+  unwrapServerAccountKey,
   unwrapUserPrivateKey,
   unwrapVaultKey,
   verifyHmac,
@@ -701,9 +702,11 @@ describe("OPAQUE password", () => {
     secretsStore.keepOpaquePassword(kept);
 
     expect(kept).toEqual(new Uint8Array([1, 2, 3]));
-    expect(secretsStore.keptPasswordKeys).toBe(passwordKeys);
+    expect(secretsStore.keptPasswordKeys(new Uint8Array([1, 2, 3]))).toBe(passwordKeys);
+    // Another password's login must not take this password's wrap.
+    expect(secretsStore.keptPasswordKeys(new Uint8Array([1, 2, 4]))).toBeUndefined();
     secretsStore.clearOpaquePassword();
-    expect(secretsStore.keptPasswordKeys).toBeUndefined();
+    expect(secretsStore.keptPasswordKeys(new Uint8Array([1, 2, 3]))).toBeUndefined();
   });
 
   it("lock() wipes it", () => {
@@ -852,6 +855,32 @@ describe("rewrapAccountKey", () => {
 
   it("throws when locked", () => {
     expect(() => secretsStore.rewrapAccountKey(genKey())).toThrow(/SessionLocked/);
+  });
+});
+
+describe("wrapAccountKeyForServer", () => {
+  it("wraps the in-memory account key under the export key, and keeps it unlocked", async () => {
+    const { accountKey } = unlockWithKeyring();
+    const exportKey = genKey();
+
+    const wrap = await secretsStore.wrapAccountKeyForServer(exportKey);
+
+    expect(await unwrapServerAccountKey(exportKey, wrap)).toEqual(accountKey);
+    expect(secretsStore.exportAccountKey()).toEqual(accountKey);
+  });
+
+  it("never wraps zeros when the vault locks meanwhile", async () => {
+    const accountKey = unlockWithKeyring().accountKey.slice();
+    const exportKey = genKey();
+
+    const wrapping = secretsStore.wrapAccountKeyForServer(exportKey);
+    secretsStore.lock();
+
+    expect(await unwrapServerAccountKey(exportKey, await wrapping)).toEqual(accountKey);
+  });
+
+  it("throws when locked", async () => {
+    await expect(secretsStore.wrapAccountKeyForServer(genKey())).rejects.toThrow(/SessionLocked/);
   });
 });
 

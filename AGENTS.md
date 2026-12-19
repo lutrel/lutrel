@@ -103,12 +103,14 @@ changing one of these flows:**
 
 Design decisions ("ADR 0001 Dn"): `docs/adr/0001-offline-first-local-vaults.md`; OPAQUE library choice:
 `docs/adr/0002-opaque-library.md`; post-quantum sharing seal (X-Wing):
-`docs/adr/0006-hybrid-post-quantum-sharing.md`. Sync cursor: `docs/architecture/sync-cursor.md`.
+`docs/adr/0006-hybrid-post-quantum-sharing.md`; server's account key wrap (`export_key`):
+`docs/adr/0007-export-key-server-wrap.md`. Sync cursor: `docs/architecture/sync-cursor.md`.
 
 ### Key Hierarchy
 
 ```
-password ──Argon2id──► passwordKEK ──wrap──► accountKey
+password ──OPAQUE (+ server's OPRF seed)──► export_key ──HKDF──► serverKEK ──wrap──► accountKey   (server only)
+password ──Argon2id──► passwordKEK ──wrap──► accountKey   (each device its own, never uploaded; ADR 0007)
 recoveryKey ──HKDF──► recoveryKEK ──wrap──► accountKey (backup)
 recoveryKey ──HKDF──► recoveryAuthKey ──SHA-256──► recoveryVerifier (server, recovery proof)
 accountKey ──wrap──► vaultKey[vaultId] ──encrypt──► records
@@ -162,6 +164,7 @@ Every record lives in one vault and is encrypted with that vault's key. Email is
   `wipe()` on key buffers when done.
 - Key sets are versioned (`valid_from`/`valid_to`, one active per user) — never `UPDATE` key material in place.
 - `OPAQUE_OPRF_SEED` / `OPAQUE_AKE_PRIVATE_KEY` are effectively the server's master keys — rotating them invalidates all
-  user registrations. Rotating `SERVER_DATA_KEY` breaks email lookup (email hash).
+  user registrations and loses the server's account key wraps. Rotating `SERVER_DATA_KEY` breaks email lookup (email
+  hash).
 - What a device copy exposes (local-only vaults, device loss, backups, exports): `docs/security/threat-model-inputs.md`.
   Keep it current when on-device storage or key caching changes.

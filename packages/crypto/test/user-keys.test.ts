@@ -1,74 +1,82 @@
 import { fromBase64 } from "@repo/util";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { encryptXChaCha } from "../src/encryption";
-import {
-  deriveRecoveryAuthKey,
-  getPasswordKekParams,
-  hashRecoveryAuthKey,
-  retrievePRK,
-  setPasswordKekParams,
-} from "../src/hash";
+import { deriveRecoveryAuthKey, hashRecoveryAuthKey, hkdf } from "../src/hash";
 import {
   createVault,
-  generateUserKeys,
+  generateRecoveryKeys,
   rotateVaultKey,
   unwrapAccountKey,
   unwrapAccountKeyWithRecoveryKey,
   unwrapPreviousVaultKey,
+  unwrapServerAccountKey,
   unwrapVaultKey,
   wrapAccountKey,
+  wrapAccountKeyForServer,
   wrapPreviousVaultKey,
   wrapVaultKey,
 } from "../src/user-keys";
 import { genKey } from "../src/util/secrets-utils";
 import { decryptVaultMeta } from "../src/vault-data";
 
-const FAST_PARAMS = { t: 1, m: 8, p: 1 };
-const PASSWORD = "correct horse battery staple";
 const VAULT_ID = "0199a3c4-5b6d-7e8f-9a0b-1c2d3e4f5a6b";
 
-describe("generateUserKeys", () => {
-  const previous = getPasswordKekParams();
-  beforeAll(() => setPasswordKekParams(FAST_PARAMS));
-  afterAll(() => setPasswordKekParams(previous));
-
-  async function unwrapWithPassword(keys: Awaited<ReturnType<typeof generateUserKeys>>) {
-    const kek = await retrievePRK(
-      PASSWORD,
-      fromBase64(keys.passwordKekSalt),
-      keys.passwordKekParams,
-    );
-    return unwrapAccountKey(kek, keys.encryptedAccountKey, keys.accountKeyEncryptionNonce);
-  }
-
-  it("wraps the given account key under the password and the recovery key, without wiping it", async () => {
+describe("generateRecoveryKeys", () => {
+  it("wraps the given account key under a new recovery key, without wiping it", async () => {
     const accountKey = genKey();
     const copy = accountKey.slice();
 
-    const keys = await generateUserKeys(PASSWORD, accountKey);
+    const keys = await generateRecoveryKeys(accountKey);
 
     expect(accountKey).toEqual(copy);
-    expect(await unwrapWithPassword(keys)).toEqual(copy);
     expect(await unwrapAccountKeyWithRecoveryKey(keys.recoveryKey, keys)).toEqual(copy);
   });
 
   it("stores the hash of the recovery auth key as verifier", async () => {
-    const keys = await generateUserKeys(PASSWORD, genKey());
+    const keys = await generateRecoveryKeys(genKey());
     const authKey = await deriveRecoveryAuthKey(keys.recoveryKey);
     expect(fromBase64(keys.recoveryVerifier)).toEqual(await hashRecoveryAuthKey(authKey));
   });
 
   it("issues a fresh recovery key every time", async () => {
     const accountKey = genKey();
-    const a = await generateUserKeys(PASSWORD, accountKey);
-    const b = await generateUserKeys(PASSWORD, accountKey);
+    const a = await generateRecoveryKeys(accountKey);
+    const b = await generateRecoveryKeys(accountKey);
     expect(a.recoveryKey).not.toEqual(b.recoveryKey);
     expect(a.recoveryVerifier).not.toEqual(b.recoveryVerifier);
   });
 
   it("throws on a wrong recovery key", async () => {
-    const keys = await generateUserKeys(PASSWORD, genKey());
+    const keys = await generateRecoveryKeys(genKey());
     await expect(unwrapAccountKeyWithRecoveryKey(genKey(), keys)).rejects.toThrow();
+  });
+});
+
+describe("server wrap of the account key", () => {
+  it("opens with the same export key only, and wipes neither input", async () => {
+    const exportKey = genKey();
+    const accountKey = genKey();
+    const copies = [exportKey.slice(), accountKey.slice()];
+
+    const wrap = await wrapAccountKeyForServer(exportKey, accountKey);
+
+    expect([exportKey, accountKey]).toEqual(copies);
+    expect(await unwrapServerAccountKey(exportKey, wrap)).toEqual(accountKey);
+    await expect(unwrapServerAccountKey(genKey(), wrap)).rejects.toThrow();
+  });
+
+  it("can't pass for a device's wrap, nor a device's for it (separate purpose)", async () => {
+    const exportKey = genKey();
+    const serverKek = await hkdf(exportKey, "serverAccountKey");
+    const wrap = await wrapAccountKeyForServer(exportKey, genKey());
+    expect(() =>
+      unwrapAccountKey(serverKek, wrap.encryptedAccountKey, wrap.accountKeyEncryptionNonce),
+    ).toThrow();
+
+    const [encryptedAccountKey, accountKeyEncryptionNonce] = wrapAccountKey(serverKek, genKey());
+    await expect(
+      unwrapServerAccountKey(exportKey, { encryptedAccountKey, accountKeyEncryptionNonce }),
+    ).rejects.toThrow();
   });
 });
 

@@ -4,10 +4,12 @@ import {
   genKey,
   openPendingRecovery,
   unwrapVaultKey,
+  wrapAccountKeyForServer,
 } from "@repo/crypto";
 import { db, keysTable, vaultMembersTable } from "@repo/db";
 import { toBase64 } from "@repo/util";
 import { beforeEach, describe, expect, it } from "vitest";
+import { wrapGivenAccountKeyForPassword } from "../../../../packages/client/src/account/rekey-password-keys";
 import {
   finishPendingRecovery,
   parsePendingRecovery,
@@ -23,12 +25,14 @@ import { clientStartRegistration } from "../setup/opaque-client";
 import { buildTestContext } from "../setup/test-context";
 import { buildUserKeys } from "../setup/user-keys";
 import {
-  accountKeyViaPassword,
+  accountKeyViaLogin,
+  activeKeySet,
   callSigned,
   createCaller,
   loginAndGetAuthKey,
   memberWrap,
   register,
+  replaceActiveKeySet,
 } from "./_helpers";
 
 const email = "alice@example.com";
@@ -60,7 +64,7 @@ function recoveryClient(captured: CapturedCall[] = []): RecoveryTRPCClient {
 }
 
 /** Drive startRecovery by hand (for tests that need to interleave other calls). */
-async function startRecoveryManually(recoveryKey: Uint8Array) {
+async function startRecoveryManually(recoveryKey: Uint8Array, accountKey?: Uint8Array) {
   const caller = createCaller(buildTestContext(undefined));
   const started = await clientStartRegistration(newPassword, email);
   const { attemptId, registrationResponse } = await caller.recovery.startRecovery({
@@ -68,8 +72,8 @@ async function startRecoveryManually(recoveryKey: Uint8Array) {
     recoveryAuthKey: toBase64(await deriveRecoveryAuthKey(recoveryKey)),
     registrationRequest: started.registrationRequest,
   });
-  const { registrationRecord } = await started.finish(registrationResponse);
-  const { recoveryKey: _new, ...userKeys } = await buildUserKeys(newPassword);
+  const { registrationRecord, exportKey } = await started.finish(registrationResponse);
+  const { recoveryKey: _new, ...userKeys } = await buildUserKeys(exportKey, accountKey);
   return { caller, finishInput: { email, attemptId, registrationRecord, userKeys } };
 }
 
@@ -82,7 +86,7 @@ describe("account recovery (real Postgres + Redis)", () => {
   it("resets the password, keeps the account and vault keys and revokes existing sessions", async () => {
     const { recoveryKey } = await register(email, password);
     const oldSession = await loginAndGetAuthKey(email, password);
-    const accountKeyBefore = await accountKeyViaPassword(password);
+    const accountKeyBefore = await accountKeyViaLogin(email, password);
     const [personalVault] = await db.select().from(vaultMembersTable);
     if (!personalVault) throw new Error("no personal vault");
 
@@ -96,7 +100,7 @@ describe("account recovery (real Postgres + Redis)", () => {
 
     // Same account key under the new password, and the vault key wraps are
     // untouched — existing records stay readable.
-    const accountKeyAfter = await accountKeyViaPassword(newPassword);
+    const accountKeyAfter = await accountKeyViaLogin(email, newPassword);
     expect(accountKeyAfter).toEqual(accountKeyBefore);
     expect(await db.select().from(vaultMembersTable)).toEqual([personalVault]);
     expect(unwrapVaultKey(accountKeyAfter, memberWrap(personalVault))).toHaveLength(32);
@@ -126,8 +130,9 @@ describe("account recovery (real Postgres + Redis)", () => {
     const login = await loginAndGetAuthKey(email, password);
 
     // Offline: the device resets with the wrap its last login cached.
+    const passwordWrap = await wrapGivenAccountKeyForPassword(password, accountKey);
     const onDevice = await recoverLinkedVault(
-      { ...login.userPasswordKeys, userKeyPair: login.userKeyPair },
+      { ...passwordWrap, userKeyPair: login.userKeyPair },
       login.recoveryKeys,
       login.vaultKeys,
       null,
@@ -139,11 +144,21 @@ describe("account recovery (real Postgres + Redis)", () => {
 
     const pending = parsePendingRecovery(openPendingRecovery(accountKey, onDevice.pending));
     const opaquePassword = await deriveOpaquePassword(newPassword, email);
-    await finishPendingRecovery(recoveryClient(), email, opaquePassword, pending);
+    const wrapForServer = (exportKey: Uint8Array) => wrapAccountKeyForServer(exportKey, accountKey);
+    const sent: CapturedCall[] = [];
+    await finishPendingRecovery(
+      recoveryClient(sent),
+      email,
+      opaquePassword,
+      pending,
+      wrapForServer,
+    );
+    expect(JSON.stringify(sent)).not.toContain("passwordKek");
 
     await expect(loginAndGetAuthKey(email, password)).rejects.toThrow();
     const after = await loginAndGetAuthKey(email, newPassword);
-    expect(await accountKeyViaPassword(newPassword)).toEqual(accountKey);
+    // A second device opens the same account key with the new password.
+    expect(await accountKeyViaLogin(email, newPassword)).toEqual(accountKey);
     // The recovery key shown on the device is the account's now.
     expect(after.recoveryKeys).toEqual(onDevice.recoveryWrap);
     const sessionBefore = await callSigned(
@@ -158,7 +173,13 @@ describe("account recovery (real Postgres + Redis)", () => {
     // A second try (the answer got lost) is refused: the old key's proof is spent.
     const captured: CapturedCall[] = [];
     await expect(
-      finishPendingRecovery(recoveryClient(captured), email, opaquePassword, pending),
+      finishPendingRecovery(
+        recoveryClient(captured),
+        email,
+        opaquePassword,
+        pending,
+        wrapForServer,
+      ),
     ).rejects.toThrow();
     expect(captured.map((c) => c.path)).toEqual(["recovery.startRecovery"]);
   });
@@ -269,26 +290,9 @@ describe("account recovery (real Postgres + Redis)", () => {
 
   it("refuses to finish when the key set changed after startRecovery", async () => {
     const { recoveryKey } = await register(email, password);
-    const { sessionId, authKey } = await loginAndGetAuthKey(email, password);
     const { caller, finishInput } = await startRecoveryManually(recoveryKey);
 
-    // Concurrent Argon2 rekey from a logged-in device closes the key set.
-    const { passwordKekParams, passwordKekSalt, encryptedAccountKey, accountKeyEncryptionNonce } =
-      await buildUserKeys(password);
-    const rekeyInput = {
-      passwordKekParams,
-      passwordKekSalt,
-      encryptedAccountKey,
-      accountKeyEncryptionNonce,
-    };
-    const cc = await callSigned(
-      sessionId,
-      authKey,
-      "mutation",
-      "user.rekeyPasswordKeys",
-      rekeyInput,
-    );
-    await cc.user.rekeyPasswordKeys(rekeyInput);
+    await replaceActiveKeySet();
 
     await expect(caller.recovery.finishRecovery(finishInput)).rejects.toMatchObject({
       code: "UNAUTHORIZED",
@@ -296,5 +300,22 @@ describe("account recovery (real Postgres + Redis)", () => {
     // Nothing swapped: the old password still logs in.
     await expect(loginAndGetAuthKey(email, password)).resolves.toBeDefined();
     expect(await db.select().from(keysTable)).toHaveLength(2);
+  });
+
+  it("a recovery that fails leaves the old record and wrap working together", async () => {
+    const { recoveryKey, accountKey } = await register(email, password);
+    const before = await activeKeySet();
+    const bob = await register("bob@example.com", password);
+    const { caller, finishInput } = await startRecoveryManually(recoveryKey, accountKey);
+    const [bobs] = (await db.select().from(keysTable)).filter((k) => k.userId !== before.userId);
+    if (!bobs) throw new Error("no second key set");
+
+    // A wrap that's already stored breaks the insert, inside the transaction.
+    const { encryptedAccountKey, accountKeyEncryptionNonce } = bobs;
+    const userKeys = { ...finishInput.userKeys, encryptedAccountKey, accountKeyEncryptionNonce };
+    await expect(caller.recovery.finishRecovery({ ...finishInput, userKeys })).rejects.toThrow();
+
+    expect(await accountKeyViaLogin(email, password)).toEqual(accountKey);
+    expect(await accountKeyViaLogin("bob@example.com", password)).toEqual(bob.accountKey);
   });
 });

@@ -1,17 +1,19 @@
+import { sameAccountKey, wipe, wrapAccountKeyForServer } from "@repo/crypto";
 import {
   type AccountKeyMaterial,
   isCompleteKeyChain,
   type MemberVault,
   type RecoveryKeySchema,
-  type VaultUnlockInfo,
 } from "@repo/schema";
 import type { AppRouter } from "@repo/types";
 import type { TRPCClient } from "@trpc/client";
 import {
+  type AccountLogin,
   type LoginSessionFn,
   LoginThrottledError,
   loginUser,
   OpaqueLoginFailedError,
+  type PasswordLogin,
 } from "../login";
 import {
   RegistrationFinishFailedError,
@@ -51,22 +53,26 @@ export class LinkAccountMismatchError extends Error {
 
 /** A linked account's first login: what it returned, and the session to attach once checked. */
 export type LinkedAccount = {
-  info: VaultUnlockInfo;
+  info: Omit<AccountLogin, "accountKey">;
   session: Parameters<LoginSessionFn>;
 };
 
+/** What linking uploads besides the server's wrap of the account key, which the registration makes. */
+export type LocalVaultKeyring = Omit<RegistrationKeyring, "userKeys"> & {
+  recovery: RecoveryKeySchema;
+};
+
 /**
- * A local vault's keyring as `finishRegistration` takes it (ADR 0001 D9): the
- * stored password wrap, the recovery wrap + verifier made at creation (so the
- * user's recovery key stays valid), the keypair and every vault with its
- * wrapped key. Nothing is generated or re-encrypted.
+ * A local vault's keyring for `registerLocalVault` (ADR 0001 D9): the recovery
+ * wrap + verifier made at creation (so the user's recovery key stays valid),
+ * the keypair and every vault with its wrapped key, as they are. The password
+ * wrap stays on the device (ADR 0007).
  */
 export function localVaultKeyring(
-  material: AccountKeyMaterial,
+  { userKeyPair }: Pick<AccountKeyMaterial, "userKeyPair">,
   recovery: RecoveryKeySchema,
   vaults: readonly MemberVault[],
-): RegistrationKeyring {
-  const { userKeyPair, ...passwordWrap } = material;
+): LocalVaultKeyring {
   // A rotated vault goes up as it is: its records' key versions need every earlier key.
   const toInput = ({ kind: _kind, role: _role, ...vault }: MemberVault) => {
     if (!isCompleteKeyChain(vault.keyVersion, vault.previousKeys)) throw new LinkUnavailableError();
@@ -77,11 +83,19 @@ export function localVaultKeyring(
   if (!personal || userKeyPair.keyVersion !== 1) throw new LinkUnavailableError();
   const others = vaults.filter((v) => v !== personal);
   return {
-    userKeys: { ...passwordWrap, ...recovery },
+    recovery,
     personalVault: toInput(personal),
     userKeyPair: { ...userKeyPair, keyVersion: 1 },
     vaults: others.length > 0 ? others.map(toInput) : undefined,
   };
+}
+
+/** Whether the server's wrap opened to `accountKey`; wipes what it opened to. */
+function takeSameKey(serverAccountKey: Uint8Array | null, accountKey: Uint8Array): boolean {
+  if (!serverAccountKey) return false;
+  const same = sameAccountKey(serverAccountKey, accountKey);
+  wipe(serverAccountKey);
+  return same;
 }
 
 /**
@@ -93,7 +107,9 @@ export function localVaultKeyring(
  * Safe to repeat after an interruption: the server keeps an account that
  * exists already (registering again changes nothing, and an invite is spent
  * by then), so the login decides. It must open an account holding this
- * vault's keypair; anything else is another account's.
+ * vault's keypair and account key; anything else is another account's.
+ *
+ * `accountKey`: the vault's, for the server's wrap. It is not wiped.
  *
  * Throws `RegistrationStartFailedError` / `RegistrationFinishFailedError`
  * (registration failed and there is no account to log in to),
@@ -104,12 +120,22 @@ export async function registerLocalVault(
   trpc: LinkTRPCClient,
   email: string,
   password: string,
-  keyring: RegistrationKeyring,
+  { recovery, ...keyring }: LocalVaultKeyring,
+  accountKey: Uint8Array,
   invite?: string,
 ): Promise<LinkedAccount> {
   let registerFailed: Error | undefined;
   try {
-    await registerAccount(trpc, email, password, () => keyring, invite);
+    await registerAccount(
+      trpc,
+      email,
+      password,
+      async (exportKey) => ({
+        ...keyring,
+        userKeys: { ...recovery, ...(await wrapAccountKeyForServer(exportKey, accountKey)) },
+      }),
+      invite,
+    );
   } catch (e) {
     if (!(e instanceof RegistrationStartFailedError || e instanceof RegistrationFinishFailedError))
       throw e;
@@ -117,9 +143,9 @@ export async function registerLocalVault(
   }
 
   let session: LinkedAccount["session"] | undefined;
-  let info: VaultUnlockInfo;
+  let login: PasswordLogin;
   try {
-    info = await loginUser(
+    login = await loginUser(
       trpc,
       async (...params) => {
         session = params;
@@ -134,10 +160,12 @@ export async function registerLocalVault(
     if (e instanceof OpaqueLoginFailedError) throw new LinkRejectedError();
     throw e;
   }
+  const { accountKey: serverAccountKey, ...info } = login;
+  const sameKey = takeSameKey(serverAccountKey, accountKey);
   if (!session) throw new LinkRejectedError();
 
   // The email was taken by an account with the same password: never this vault's.
-  if (info.userKeyPair.publicKey !== keyring.userKeyPair.publicKey)
+  if (!sameKey || info.userKeyPair.publicKey !== keyring.userKeyPair.publicKey)
     throw new LinkAccountMismatchError(session);
 
   return { info, session };

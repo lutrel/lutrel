@@ -181,9 +181,8 @@ function isWeaker(a: ArgonOpts, b: ArgonOpts): boolean {
 }
 
 /**
- * Whether a stored wrap should be redone with this device's params. Only below
- * the floor, and only as an upgrade: the wrap is shared by every device of an
- * account, so rekeying to each device's own choice would make them take turns.
+ * Whether a device's stored wrap should be redone with its params: only below
+ * the floor, and only as an upgrade.
  */
 export function needsPasswordKekRekey(stored: ArgonOpts): boolean {
   return isWeaker(stored, PASSWORD_KEK_FLOOR) && isWeaker(stored, activePasswordKekParams);

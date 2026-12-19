@@ -4,17 +4,17 @@ The key hierarchy diagram is in the root `AGENTS.md`.
 
 ## Password KEK params and Argon2
 
-Password KEK params (`@repo/crypto` `hash.ts`): each wrap stores its Argon2id params. A new wrap (register, local vault,
-password change, recovery, export) takes this device's set from `PASSWORD_KEK_PARAM_SETS` (strongest that fits
+Password KEK params (`@repo/crypto` `hash.ts`): each wrap stores its Argon2id params. A new wrap (login on a new device,
+local vault, password change, recovery, export) takes this device's set from `PASSWORD_KEK_PARAM_SETS` (strongest that fits
 `PASSWORD_KEK_BUDGET_MS`, measured once per run by `devicePasswordKekParams`, never below the 64 MiB floor). Unlock rekeys
-only a wrap below the floor (`needsPasswordKekRekey`): the wrap is shared by every device, equal-params rekeying would ping-pong.
+only a wrap below the floor (`needsPasswordKekRekey`): each device has its own wrap, never uploaded (ADR 0007).
 Tests pin params with `setPasswordKekParams` (skips calibration).
-Every stored or received set of params (server login answer, the device's cached account key, an export file's `kdf`) is
+Every stored or received set of params (the device's password wrap, an export file's `kdf`) is
 checked against `argonParamsSchema` (`@repo/schema`); tests that derive with t:1 m:8 relax it with `relaxArgonBounds`
 (`@repo/schema/testing/relax-argon-bounds`, called by the server, client and web test setup).
 Argon2id itself (`util/argon2-impl.ts`): web / Node run hash-wasm (WASM inlined in the bundle, needs
 `'wasm-unsafe-eval'`), falling back to @noble per thread once the WASM fails; mobile `react-native-argon2`. Web derives in the
-worker (`argon2WorkerService`; `generateUserKeys` takes it as `derive`), in-thread where there's no `Worker` (Node).
+worker (`argon2WorkerService`; `genPasswordKek` takes it as `derive`), in-thread where there's no `Worker` (Node).
 The web worker services (Argon2, strength, decrypt) share `util/worker-client.ts` (`WorkerClient`: lazy worker, replies
 by id, a load error fails every waiting call and reaches its `onFailure` hook even with none waiting; events from a
 replaced worker are ignored;
@@ -54,10 +54,12 @@ base64 text (what the server derives from) from a wiped buffer, never a string.
 ## Wraps
 
 Wraps are XChaCha20-Poly1305 with AAD (`packages/crypto/src/user-keys.ts`, `user-key-pair.ts`): the
-account key's is purpose-only (`lutrel/account-key/v1`, same wrap on every device), a vault key's binds
+account key's is purpose-only (`lutrel/account-key/v1`), the server's copy of it has its own
+(`lutrel/server-account-key/v1`, also the HKDF info of its KEK from OPAQUE's `export_key`:
+`wrapAccountKeyForServer`, ADR 0007), so neither opens as the other. A vault key's binds
 `vaultId` + `keyVersion`, the private key's its `keyVersion` (`lutrel/user-private-key/v2`;
 `unwrapUserPrivateKey` also checks both halves against the public key). Password change / rekey / recovery
-rewrap only the account key; the keypair is created once and `generateUserKeys` never touches it. A public key
+rewrap only the account key; the keypair is created once (`createKeyring`) and stays. A public key
 is verified out of band by its `publicKeyFingerprint` (30 digits, over both halves).
 
 ## Passkey keys (ML-DSA-44)

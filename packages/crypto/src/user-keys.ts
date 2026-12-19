@@ -4,34 +4,30 @@ import type {
   RecoveryKeySchema,
   RecoveryWrapSchema,
   SealedPendingRecovery,
-  UserKeySchema,
+  ServerKeyWrap,
   VaultKeyLink,
   VaultKeyWrap,
   VaultMeta,
 } from "@repo/schema";
 import { fromBase64, fromString, toBase64 } from "@repo/util";
 import { decryptXChaChaWithAAD, encryptXChaChaWithAAD } from "./encryption";
-import {
-  type DeriveArgon2,
-  deriveRecoveryAuthKey,
-  genPasswordKek,
-  hashRecoveryAuthKey,
-  hkdf,
-} from "./hash";
-import type { ArgonOpts } from "./util/argon2-impl";
+import { deriveRecoveryAuthKey, hashRecoveryAuthKey, hkdf } from "./hash";
+import { hkdfInfo } from "./util/constants";
 import { genKey, genSalt, wipe } from "./util/secrets-utils";
 import { encryptVaultMeta } from "./vault-data";
 
 /*
- * Key hierarchy (ADR 0001 D3):
+ * Key hierarchy (ADR 0001 D3, ADR 0007):
  *
- *   passwordKEK ─┬─wrap─► accountKey ──wrap─► vaultKey[vaultId] ──► records
- *   recoveryKEK ─┘                            │
- *                                    wrap─► previous vaultKey ──► older records
+ *   passwordKEK (device) ─┐
+ *   serverKEK (server) ───┼─wrap─► accountKey ──wrap─► vaultKey[vaultId] ──► records
+ *   recoveryKEK ──────────┘                            │
+ *                                             wrap─► previous vaultKey ──► older records
  *
  * Wraps carry AEAD associated data so a ciphertext only opens in its own slot.
- * The account key's AAD is purpose-only: the same wrap is used on every device,
- * and a wrap belonging to another user already fails on the wrong KEK. Vault
+ * The account key's AAD is purpose-only: a wrap belonging to another user already
+ * fails on the wrong KEK. The server's copy has its own, so neither it nor a
+ * device's wrap can be taken for the other. Vault
  * keys are bound to their vault and key version, so the server can't hand back
  * one of the user's vault keys in place of another.
  */
@@ -67,6 +63,42 @@ export function unwrapAccountKey(
   nonce: string,
 ): Uint8Array {
   return decryptXChaChaWithAAD(kek, encryptedAccountKey, nonce, ACCOUNT_KEY_AAD);
+}
+
+/** The server's wrap of the account key, under a KEK from OPAQUE's export key (ADR 0007). Wipes neither input. */
+export async function wrapAccountKeyForServer(
+  exportKey: Uint8Array,
+  accountKey: Uint8Array,
+): Promise<ServerKeyWrap> {
+  const serverKek = await hkdf(exportKey, "serverAccountKey");
+  try {
+    const [encryptedAccountKey, accountKeyEncryptionNonce] = encryptXChaChaWithAAD(
+      serverKek,
+      accountKey,
+      hkdfInfo.serverAccountKey,
+    );
+    return { encryptedAccountKey, accountKeyEncryptionNonce };
+  } finally {
+    wipe(serverKek);
+  }
+}
+
+/** Throws when the export key isn't the one of the registration the wrap was made with. */
+export async function unwrapServerAccountKey(
+  exportKey: Uint8Array,
+  wrap: ServerKeyWrap,
+): Promise<Uint8Array> {
+  const serverKek = await hkdf(exportKey, "serverAccountKey");
+  try {
+    return decryptXChaChaWithAAD(
+      serverKek,
+      wrap.encryptedAccountKey,
+      wrap.accountKeyEncryptionNonce,
+      hkdfInfo.serverAccountKey,
+    );
+  } finally {
+    wipe(serverKek);
+  }
 }
 
 export function wrapVaultKey(
@@ -207,45 +239,6 @@ export async function generateRecoveryKeys(
     recoveryVerifier,
     encryptedAccountKeyRecovery,
     accountKeyEncryptionNonceRecovery,
-  };
-}
-
-/**
- * Build a complete key set for an account: the account key wrapped once under
- * the Argon2id password KEK and once under a fresh recovery key, plus the
- * server-side recovery verifier.
- *
- * @param password master password
- * @param accountKey the account key to wrap. Registration passes a new one
- *   (`genKey()`), recovery the unwrapped existing one. It is not wiped.
- * @param params the device's Argon2 set (default: the active one)
- * @param derive the Argon2id to run (default: in this thread)
- *
- * @returns the key set for the server and the new recoveryKey (show to the
- *   user once, never send to the server; the caller wipes it)
- */
-export async function generateUserKeys(
-  password: string,
-  accountKey: Uint8Array,
-  params?: ArgonOpts,
-  derive?: DeriveArgon2,
-): Promise<UserKeySchema & { recoveryKey: Uint8Array }> {
-  const { passwordKek, passwordKekParams, passwordKekSaltData } = await genPasswordKek(
-    password,
-    params,
-    derive,
-  );
-  const [encryptedAccountKey, accountKeyEncryptionNonce] = wrapAccountKey(passwordKek, accountKey);
-  const passwordKekSalt = toBase64(passwordKekSaltData);
-  wipe(passwordKek);
-  wipe(passwordKekSaltData);
-
-  return {
-    ...(await generateRecoveryKeys(accountKey)),
-    passwordKekParams,
-    passwordKekSalt,
-    encryptedAccountKey,
-    accountKeyEncryptionNonce,
   };
 }
 

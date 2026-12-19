@@ -8,7 +8,6 @@ const TITLES: Record<AccountEventType, string> = {
   login_failed: "Sign-in failed: wrong password",
   second_factor_failed: "Sign-in failed: wrong two-factor code",
   password_changed: "Password changed",
-  password_keys_updated: "Password key settings updated",
   account_recovered: "Password reset with the recovery key",
   email_verified: "Email address verified",
   two_factor_enabled: "Two-factor authentication turned on",

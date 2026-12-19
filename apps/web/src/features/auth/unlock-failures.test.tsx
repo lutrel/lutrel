@@ -20,6 +20,7 @@ import {
 import { SecondFactorPromptProvider } from "@repo/client/src/providers/SecondFactorPromptProvider";
 import { openVault } from "@repo/client/src/providers/SessionProvider";
 import { finishPendingRecovery, RecoveryFailedError } from "@repo/client/src/recover";
+import { unwrapAccountKeyWithPassword } from "@repo/client/src/util/derive-password-kek";
 import {
   createUserKeyPair,
   createVault,
@@ -465,7 +466,6 @@ describe("biometricUnlock", () => {
       return {
         email: "alice@example.com",
         userId: ALICE.userId,
-        userPasswordKeys: passwordKeys,
         recoveryKeys: recoveryWrap,
         vaultKeys: wraps,
         userKeyPair,
@@ -540,11 +540,11 @@ describe("useEnrollBiometric", () => {
 
   async function unlocked({ online }: { online: boolean }) {
     const { accountKey, wraps, userKeyPair } = keyring();
-    session.unlockWithAccountKey("linked", accountKey, wraps, userKeyPair);
+    session.unlockWithAccountKey("linked", accountKey.slice(), wraps, userKeyPair);
     store.vault.getVaults.mockResolvedValue(wraps);
     store.accountKeyMaterial = { ...passwordKeys, userKeyPair };
     if (online) await session.attachServer("sid", new Uint8Array(32).fill(5), new Uint8Array(32));
-    return { wraps, userKeyPair };
+    return { accountKey, wraps, userKeyPair };
   }
 
   async function enroll() {
@@ -580,7 +580,7 @@ describe("useEnrollBiometric", () => {
       material: MATERIAL,
       devicePublicKey: PUBLIC_KEY,
     });
-    const { wraps, userKeyPair } = await unlocked({ online: false });
+    const { accountKey, wraps, userKeyPair } = await unlocked({ online: false });
     secretsStore.keepOpaquePassword(genKey());
     vi.mocked(loginUserCore).mockImplementation(async (_trpc, attach) => {
       await attach("live-session", new Uint8Array(32).fill(5), new Uint8Array(32));
@@ -588,7 +588,7 @@ describe("useEnrollBiometric", () => {
         email: "alice@example.com",
         userId: ALICE.userId,
         password: "pw",
-        userPasswordKeys: passwordKeys,
+        accountKey: accountKey.slice(),
         recoveryKeys: recoveryWrap,
         vaultKeys: wraps,
         userKeyPair,
@@ -633,24 +633,32 @@ describe("useConnectServer", () => {
   /** An unlocked linked vault and a server login that hands out `userId`'s keys. */
   function unlockedVault({ userId = "user-alice" }: { userId?: string } = {}) {
     const { accountKey, wraps, userKeyPair } = keyring();
-    const sealWith = accountKey.slice();
-    secretsStore.unlockWithAccountKey(accountKey);
+    secretsStore.unlockWithAccountKey(accountKey.slice());
     secretsStore.loadVaultKeys(wraps);
     store.vault.getVaults.mockResolvedValue(wraps);
-    store.accountKeyMaterial = { ...passwordKeys, userKeyPair };
+    // The typed password opens the stored wrap: the mocked Argon2 hands out its KEK.
+    const kek = genKey();
+    derive.mockImplementation(async () => kek.slice());
+    const [encryptedAccountKey, accountKeyEncryptionNonce] = wrapAccountKey(kek, accountKey);
+    store.accountKeyMaterial = {
+      ...passwordKeys,
+      encryptedAccountKey,
+      accountKeyEncryptionNonce,
+      userKeyPair,
+    };
     vi.mocked(loginUserCore).mockImplementation(async (_trpc, attach) => {
       await attach("live-session", new Uint8Array(32).fill(5), new Uint8Array(32));
       return {
         email: "alice@example.com",
         userId,
         password: "pw",
-        userPasswordKeys: passwordKeys,
+        accountKey: accountKey.slice(),
         recoveryKeys: recoveryWrap,
         vaultKeys: wraps,
         userKeyPair,
       };
     });
-    return { accountKey: sealWith };
+    return { accountKey };
   }
 
   function renderConnect() {
@@ -688,7 +696,7 @@ describe("useConnectServer", () => {
         email: "alice@example.com",
         userId: ALICE.userId,
         password: "pw",
-        userPasswordKeys: passwordKeys,
+        accountKey: foreign.accountKey,
         recoveryKeys: recoveryWrap,
         vaultKeys: foreign.wraps,
         userKeyPair: foreign.userKeyPair,
@@ -698,65 +706,6 @@ describe("useConnectServer", () => {
     expect(await connectOnce()).toBe("rejected");
     expect(store.saveAccount).not.toHaveBeenCalled();
     expect(session.attachServer).not.toHaveBeenCalled();
-  });
-
-  describe("a password wrap that changed on the server", () => {
-    function changedWrap(accountKey: Uint8Array) {
-      const kek = genKey();
-      derive.mockImplementation(async () => kek.slice());
-      const [encryptedAccountKey, accountKeyEncryptionNonce] = wrapAccountKey(kek, accountKey);
-      const changed = { ...passwordKeys, encryptedAccountKey, accountKeyEncryptionNonce };
-      const login = vi.mocked(loginUserCore).getMockImplementation()!;
-      vi.mocked(loginUserCore).mockImplementation(async (...args) => ({
-        ...(await login(...args)),
-        userPasswordKeys: changed,
-      }));
-      return changed;
-    }
-
-    it("is taken when it opens with the typed password to this vault's account key", async () => {
-      const { accountKey } = unlockedVault();
-      const changed = changedWrap(accountKey);
-
-      expect(await connectOnce()).toBe("online");
-      expect(store.saveAccount.mock.calls[0]?.[1]).toMatchObject(changed);
-    });
-
-    it("is refused when it opens to another account key", async () => {
-      unlockedVault();
-      changedWrap(genKey());
-
-      expect(await connectOnce()).toBe("rejected");
-      expect(store.saveAccount).not.toHaveBeenCalled();
-    });
-
-    it("is taken without the typed password when it is the one this device made", async () => {
-      const { accountKey } = unlockedVault();
-      const changed = changedWrap(accountKey);
-      const opaquePassword = genKey();
-      secretsStore.keepOpaquePassword(opaquePassword.slice(), changed);
-      const result = renderConnect();
-      let outcome: ConnectResult | undefined;
-      await act(async () => {
-        outcome = await result.current.connect(opaquePassword);
-      });
-
-      expect(outcome).toBe("online");
-      expect(store.saveAccount.mock.calls[0]?.[1]).toMatchObject(changed);
-    });
-
-    it("leaves the stored one in place without the typed password", async () => {
-      const { accountKey } = unlockedVault();
-      changedWrap(accountKey);
-      const result = renderConnect();
-      let outcome: ConnectResult | undefined;
-      await act(async () => {
-        outcome = await result.current.connect(genKey());
-      });
-
-      expect(outcome).toBe("online");
-      expect(store.saveAccount.mock.calls[0]?.[1]).toMatchObject(passwordKeys);
-    });
   });
 
   it("runs one OPAQUE login when the unlock and the auto-reconnect both connect", async () => {
@@ -883,11 +832,7 @@ describe("useConnectServer", () => {
   describe("with a password reset made offline", () => {
     const pending: PendingRecovery = {
       recoveryAuthKey: B64_32,
-      userKeys: {
-        ...passwordKeys,
-        passwordKekSalt: B64_32,
-        encryptedAccountKey: toBase64(new Uint8Array(48)),
-        accountKeyEncryptionNonce: toBase64(new Uint8Array(24)),
+      recoveryKeys: {
         recoveryKekSalt: B64_32,
         recoveryVerifier: B64_32,
         encryptedAccountKeyRecovery: toBase64(new Uint8Array(48)),
@@ -912,6 +857,7 @@ describe("useConnectServer", () => {
         ALICE.email,
         expect.any(Uint8Array),
         pending,
+        expect.any(Function),
       );
       expect(store.clearPendingRecovery).toHaveBeenCalledWith(ALICE.profileId);
       expect(vi.mocked(finishPendingRecovery).mock.invocationCallOrder[0]).toBeLessThan(
@@ -957,12 +903,12 @@ describe("useConnectServer", () => {
 });
 
 describe("unlock: which profile?", () => {
-  /** A login result for a fresh account, plus the KEK the mocked Argon2 hands out. */
+  /** A login result for a fresh account, and the wrap under the KEK the mocked Argon2 hands out. */
   function account() {
     const kek = genKey();
     const { accountKey, wraps, userKeyPair } = keyring();
     const [encryptedAccountKey, accountKeyEncryptionNonce] = wrapAccountKey(kek, accountKey);
-    const userPasswordKeys = {
+    const passwordWrap = {
       // Current params: no background rekey kicks in.
       passwordKekParams: getPasswordKekParams(),
       passwordKekSalt: toBase64(genKey()),
@@ -970,10 +916,13 @@ describe("unlock: which profile?", () => {
       accountKeyEncryptionNonce,
     };
     derive.mockImplementation(async () => kek.slice());
-    return { userPasswordKeys, wraps, userKeyPair };
+    return { accountKey, passwordWrap, wraps, userKeyPair };
   }
 
-  async function unlockWith(keys: ReturnType<typeof account>, userId = "user-alice") {
+  async function unlockWith(
+    keys: Omit<ReturnType<typeof account>, "accountKey"> & { accountKey: Uint8Array | null },
+    userId = "user-alice",
+  ) {
     const { result } = renderHook(() => useUnlock(), { wrapper });
     let unlocked = false;
     await act(async () => {
@@ -981,7 +930,7 @@ describe("unlock: which profile?", () => {
         email: "Alice@Example.com",
         userId,
         password: "pw",
-        userPasswordKeys: keys.userPasswordKeys,
+        accountKey: keys.accountKey,
         recoveryKeys: recoveryWrap,
         vaultKeys: keys.wraps,
         userKeyPair: keys.userKeyPair,
@@ -992,18 +941,48 @@ describe("unlock: which profile?", () => {
 
   it("adds a profile for an account new to this device", async () => {
     const keys = account();
+    const accountKey = keys.accountKey.slice();
     Object.assign(store, { profiles: [], profile: null });
 
     expect((await unlockWith(keys)).unlocked).toBe(true);
     expect(store.openAccountProfile).toHaveBeenCalledWith(
       { userId: ALICE.userId, email: "alice@example.com" },
-      { ...keys.userPasswordKeys, userKeyPair: keys.userKeyPair },
+      {
+        passwordKekParams: expect.any(Object),
+        passwordKekSalt: expect.any(String),
+        encryptedAccountKey: expect.any(String),
+        accountKeyEncryptionNonce: expect.any(String),
+        userKeyPair: keys.userKeyPair,
+      },
       keys.wraps,
       recoveryWrap,
       expect.any(Uint8Array),
     );
+    // The device's own wrap, made from the typed password, opens what the server's wrap did.
+    const material = store.openAccountProfile.mock.calls[0]![1];
+    expect(await unwrapAccountKeyWithPassword("pw", material)).toEqual(accountKey);
     expect(store.profiles).toHaveLength(1);
     expect(secretsStore.isVaultUnlocked).toBe(true);
+    expect(store.forgetQuickUnlock).not.toHaveBeenCalled();
+  });
+
+  it("drops the quick unlock of a profile whose password was changed elsewhere", async () => {
+    expect((await unlockWith(account())).unlocked).toBe(true);
+    expect(store.forgetQuickUnlock).toHaveBeenCalledExactlyOnceWith(ALICE.profileId, {
+      keepSession: true,
+    });
+  });
+
+  it("stores nothing and revokes the session when the server's wrap didn't open", async () => {
+    await secretsStore.unlockSession("live-session", genKey(), genKey());
+
+    const { unlocked, error } = await unlockWith({ ...account(), accountKey: null });
+
+    expect(unlocked).toBe(false);
+    expect(error).toBe("failed");
+    expect(store.openAccountProfile).not.toHaveBeenCalled();
+    expect(store.forgetQuickUnlock).not.toHaveBeenCalled();
+    expect(secretsStore.hasServerSession).toBe(false);
   });
 
   it("opens the account's own profile, leaving the active one's data alone", async () => {
@@ -1043,6 +1022,7 @@ describe("unlock: which profile?", () => {
     const { unlocked, error } = await unlockWith(keys);
     expect(unlocked).toBe(false);
     expect(error).toBe("failed");
+    expect(keys.accountKey.every((b) => b === 0)).toBe(true);
     expect(trpcClient.login.logout.mutate).toHaveBeenCalledTimes(1);
     expect(secretsStore.hasServerSession).toBe(false);
   });
@@ -1067,7 +1047,7 @@ describe("unlock: which profile?", () => {
 
   it("offline: unlocks with the keypair cached on the device, without the server", async () => {
     const keys = account();
-    store.accountKeyMaterial = { ...keys.userPasswordKeys, userKeyPair: keys.userKeyPair };
+    store.accountKeyMaterial = { ...keys.passwordWrap, userKeyPair: keys.userKeyPair };
     store.vault.getVaults.mockResolvedValue(keys.wraps);
     const offline = { ...session, networkOffline: true };
 

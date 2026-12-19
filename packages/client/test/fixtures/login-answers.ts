@@ -8,15 +8,10 @@ export function trpcError(code: string, httpStatus: number, message: string) {
 
 const zeros = (bytes: number) => btoa("\0".repeat(bytes));
 
+/** As a device login gets it: without the server's wrap of the account key. */
 export const SUCCESS = {
   sessionId: "s-1",
   userId: "user-1",
-  userPasswordKeys: {
-    passwordKekParams: { t: 1, m: 8, p: 1 },
-    passwordKekSalt: zeros(32),
-    encryptedAccountKey: zeros(48),
-    accountKeyEncryptionNonce: zeros(24),
-  },
   recoveryKeys: {
     recoveryKekSalt: zeros(32),
     encryptedAccountKeyRecovery: zeros(48),

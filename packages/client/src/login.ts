@@ -9,6 +9,7 @@ import {
   genSalt,
   normalizeEmail,
   OPAQUE_SERVER_IDENTITY,
+  unwrapServerAccountKey,
   wipe,
 } from "@repo/crypto";
 import { opaqueKsf } from "@repo/crypto/services/opaque-ksf";
@@ -19,6 +20,7 @@ import {
   loginSuccessSchema,
   SECOND_FACTOR_EXPIRED,
   SECOND_FACTOR_INVALID,
+  type ServerKeyWrap,
   startDeviceLoginOutputSchema,
   startLoginOutputSchema,
   type VaultUnlockInfo,
@@ -26,7 +28,7 @@ import {
 import type { AppRouter } from "@repo/types";
 import { fromBase64, toBase64 } from "@repo/util";
 import { type TRPCClient, TRPCClientError } from "@trpc/client";
-import { b64ToBytes, bytesToB64, opaqueInput } from "./opaque";
+import { b64ToBytes, bytesToB64, opaqueInput, takeBytes } from "./opaque";
 import {
   noSecondFactor,
   SecondFactorCancelledError,
@@ -100,6 +102,8 @@ export class LoginUnreachableError extends Error {
  * `SecondFactorExpiredError`, `LoginStartFailedError` or
  * `LoginFinishFailedError` (the server refused a step; a request that didn't
  * get through or hit a 5xx is `LoginUnreachableError` instead).
+ *
+ * The caller wipes the `accountKey` it resolves.
  */
 export async function loginUser(
   trpc: PasswordLoginTRPCClient,
@@ -123,7 +127,11 @@ export async function loginUser(
   }
 }
 
-export type AccountLogin = Omit<VaultUnlockInfo, "password">;
+/** What any login hands out; a device login has no export key, so no account key either (ADR 0007). */
+export type AccountLogin = Omit<VaultUnlockInfo, "password" | "accountKey"> &
+  Partial<Pick<VaultUnlockInfo, "accountKey">>;
+
+export type PasswordLogin = Omit<VaultUnlockInfo, "password">;
 
 /** `loginUser` with the password already derived (`deriveOpaquePassword`). Same errors. */
 export async function loginWithOpaquePassword(
@@ -132,7 +140,7 @@ export async function loginWithOpaquePassword(
   rawEmail: string,
   opaquePassword: Uint8Array,
   onSecondFactor: SecondFactorPrompt = noSecondFactor,
-): Promise<AccountLogin> {
+): Promise<PasswordLogin> {
   const email = normalizeEmail(rawEmail);
   const client: AuthClient = new OpaqueClient(config, opaqueKsf);
 
@@ -168,13 +176,13 @@ export async function loginWithOpaquePassword(
   );
   if (finished instanceof Error) throw new OpaqueLoginFailedError();
 
-  const { ke3, session_key } = finished;
-  const finishLoginRequest = bytesToB64(ke3.serialize());
-  const sessionKey = Uint8Array.from(session_key);
-  session_key.fill(0);
-  const authSalt = genSalt();
+  const sessionKey = takeBytes(finished.session_key);
+  const exportKey = takeBytes(finished.export_key);
+  let accountKey: Uint8Array | null = null;
 
   try {
+    const finishLoginRequest = bytesToB64(finished.ke3.serialize());
+    const authSalt = genSalt();
     const login = await finishOpaqueLogin(
       trpc,
       email,
@@ -183,13 +191,31 @@ export async function loginWithOpaquePassword(
       authSalt,
       onSecondFactor,
     );
+    accountKey = await openServerWrap(exportKey, login.serverKeyWrap);
+    wipe(exportKey);
     // `loginSession` takes the key over.
     await loginSession(login.sessionId, sessionKey, authSalt);
-    const { userId, userPasswordKeys, recoveryKeys, vaultKeys, userKeyPair } = login;
-    return { email, userId, userPasswordKeys, recoveryKeys, vaultKeys, userKeyPair };
+    const { userId, recoveryKeys, vaultKeys, userKeyPair } = login;
+    return { email, userId, accountKey, recoveryKeys, vaultKeys, userKeyPair };
   } catch (err) {
     wipe(sessionKey);
+    if (accountKey) wipe(accountKey);
     throw err;
+  } finally {
+    wipe(exportKey);
+  }
+}
+
+/** The account key from the server's wrap; null when there is none or it doesn't open. */
+async function openServerWrap(
+  exportKey: Uint8Array,
+  wrap: ServerKeyWrap | undefined,
+): Promise<Uint8Array | null> {
+  if (!wrap) return null;
+  try {
+    return await unwrapServerAccountKey(exportKey, wrap);
+  } catch {
+    return null;
   }
 }
 
@@ -293,11 +319,10 @@ export async function startDeviceLogin(
       wipe(sessionKey);
       throw err;
     }
-    const { userId, userPasswordKeys, recoveryKeys, vaultKeys, userKeyPair } = login;
+    const { userId, recoveryKeys, vaultKeys, userKeyPair } = login;
     return {
       email: normalizeEmail(email),
       userId,
-      userPasswordKeys,
       recoveryKeys,
       vaultKeys,
       userKeyPair,

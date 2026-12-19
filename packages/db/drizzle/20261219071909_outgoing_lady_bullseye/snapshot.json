@@ -1,0 +1,84 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "0b7c39a6-f91b-4ed0-9239-1a5e39092119",
+  "prevIds": [
+    "557b60ec-c2b5-42d6-b53e-bcbf6477354e"
+  ],
+  "footprints": [
+    {
+      "statementType": "drop_unique",
+      "statementTarget": [
+        "table",
+        "public",
+        "keys"
+      ],
+      "writes": [
+        "s|uq|public.keys.keys_passwordKekSalt_key",
+        "n|uq|public.keys.keys_passwordKekSalt_key",
+        "e|uq|public.keys.keys_passwordKekSalt_key",
+        "n|con|public.keys.keys_passwordKekSalt_key",
+        "n|rel|public.keys_passwordKekSalt_key"
+      ],
+      "reads": [
+        "n|tbl|public.keys",
+        "n|sch|public",
+        "e|col|public.keys.passwordKekSalt"
+      ],
+      "sharedWrites": [
+        "e|uniqueness|public.keys.passwordKekSalt"
+      ]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "keys",
+        "passwordKekParams"
+      ],
+      "writes": [
+        "s|col|public.keys.passwordKekParams",
+        "n|col|public.keys.passwordKekParams",
+        "e|col|public.keys.passwordKekParams"
+      ],
+      "reads": [
+        "n|tbl|public.keys",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "keys",
+        "passwordKekSalt"
+      ],
+      "writes": [
+        "s|col|public.keys.passwordKekSalt",
+        "n|col|public.keys.passwordKekSalt",
+        "e|col|public.keys.passwordKekSalt"
+      ],
+      "reads": [
+        "n|tbl|public.keys",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"keys\",\"passwordKekParams\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"keys\",\"passwordKekSalt\"]"
+    },
+    {
+      "op": "drop",
+      "key": "uniques\u0000[\"public\",\"keys\",\"keys_passwordKekSalt_key\"]"
+    }
+  ]
+}

@@ -1,14 +1,13 @@
 import { type AKEExportKeyPair, OpaqueServer, RegistrationRequest } from "@cloudflare/opaque-ts";
 import {
-  getPasswordKekParams,
   OPAQUE_SERVER_IDENTITY,
   opaqueConfig,
-  setPasswordKekParams,
+  unwrapServerAccountKey,
   unwrapUserPrivateKey,
   unwrapVaultKey,
 } from "@repo/crypto";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { generateKeyring } from "../src/account/new-keyring";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { generateAccountKeyring } from "../src/account/new-keyring";
 import { b64ToBytes, bytesToB64 } from "../src/opaque";
 import {
   RegistrationFinishFailedError,
@@ -16,11 +15,17 @@ import {
   type RegistrationTRPCClient,
   registerNewUser,
 } from "../src/register";
-import { unwrapAccountKeyWithPassword } from "../src/util/derive-password-kek";
 
+/** Copies: the registration wipes its own. */
+const exportKeys = vi.hoisted(() => [] as Uint8Array[]);
 vi.mock("../src/account/new-keyring", async (importActual) => {
   const actual = await importActual<typeof import("../src/account/new-keyring")>();
-  return { generateKeyring: vi.fn(actual.generateKeyring) };
+  return {
+    generateAccountKeyring: vi.fn(async (exportKey: Uint8Array) => {
+      exportKeys.push(exportKey.slice());
+      return await actual.generateAccountKeyring(exportKey);
+    }),
+  };
 });
 
 type FinishInput = Parameters<
@@ -67,11 +72,12 @@ async function fakeServer() {
 }
 
 describe("registerNewUser", () => {
-  const previous = getPasswordKekParams();
-  beforeAll(() => setPasswordKekParams({ t: 1, m: 8, p: 1 }));
-  afterAll(() => setPasswordKekParams(previous));
+  beforeEach(() => {
+    exportKeys.length = 0;
+    vi.mocked(generateAccountKeyring).mockClear();
+  });
 
-  it("sends a keypair and a personal vault wrapped under the account key the password opens", async () => {
+  it("sends a keypair and a personal vault wrapped under the account key the export key opens", async () => {
     const { trpc, finished } = await fakeServer();
 
     await registerNewUser(trpc, EMAIL, PASSWORD);
@@ -80,7 +86,12 @@ describe("registerNewUser", () => {
     if (!input) throw new Error("finishRegistration not called");
     const { userKeys, personalVault, userKeyPair } = input;
 
-    const accountKey = await unwrapAccountKeyWithPassword(PASSWORD, userKeys);
+    const [exportKey] = exportKeys;
+    const accountKey = await unwrapServerAccountKey(exportKey!, userKeys);
+    expect(Object.keys(userKeys).filter((key) => key.startsWith("passwordKek"))).toEqual([]);
+    expect(JSON.stringify(input)).not.toContain(bytesToB64(Array.from(exportKey!)));
+    const [used] = vi.mocked(generateAccountKeyring).mock.calls[0]!;
+    expect(used.every((b) => b === 0)).toBe(true);
 
     expect(userKeyPair.keyVersion).toBe(1);
     expect(unwrapUserPrivateKey(accountKey, userKeyPair)).toHaveLength(64);
@@ -89,7 +100,6 @@ describe("registerNewUser", () => {
 
   it("derives no keys when the server refuses the registration", async () => {
     const { trpc, finished } = await fakeServer();
-    vi.mocked(generateKeyring).mockClear();
     trpc.register.startRegistration.mutate = async () => {
       throw new Error("FORBIDDEN");
     };
@@ -97,7 +107,7 @@ describe("registerNewUser", () => {
     await expect(registerNewUser(trpc, EMAIL, PASSWORD)).rejects.toThrow(
       RegistrationStartFailedError,
     );
-    expect(generateKeyring).not.toHaveBeenCalled();
+    expect(generateAccountKeyring).not.toHaveBeenCalled();
     expect(finished).toHaveLength(0);
   });
 
@@ -115,7 +125,6 @@ describe("registerNewUser", () => {
 
   it("wipes the recovery key when the server refuses the finish", async () => {
     const { trpc } = await fakeServer();
-    vi.mocked(generateKeyring).mockClear();
     trpc.register.finishRegistration.mutate = async () => {
       throw new Error("FORBIDDEN");
     };
@@ -124,7 +133,7 @@ describe("registerNewUser", () => {
       RegistrationFinishFailedError,
     );
 
-    const keyring = await vi.mocked(generateKeyring).mock.results[0]?.value;
+    const keyring = await vi.mocked(generateAccountKeyring).mock.results[0]?.value;
     expect(keyring?.recoveryKey).toEqual(new Uint8Array(keyring!.recoveryKey.length));
   });
 

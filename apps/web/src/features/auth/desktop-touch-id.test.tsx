@@ -276,7 +276,6 @@ async function enrolledLinkedVault() {
   server.account = {
     sessionId: "desktop-session",
     userId: BOB.userId as string,
-    userPasswordKeys,
     recoveryKeys: {
       recoveryKekSalt: B64(32),
       encryptedAccountKeyRecovery: B64(48),

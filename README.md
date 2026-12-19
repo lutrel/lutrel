@@ -25,12 +25,13 @@ A full-stack, cross-platform, **offline-first** password manager built on **OPAQ
 
 ## What it is
 
-A password manager that uses OPAQUE (an asymmetric PAKE) so the server never learns your plaintext password. The account key is wrapped client-side by a key derived from your password and stored encrypted on the server; every record is encrypted with its vault's key.
+A password manager that uses OPAQUE (an asymmetric PAKE) so the server never learns your plaintext password. The account key is wrapped client-side: on each device by a key derived from your password, on the server by a key only an OPAQUE login yields, so a leaked database alone can't be used to guess the password; every record is encrypted with its vault's key.
 
 ### Key hierarchy
 
 ```
-password ──Argon2id──► passwordKEK ──wrap──► accountKey
+password ──OPAQUE (+ server's OPRF seed)──► export_key ──HKDF──► serverKEK ──wrap──► accountKey   (server only)
+password ──Argon2id──► passwordKEK ──wrap──► accountKey   (each device its own, never uploaded; ADR 0007)
 recoveryKey ──HKDF──► recoveryKEK ──wrap──► accountKey  (backup)
 recoveryKey ──HKDF──► recoveryAuthKey ──SHA-256──► recoveryVerifier  (server, recovery proof)
 accountKey ──wrap──► vaultKey[vaultId] ──encrypt──► records

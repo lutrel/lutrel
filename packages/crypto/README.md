@@ -14,7 +14,7 @@ All cryptographic primitives for [Lutrel](../../README.md). If it touches keys, 
 - **Symmetric encryption**: XChaCha20-Poly1305 via `@noble/ciphers`.
 - **Hashing / KDFs**: HKDF, Argon2id, HMAC-SHA256 via `@noble/hashes`.
 - **TOTP** generation and verification.
-- **Key hierarchy helpers** for deriving `passwordKEK`, `recoveryKEK`, `sessionSecret`, `authKey`.
+- **Key hierarchy helpers** for deriving `passwordKEK`, `serverKEK`, `recoveryKEK`, `sessionSecret`, `authKey`.
 
 ## Conventions
 

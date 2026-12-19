@@ -238,6 +238,12 @@ describe("useChangePassword — linked account", () => {
     });
 
     it("counts it as done when the new password logs in", async () => {
+      const opaquePassword = await deriveOpaquePassword(NEW_PASSWORD, "alice@example.com");
+      let kept: unknown;
+      connect.mockImplementationOnce(async () => {
+        kept = secretsStore.keptPasswordKeys(opaquePassword);
+        return "online";
+      });
       const { result } = renderChange("online");
 
       await act(async () => {
@@ -251,7 +257,9 @@ describe("useChangePassword — linked account", () => {
       expect(persistSession.mock.invocationCallOrder[0]).toBeLessThan(
         connect.mock.invocationCallOrder[0]!,
       );
-      expect(store.forgetQuickUnlock).toHaveBeenCalledWith(ALICE.profileId, { keepSession: true });
+      // The connect stores this wrap and drops the quick unlocks (`useConnectServer`).
+      expect(kept).toEqual(local.material);
+      expect(secretsStore.hasOpaquePassword).toBe(false);
     });
 
     it("goes back online with the current password when the new one is refused", async () => {

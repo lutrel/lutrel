@@ -105,25 +105,27 @@ Registration:
 
 1. Client: `OpaqueClient.registerInit` → sends `registrationRequest` to server
 2. Server: `opaqueServer.registerInit` → returns `registrationResponse`
-3. Client: `registerFinish` → generates `registrationRecord` + key hierarchy: a new account key wrapped twice (password KEK, recovery KEK), the personal vault (`createVault`: client-generated `vaultId` + vault key wrapped by the account key) and the sharing keypair (`createUserKeyPair`: X-Wing + X25519, private key wrapped by the account key)
+3. Client: `registerFinish` → generates `registrationRecord` + key hierarchy: a new account key wrapped twice (the server KEK from the registration's `export_key`, the recovery KEK; ADR 0007), the personal vault (`createVault`: client-generated `vaultId` + vault key wrapped by the account key) and the sharing keypair (`createUserKeyPair`: X-Wing + X25519, private key wrapped by the account key)
 4. Server: stores `registrationRecord`, the key set, the keypair (`user_key_pairs`) and the personal vault (`vaults` + owner row in `vault_members`) in one transaction
+
+Registration stores nothing on the device: the login that follows makes the device's password wrap.
 
 Login:
 
 1. Client: normalizes the email (`normalizeEmail`, also enforced server-side by `emailSchema`), `OpaqueClient.authInit` → sends `startLoginRequest` (KE1)
 2. Server: per-account throttle (`claimLoginAttempt`: one Lua script checks `loginlock:<emailHash>` and counts the start, so parallel starts can't all pass the check; every start counts, reset on success), `opaqueServer.authInit` → returns `loginResponse` (KE2) + `attemptId`, stores the `expected` auth result in Redis under `login:<attemptId>` (5 min, single-use, with its `startedAt`: a login started at or before `sessionepoch:<userId>` is refused at finish / second factor, `isLoginRevoked`). Unknown emails get a KE2 from a deterministic fake record (`auth/fake-record.ts`, built for known emails too so both take as long) — no enumeration
-3. Client: `authFinish` → derives `sessionKey`, sends KE3 + `attemptId` + a random `authSalt`
+3. Client: `authFinish` → derives `sessionKey` and `export_key` (wiped once the server's wrap is opened, and on every failed or cancelled login, the second factor included), sends KE3 + `attemptId` + a random `authSalt`
 4. Server: `opaqueServer.authFinish` → verifies, derives `authKey`. Two-factor on (`user_totp` row): no keys and no session yet, the
    challenge goes to Redis (`login2fa:<challengeId>`, 5 min, the derived `authKey` inside) and the answer is `{ secondFactorRequired, challengeId }`;
    `login.verifySecondFactor` takes a TOTP code (±1 step, step > `lastUsedStep`) or a backup code, each code claims a
    throttle attempt right before it is checked (`claimLoginAttempt`, a right one resets it; a device login's codes count
    on their own `loginthrottle:device:` / `loginlock:device:` keys, never the password throttle), `SECOND_FACTOR_MAX_ATTEMPTS` burn the challenge (`SECOND_FACTOR_INVALID` / `_EXPIRED`), then continues as below
-   (session marked `secondFactor`). Otherwise it creates the session in Redis (24h sliding TTL, hard cap `SESSION_MAX_AGE_MS` = 30 days from `authenticatedAt`; indexed per user in `usersessions:<userId>`, a sorted set by last activity; `deviceName` from the client's `x-device-name` header, `ClientProvider`'s `deviceName`, sent with `finishLogin` and `finishDeviceLogin`; the desktop app sends the Mac's computer name, apps/desktop/CLAUDE.md, Device name), returns `sessionId` + the wrapped account key + its recovery wrap (`recoveryKeys`, cached for an offline reset) + `vaultKeys` (one wrap per live vault membership) + the current `userKeyPair`
+   (session marked `secondFactor`). Otherwise it creates the session in Redis (24h sliding TTL, hard cap `SESSION_MAX_AGE_MS` = 30 days from `authenticatedAt`; indexed per user in `usersessions:<userId>`, a sorted set by last activity; `deviceName` from the client's `x-device-name` header, `ClientProvider`'s `deviceName`, sent with `finishLogin` and `finishDeviceLogin`; the desktop app sends the Mac's computer name, apps/desktop/CLAUDE.md, Device name), returns `sessionId` + the server's wrap of the account key (`serverKeyWrap`; a device login gets none, it has no `export_key`) + its recovery wrap (`recoveryKeys`, cached for an offline reset) + `vaultKeys` (one wrap per live vault membership) + the current `userKeyPair`
    Client: `loginUser`'s `onSecondFactor` prompt (`SecondFactorPrompt`, only called when challenged; `null` → `SecondFactorCancelledError`).
    Login forms pass their own (`useSecondFactorRequest`: web `LoginPage` inline step, mobile sheets); every other login (reconnect,
    `freshLogin`) uses `SecondFactorPromptProvider` (web `SecondFactorPromptRoot` dialog; mobile has none, so a background reconnect
    gives `second_factor` and the user signs in again from Settings). `registerLocalVault` never asks (`noSecondFactor`)
-5. Client: `secretsStore.unlockSession()` derives `sessionSecret` and `authKey` from `sessionKey` via HKDF; `unlockVault()` then unwraps the account key with the Argon2id password KEK (KEK derived in a worker) and the vault keys and the keypair with the account key (`secretsStore.loadVaultKeys` / `loadUserKeyPair`, which checks the private key against the public key; a personal vault key or keypair that doesn't open fails the unlock, any other vault whose key doesn't open is skipped and its records stay hidden). All of it is cached in the account's profile database for offline unlock (`StoreProvider.openAccountProfile`: the profile of that `userId`, or a new one next to the others; never a wipe), but only once it is checked (`verifyServerKeyring`): the account key the password opened must open the server's personal vault key and keypair and, for a known profile, the personal vault key stored there, so a broken or foreign server copy never replaces the only one an offline unlock has. A reconnect (`useConnectServer`) checks the server's keys against the unlocked account key the same way (`reconnectKeyMaterial`, `rejected` otherwise); a password wrap other than the stored one is taken only when it opens with the typed password to that account key, or is the one this device made for a password change the server didn't confirm (kept with the OPAQUE password, `keepOpaquePassword`); otherwise the stored one stays. It attaches the new session only once it is known to be this vault's account and the vault is still unlocked: attaching makes the mode `online`, which starts a sync, and a sync with another account's session would replace this vault's data. A key mismatch gives `rejected`, a lock meanwhile `cancelled`, any other failure `unreachable`. Signing in with the email of a profile on the device unlocks it locally like picking it (`useUnlock().unlockByEmail`). Memory only on web, except in the desktop app (below); mobile persists the session bundle per profile in Keychain/Keystore (restored behind the OS biometric prompt on launch, `useSessionRestore`, and after a lock by the welcome screen's `BiometricUnlockButton`, `useBiometricRestore`; `hasLoginBundle` reads a prompt-free marker)
+5. Client: `secretsStore.unlockSession()` derives `sessionSecret` and `authKey` from `sessionKey` via HKDF; the login has opened the server's wrap with `export_key` (`unwrapServerAccountKey`), `useUnlock().unlock` wraps that account key under the typed password for this device (`wrapGivenAccountKeyForPassword`: own salt and Argon2 params, KEK derived in a worker, never uploaded) and `unlockWithAccountKey` opens the vault keys and the keypair with it (`secretsStore.loadVaultKeys` / `loadUserKeyPair`, which checks the private key against the public key; a personal vault key or keypair that doesn't open fails the unlock, any other vault whose key doesn't open is skipped and its records stay hidden). All of it is cached in the account's profile database for offline unlock (`StoreProvider.openAccountProfile`: the profile of that `userId`, or a new one next to the others; never a wipe), but only once it is checked (`verifyServerKeyring`): the account key the server's wrap opened to must open the server's personal vault key and keypair and, for a known profile, the personal vault key stored there, so a broken or foreign server copy never replaces the only one an offline unlock has. A reconnect (`useConnectServer`) checks the server's keys against the unlocked account key the same way (`verifyReconnect`, `rejected` otherwise), and after a password login that the server's wrap opened to that same account key. The stored password wrap stays, unless the login's password is a new one: a typed password that doesn't open the stored wrap gets a new wrap made here, and the wrap this device made for a password change the server didn't confirm is taken with the OPAQUE password it was kept with (`keepOpaquePassword`, `keptPasswordKeys`). Either way the quick unlocks go first (`forgetQuickUnlock`), as they do when a login replaces the wrap of a profile already on the device (password changed elsewhere; until then the old password still opens the vault offline). It attaches the new session only once it is known to be this vault's account and the vault is still unlocked: attaching makes the mode `online`, which starts a sync, and a sync with another account's session would replace this vault's data. A key mismatch gives `rejected`, a lock meanwhile `cancelled`, any other failure `unreachable`. Signing in with the email of a profile on the device unlocks it locally like picking it (`useUnlock().unlockByEmail`). Memory only on web, except in the desktop app (below); mobile persists the session bundle per profile in Keychain/Keystore (restored behind the OS biometric prompt on launch, `useSessionRestore`, and after a lock by the welcome screen's `BiometricUnlockButton`, `useBiometricRestore`; `hasLoginBundle` reads a prompt-free marker)
 
 ## Session modes
 
@@ -178,18 +180,18 @@ Recovery (forgotten password, `auth/recovery-router.ts`):
 
 1. Client: parses the recovery key, derives `recoveryAuthKey = HKDF(recoveryKey, "recovery-auth")`, `registerInit` (OPAQUE password of the new one) → `recovery.startRecovery`
 2. Server: checks `SHA-256(recoveryAuthKey)` against `keys.recoveryVerifier` (constant time; unknown email / wrong key both give the same `UNAUTHORIZED`), `registerInit` → returns `registrationResponse`, the recovery-wrapped account key and an `attemptId` (`recovery:<attemptId>`, 5 min, single-use, bound to the active `keySetId`)
-3. Client: unwraps the **existing** account key with the recovery KEK, `registerFinish`, `generateUserKeys(newPassword, accountKey)` (new password wrap + **new** recovery key + verifier; vault keys untouched) → `recovery.finishRecovery`
-4. Server: in one transaction closes the key set, inserts the new one and replaces `users.registrationRecord`; then `revokeUserSessions` (`sessionepoch:<userId>` — `getSession` rejects sessions authenticated before it; set first, in one MULTI with reading the session index, and retried, since it runs after the commit)
+3. Client: unwraps the **existing** account key with the recovery KEK, `registerFinish`, then wraps it for the server with the registration's `export_key` (`wrapAccountKeyForServer`) and makes a **new** recovery key + wrap + verifier (`generateRecoveryKeys`; vault keys untouched; the device's password wrap comes with the next login) → `recovery.finishRecovery`
+4. Server: in one transaction closes the key set, inserts the new one and replaces `users.registrationRecord` (`replaceKeySet`, also the password change's: record and server wrap never change apart, ADR 0007 D2); then `revokeUserSessions` (`sessionepoch:<userId>` — `getSession` rejects sessions authenticated before it; set first, in one MULTI with reading the session index, and retried, since it runs after the commit)
 5. Client (`useRecovery().recover`): the device's linked profile of that account is now stale (its wrap needs the old password, its quick unlocks hold it), so it is removed and the next login starts clean. A profile with changes that never reached the server stays: only its quick unlocks go (`forgetQuickUnlock`), and the next login with the new password replaces the stale wrap (the stored one doesn't open, so the unlock goes through the server). Other profiles are left alone.
 
 Local recovery (`local` profile, ADR 0001 D10): `useRecovery().recoverLocal` → `recoverLocalVault` unwraps the account key
-with the recovery wrap kept on the device, `generateUserKeys` → `Vault.setLocalKeyMaterial` replaces both wraps
+with the recovery wrap kept on the device, wraps it under the new password and a new recovery key → `Vault.setLocalKeyMaterial` replaces both wraps
 atomically; no server.
 Linked profile on the device (D10 amended 2026-10-23, always local-first, online too): `useRecovery().recover` →
 `recoverLinkedVault` with the recovery wrap cached from the last login → `Vault.setLinkedRecovery` (new password wrap, new
-recovery wrap and a *pending recovery*: the old key's `recoveryAuthKey` + the new key set, sealed under the account key,
+recovery wrap and a *pending recovery*: the old key's `recoveryAuthKey` + the new recovery wrap and verifier, no password or server wrap, sealed under the account key,
 `sealPendingRecovery`; a second reset keeps the first proof). Online it goes to the server before anything is stored
-(`finishPendingRecovery`; refused: nothing changes, so a stale cached wrap can't diverge); offline or unreachable, the next
+(`finishPendingRecovery`, which adds the server's wrap from its registration's `export_key`; refused: nothing changes, so a stale cached wrap can't diverge); offline or unreachable, the next
 connect with the new password finishes it before the login (`useConnectServer`); throttled / unreachable keeps it, a refusal
 drops it. While pending, `unlockLocal` never falls back to a server login (the old password must not undo it); a login's key
 set drops it. `summarizeSync` shows "Password reset waiting". A key the cached wrap doesn't open goes to the server when online;
@@ -206,8 +208,8 @@ Password change (ADR 0001 D10, `useChangePassword`, one hook for both modes): `l
 (current password checked against the stored wrap, account key rewrapped on the device). `linked` → only `online`,
 blocked otherwise: `changeAccountPassword` does a fresh OPAQUE login with the current password (for `freshAuthProcedure`),
 `user.startPasswordChange` (new OPAQUE registration; the email must be the session user's) and `finishPasswordChange`
-(attempt `passwordchange:<attemptId>` bound to the active `keySetId`; new key set with the recovery wrap carried over,
-new `registrationRecord`, `revokeUserSessions`), then the client logs in again with the new password (`useConnectServer`).
+(attempt `passwordchange:<attemptId>` bound to the active `keySetId`; new key set: the server's wrap from the new registration's `export_key`, the recovery wrap carried over;
+new `registrationRecord`, `revokeUserSessions`; `replaceKeySet`), the device stores its own new password wrap, then the client logs in again with the new password (`useConnectServer`).
 Both modes drop the biometric enrollment (the server deletes its credential); recovery key and vault keys stay, and so
 does the persisted mobile login (it holds the account key, not the password; `forgetQuickUnlock` `keepSession`).
 `linked`: the persisted login is rewritten without the server session before the fresh login ends the current one
@@ -217,9 +219,11 @@ failed, throttled, second factor) persists the attached session again; when atta
 ended one is already detached (`freshLogin`), so the login persists without one. After the change the revoked session is
 detached before the login with the new password, which persists its new session.
 
-Closed key sets (password change, rekey, recovery) are kept `KEY_SET_RETENTION_DAYS` (default 14, the rollback window)
-and then deleted by the hourly purge in `server.ts` (`purgeClosedKeySets`, `user/purge-key-sets.ts`): they still
-open the unchanged account key with the old password or old recovery key. Nothing reads them: login, recovery,
+Argon2 floor rekey (`rekeyIfBelowFloor`, after a password unlock): on the device only, for every profile.
+
+Closed key sets (password change, recovery) are kept `KEY_SET_RETENTION_DAYS` (default 14, the rollback window)
+and then deleted by the hourly purge in `server.ts` (`purgeClosedKeySets`, `user/purge-key-sets.ts`): the old
+recovery key still opens them, the old password only together with the replaced OPAQUE record and the OPRF seed. Nothing reads them: login, recovery,
 password change and a pending recovery (checked against the active set's verifier) only use the active set.
 
 ## Email verification
@@ -271,7 +275,7 @@ A security log the account owner sees (`useAccountActivity`, `linked` + `online`
 `before` = the last id). Events: `account_created`, `login` / `device_login` (flag `newDevice`: a device name the owner
 hasn't signed in, registered or recovered from; only a hint, the name is the client's own `x-device-name` header),
 `login_failed` (wrong password for an existing account, `finishLogin`), `second_factor_failed` (wrong code: the password
-was right); both failures are written without awaiting, so the answer takes as long as for an unknown email, `password_changed`, `password_keys_updated` (rekey), `account_recovered`,
+was right); both failures are written without awaiting, so the answer takes as long as for an unknown email, `password_changed`, `account_recovered`,
 `email_verified`, two-factor on / off / new backup codes, biometric device credential added / removed, `session_revoked`
 (the device is the one signed out), `other_sessions_revoked`, and the administrator's `account_disabled` /
 `account_enabled` (`ADMIN_ACCOUNT_EVENT_TYPES`, no device; shown as "Administrator"). Each row holds only type, device name and time: no

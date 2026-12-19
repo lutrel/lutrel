@@ -32,14 +32,15 @@ export async function opaqueInputFor(password: string, email: string): Promise<s
  * `registrationResponse` finishes it. A request or response opaque-ts rejects throws
  * `failed("start")`, a failed finish `failed("finish")`; errors from `send` pass through.
  *
- * @returns the reply and the registration record (base64) for the server to store
+ * @returns the reply, the registration record (base64) for the server to store and the
+ *   registration's export key: the caller wipes it, and never stores, sends or logs it
  */
 export async function registerOpaque<Reply extends { registrationResponse: string }>(
   input: string,
   email: string,
   send: (registrationRequest: string) => Promise<Reply>,
   failed: (phase: "start" | "finish") => Error,
-): Promise<{ reply: Reply; registrationRecord: string }> {
+): Promise<{ reply: Reply; registrationRecord: string; exportKey: Uint8Array }> {
   const client: RegistrationClient = new OpaqueClient(opaqueConfig, opaqueKsf);
   const req = await client.registerInit(input);
   if (req instanceof Error) throw failed("start");
@@ -52,5 +53,16 @@ export async function registerOpaque<Reply extends { registrationResponse: strin
   }
   const finished = await client.registerFinish(resp, OPAQUE_SERVER_IDENTITY, email);
   if (finished instanceof Error) throw failed("finish");
-  return { reply, registrationRecord: bytesToB64(finished.record.serialize()) };
+  return {
+    reply,
+    registrationRecord: bytesToB64(finished.record.serialize()),
+    exportKey: takeBytes(finished.export_key),
+  };
+}
+
+/** opaque-ts' key as bytes; its own array is wiped. */
+export function takeBytes(key: number[]): Uint8Array {
+  const bytes = Uint8Array.from(key);
+  key.fill(0);
+  return bytes;
 }

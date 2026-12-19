@@ -23,8 +23,6 @@ const VALID_USER_KEYS = {
   encryptedAccountKeyRecovery: b64(48),
   accountKeyEncryptionNonceRecovery: b64(24),
   recoveryVerifier: b64(32),
-  passwordKekParams: { t: 3, m: 128 * 1024, p: 1 },
-  passwordKekSalt: b64(32),
   encryptedAccountKey: b64(48),
   accountKeyEncryptionNonce: b64(24),
 };

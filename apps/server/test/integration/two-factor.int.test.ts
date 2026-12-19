@@ -120,7 +120,7 @@ describe("two-factor login", () => {
     const done = await verify(challengeId, await getToken(secret));
     expect(done.userId).toBe(await userId());
     expect(done.vaultKeys).toHaveLength(1);
-    expect(done.userPasswordKeys.encryptedAccountKey).toBeTruthy();
+    expect(done.serverKeyWrap?.encryptedAccountKey).toBeTruthy();
     const raw = await redis.get(`session:${done.sessionId}`);
     expect(JSON.parse(raw!)).toMatchObject({ deviceName: "Firefox on macOS", secondFactor: true });
   });

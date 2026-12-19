@@ -1,12 +1,11 @@
 // @vitest-environment jsdom
-import { getPasswordKekParams, setPasswordKekParams } from "@repo/crypto";
-import type { AccountKeyMaterial } from "@repo/schema";
+import { genKey, getPasswordKekParams, setPasswordKekParams } from "@repo/crypto";
 import { secretsStore } from "@repo/store";
 import { act, type ContextType, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { generateLocalVault, type NewLocalVault } from "../src/account/create-local-vault";
-import { ServerKeyringMismatchError } from "../src/account/verify-server-keyring";
+import { wrapGivenAccountKeyForPassword } from "../src/account/rekey-password-keys";
 import { type ServerLogin, useConnectServer } from "../src/hooks/use-connect-server";
 import {
   type AccountLogin,
@@ -19,12 +18,14 @@ import {
   type SecondFactorPrompt,
 } from "../src/login";
 import { SessionContext } from "../src/providers/SessionProvider";
+import { unwrapAccountKeyWithPassword } from "../src/util/derive-password-kek";
 
-// Real hook, HeldSession and secretsStore; the store, the server and the key check are replaced.
+// Real hook, HeldSession, key check and secretsStore; the store and the server are replaced.
 const store = vi.hoisted(() => ({
   active: null as unknown,
   current: () => store.active,
   saveAccount: vi.fn(),
+  forgetQuickUnlock: vi.fn(),
 }));
 vi.mock("../src/providers/StoreProvider", async (importActual) => ({
   ...(await importActual<object>()),
@@ -33,11 +34,6 @@ vi.mock("../src/providers/StoreProvider", async (importActual) => ({
 }));
 vi.mock("../src/util/trpc", () => ({ useTRPC: () => ({}), useTRPCClient: () => ({}) }));
 vi.mock("../src/util/persist-session", () => ({ persistSession: vi.fn(async () => {}) }));
-const reconnectKeyMaterial = vi.hoisted(() => vi.fn());
-vi.mock("../src/account/verify-server-keyring", async (importActual) => ({
-  ...(await importActual<object>()),
-  reconnectKeyMaterial,
-}));
 const deriveOpaquePassword = vi.hoisted(() =>
   vi.fn<(password: string, email: string) => Promise<Uint8Array>>(),
 );
@@ -53,6 +49,7 @@ vi.mock("../src/login", async (importActual) => ({
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+const PASSWORD = "hunter2hunter2";
 const USER_ID = "u-alice";
 const attachServer = vi.fn<LoginSessionFn>();
 const getVaults = vi.fn();
@@ -91,7 +88,7 @@ function loginThen(outcome: () => AccountLogin | Promise<AccountLogin> = () => i
 const previous = getPasswordKekParams();
 beforeAll(async () => {
   setPasswordKekParams({ t: 1, m: 8, p: 1 });
-  local = await generateLocalVault("hunter2hunter2");
+  local = await generateLocalVault(PASSWORD);
 });
 afterAll(() => setPasswordKekParams(previous));
 
@@ -102,7 +99,7 @@ beforeEach(() => {
   sessionKey = new Uint8Array(32).fill(5);
   info = {
     userId: USER_ID,
-    userPasswordKeys: local.material,
+    accountKey: local.accountKey.slice(),
     recoveryKeys: local.recovery,
     vaultKeys: local.vaults,
     userKeyPair: local.material.userKeyPair,
@@ -115,7 +112,6 @@ beforeEach(() => {
     vault: { getVaults },
   };
   getVaults.mockResolvedValue(local.vaults);
-  reconnectKeyMaterial.mockImplementation(async (): Promise<AccountKeyMaterial> => local.material);
   store.saveAccount.mockResolvedValue(undefined);
   attachServer.mockResolvedValue(undefined);
 });
@@ -133,6 +129,7 @@ describe("useConnectServer", () => {
 
     expect(attachServer).toHaveBeenCalledWith("s-1", sessionKey, expect.any(Uint8Array));
     expect(isZero(sessionKey)).toBe(false);
+    expect(isZero(info.accountKey!)).toBe(true);
   });
 
   it.each([
@@ -173,7 +170,8 @@ describe("useConnectServer", () => {
     );
 
     expect(isZero(sessionKey)).toBe(true);
-    expect(reconnectKeyMaterial).not.toHaveBeenCalled();
+    expect(isZero(info.accountKey!)).toBe(true);
+    expect(store.saveAccount).not.toHaveBeenCalled();
     expect(attachServer).not.toHaveBeenCalled();
   });
 
@@ -193,14 +191,34 @@ describe("useConnectServer", () => {
     expect(attachServer).not.toHaveBeenCalled();
   });
 
-  it("rejects server keys that don't open this vault, and wipes the session key", async () => {
-    reconnectKeyMaterial.mockRejectedValueOnce(new ServerKeyringMismatchError());
+  it.each<[string, () => Partial<AccountLogin>]>([
+    ["a server wrap that opens to another account key", () => ({ accountKey: genKey() })],
+    ["a server wrap that doesn't open", () => ({ accountKey: null })],
+    [
+      "another keypair",
+      () => ({ userKeyPair: { ...info.userKeyPair, encryptedPrivateKey: btoa("x".repeat(80)) } }),
+    ],
+  ])("rejects %s: nothing on the device is replaced", async (_, other) => {
     const { connectWithDevice } = renderConnect();
+    info = { ...info, ...other() };
 
     expect(await connectWithDevice(loginThen())).toBe("rejected");
 
     expect(isZero(sessionKey)).toBe(true);
+    if (info.accountKey) expect(isZero(info.accountKey)).toBe(true);
+    expect(store.saveAccount).not.toHaveBeenCalled();
+    expect(store.forgetQuickUnlock).not.toHaveBeenCalled();
     expect(attachServer).not.toHaveBeenCalled();
+  });
+
+  it("takes a device login without an account key, and keeps the device's wrap", async () => {
+    const { connectWithDevice } = renderConnect();
+    const { accountKey: _, ...deviceInfo } = info;
+
+    expect(await connectWithDevice(loginThen(() => deviceInfo))).toBe("online");
+
+    expect(store.saveAccount.mock.calls[0]?.[1]).toEqual(local.material);
+    expect(store.forgetQuickUnlock).not.toHaveBeenCalled();
   });
 
   it("reads a failing key check as unreachable, and wipes the session key", async () => {
@@ -214,9 +232,9 @@ describe("useConnectServer", () => {
   });
 
   it("cancels a key check that failed because the vault was locked, and wipes the session key", async () => {
-    reconnectKeyMaterial.mockImplementationOnce(async () => {
+    getVaults.mockImplementationOnce(async () => {
       secretsStore.lock();
-      throw new ServerKeyringMismatchError();
+      throw new Error("closed");
     });
     const { connectWithDevice } = renderConnect();
 
@@ -226,9 +244,9 @@ describe("useConnectServer", () => {
   });
 
   it("cancels when the vault is locked during the key check, and wipes the session key", async () => {
-    reconnectKeyMaterial.mockImplementationOnce(async () => {
+    getVaults.mockImplementationOnce(async () => {
       secretsStore.lock();
-      return local.material;
+      return local.vaults;
     });
     const { connectWithDevice } = renderConnect();
 
@@ -344,5 +362,75 @@ describe("useConnectServer", () => {
 
     expect(await Promise.all([first, second])).toEqual(["rejected", "rejected"]);
     expect(isZero(sessionKey)).toBe(true);
+  });
+});
+
+// ADR 0007 D3: the device's password wrap changes only with a password whose login checked out.
+describe("useConnectServer — the device's password wrap", () => {
+  const NEW_PASSWORD = "changed on another device";
+  const opaque = (fill: number) => new Uint8Array(32).fill(fill);
+
+  function loginWorks() {
+    loginWithOpaquePassword.mockImplementation(async (_trpc, session: LoginSessionFn) => {
+      await session("s-1", sessionKey, salt());
+      return info;
+    });
+  }
+
+  it("is made new from a typed password it didn't open with, dropping the quick unlock", async () => {
+    loginWorks();
+    deriveOpaquePassword.mockResolvedValueOnce(opaque(9));
+    const { connect } = renderConnect();
+
+    expect(await connect(NEW_PASSWORD)).toBe("online");
+
+    const saved = store.saveAccount.mock.calls[0]?.[1];
+    expect(await unwrapAccountKeyWithPassword(NEW_PASSWORD, saved)).toEqual(local.accountKey);
+    expect(saved.userKeyPair).toEqual(local.material.userKeyPair);
+    expect(store.forgetQuickUnlock).toHaveBeenCalledExactlyOnceWith(local.profile.profileId, {
+      keepSession: true,
+    });
+  });
+
+  it("stays when the typed password opens it", async () => {
+    loginWorks();
+    deriveOpaquePassword.mockResolvedValueOnce(opaque(9));
+    const { connect } = renderConnect();
+
+    expect(await connect(PASSWORD)).toBe("online");
+
+    expect(store.saveAccount.mock.calls[0]?.[1]).toEqual(local.material);
+    expect(store.forgetQuickUnlock).not.toHaveBeenCalled();
+  });
+
+  it("stays when the typed password's login opens another account key", async () => {
+    loginWorks();
+    info = { ...info, accountKey: genKey() };
+    deriveOpaquePassword.mockResolvedValueOnce(opaque(9));
+    const { connect } = renderConnect();
+
+    expect(await connect(NEW_PASSWORD)).toBe("rejected");
+
+    expect(store.saveAccount).not.toHaveBeenCalled();
+    expect(store.forgetQuickUnlock).not.toHaveBeenCalled();
+  });
+
+  it("is the one kept with the OPAQUE password of an unconfirmed change, never with another's", async () => {
+    loginWorks();
+    const kept = await wrapGivenAccountKeyForPassword(NEW_PASSWORD, local.accountKey);
+    secretsStore.keepOpaquePassword(opaque(9), kept);
+    const { connect } = renderConnect();
+
+    expect(await connect(opaque(8))).toBe("online");
+    expect(store.saveAccount.mock.calls[0]?.[1]).toEqual(local.material);
+    expect(store.forgetQuickUnlock).not.toHaveBeenCalled();
+
+    info = { ...info, accountKey: local.accountKey.slice() };
+    expect(await connect(opaque(9))).toBe("online");
+    expect(store.saveAccount.mock.calls[1]?.[1]).toEqual({
+      ...kept,
+      userKeyPair: local.material.userKeyPair,
+    });
+    expect(store.forgetQuickUnlock).toHaveBeenCalledOnce();
   });
 });

@@ -1,5 +1,5 @@
 import { normalizeEmail, wipe } from "@repo/crypto";
-import type { AccountKeyMaterial } from "@repo/schema";
+import type { AccountKeyMaterial, ServerKeyWrap } from "@repo/schema";
 import { secretsStore } from "@repo/store";
 import type { AppRouter } from "@repo/types";
 import type { TRPCClient } from "@trpc/client";
@@ -46,7 +46,7 @@ export class PasswordChangeFailedError extends Error {
 
 /**
  * The change was sent, but no answer came back (network): the server may have
- * taken it. Only a login can tell; `material` is the wrap it holds if it did.
+ * taken it. Only a login can tell; `material` is what to store if it did.
  */
 export class PasswordChangeUnconfirmedError extends Error {
   override message = "PasswordChangeUnconfirmedError";
@@ -128,6 +128,7 @@ export async function changeAccountPassword(
   const {
     reply: { attemptId },
     registrationRecord,
+    exportKey,
   } = await registerOpaque(
     await opaqueInputFor(newPassword, email),
     email,
@@ -136,13 +137,19 @@ export async function changeAccountPassword(
     () => new PasswordChangeFailedError(),
   );
 
-  const passwordKeys = await wrapAccountKeyForPassword(newPassword);
-  const changed = { ...passwordKeys, userKeyPair: material.userKeyPair };
+  let serverKeyWrap: ServerKeyWrap;
+  try {
+    serverKeyWrap = await secretsStore.wrapAccountKeyForServer(exportKey);
+  } finally {
+    wipe(exportKey);
+  }
+  const passwordWrap = await wrapAccountKeyForPassword(newPassword);
+  const changed = { ...passwordWrap, userKeyPair: material.userKeyPair };
   try {
     await trpc.user.finishPasswordChange.mutate({
       attemptId,
       registrationRecord,
-      passwordKeys,
+      serverKeyWrap,
     });
   } catch (e) {
     if (isThrottled(e)) throw new LoginThrottledError();
@@ -177,6 +184,7 @@ export async function freshLogin(
   try {
     try {
       const info = await loginUser(trpc, session.hold, account.email, password, onSecondFactor);
+      if (info.accountKey) wipe(info.accountKey);
       // The email now belongs to another account: never touch it.
       if (info.userId !== account.userId || !session.isHeld) throw new failed();
     } catch (e) {

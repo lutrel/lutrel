@@ -5,8 +5,8 @@ vault to an account. Code mostly in `packages/client` (hooks, `src/import/`) and
 
 ## Local vault, durability, export and import
 
-Local vault (no server, no account; ADR 0001 D2): `useCreateLocalVault` → `generateKeyring` (same
-keyring as registration) → `Vault.createLocalVault` stores a `local` profile, the password wrap, the
+Local vault (no server, no account; ADR 0001 D2): `useCreateLocalVault` → `generateLocalKeyring` (the
+registration's keyring with a password wrap in place of the server's) → `Vault.createLocalVault` stores a `local` profile, the password wrap, the
 recovery wrap + verifier (the verifier on local profiles only) and the personal vault atomically, in a new profile
 database next to any others (optional display name). Unlock is password-only (`unlockLocal`), Argon2 rekey happens on the device.
 Where the databases live: web in OPFS (sqlocal, `createWebDriver`); the desktop app (`apps/desktop`) in SQLite
@@ -68,8 +68,9 @@ vault.
 ## Linking a local vault to an account
 
 Linking a local vault to an account (ADR 0001 D9, `useLinkAccount`): password checked locally →
-`registerLocalVault` registers the vault's **own** keyring (`localVaultKeyring`: stored wraps, verifier,
+`registerLocalVault` registers the vault's **own** keyring (`localVaultKeyring`: recovery wrap, verifier,
 keypair, every vault via `finishRegistration`'s `vaults`; nothing re-encrypted, recovery key stays valid)
-and logs in; the account must hold the vault's public key. Then `saveAccount` makes the profile `linked`
+with a server wrap of its account key made from the registration's `export_key` (the password wrap stays on the
+device, ADR 0007) and logs in; the account must hold the vault's public key and its wrap open to the vault's account key. Then `saveAccount` makes the profile `linked`
 (keeps the login's recovery wrap, drops the verifier) **before** `linkServer` goes online: the first sync pushes the outbox,
 which already holds every local version, so the upload resumes by itself. Repeating a half-done link is safe.

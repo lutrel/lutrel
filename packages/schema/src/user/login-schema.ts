@@ -2,7 +2,7 @@ import z from "zod";
 import { canonicalBase64 } from "../base64-schema";
 import { memberVaultSchema } from "../vault-schema";
 import { emailSchema } from "./email-schema";
-import { passwordKeySchema, recoveryWrapSchema, userKeyPairSchema } from "./key-schema";
+import { recoveryWrapSchema, serverKeyWrapSchema, userKeyPairSchema } from "./key-schema";
 import { opaqueMessageSchema } from "./opaque-schema";
 
 /**
@@ -36,7 +36,8 @@ export const loginSuccessSchema = z.object({
   // Ties the device profile to the account (ADR 0001 D2), so a login into
   // another account is noticed before its keys meet this device's data.
   userId: z.string(),
-  userPasswordKeys: passwordKeySchema,
+  // Password logins only: a device login has no export key to open it with (ADR 0007).
+  serverKeyWrap: serverKeyWrapSchema.optional(),
   // Cached on the device for a password reset while offline.
   recoveryKeys: recoveryWrapSchema,
   vaultKeys: z.array(memberVaultSchema),

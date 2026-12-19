@@ -4,7 +4,6 @@ import {
   deriveRecoveryAuthKey,
   encryptXChaChaWithAAD,
   genKey,
-  genPasswordKek,
   genSalt,
   hashRecoveryAuthKey,
   hkdf,
@@ -23,6 +22,7 @@ import { createCaller, loginAndGetAuthKey } from "./_helpers";
 // Spelled out here instead of imported, so a change to the wrap format in
 // @repo/crypto shows up as a failure rather than passing silently.
 const ACCOUNT_KEY_AAD = fromString("lutrel/account-key/v1");
+const SERVER_ACCOUNT_KEY_AAD = fromString("lutrel/server-account-key/v1");
 const vaultKeyAad = (vaultId: string, keyVersion: number) =>
   fromString(`lutrel/vault-key/v1/${vaultId}/${keyVersion}`);
 const privateKeyAad = (keyVersion: number) =>
@@ -38,17 +38,17 @@ async function registerCapturingKeys(email: string, password: string) {
     email,
     registrationRequest: started.registrationRequest,
   });
-  const { registrationRecord } = await started.finish(registrationResponse);
+  const { registrationRecord, exportKey } = await started.finish(registrationResponse);
 
   const recoveryKey = genKey();
   const recoveryKekSaltData = genSalt();
-  const { passwordKek, passwordKekParams, passwordKekSaltData } = await genPasswordKek(password);
+  const serverKek = await hkdf(exportKey, "serverAccountKey");
   const recoveryKek = await hkdf(recoveryKey, "recoveryRootKey", recoveryKekSaltData);
   const accountKey = genKey();
   const [encryptedAccountKey, accountKeyEncryptionNonce] = encryptXChaChaWithAAD(
-    passwordKek,
+    serverKek,
     accountKey,
-    ACCOUNT_KEY_AAD,
+    SERVER_ACCOUNT_KEY_AAD,
   );
   const [encryptedAccountKeyRecovery, accountKeyEncryptionNonceRecovery] = encryptXChaChaWithAAD(
     recoveryKek,
@@ -78,8 +78,6 @@ async function registerCapturingKeys(email: string, password: string) {
       recoveryVerifier: toBase64(
         await hashRecoveryAuthKey(await deriveRecoveryAuthKey(recoveryKey)),
       ),
-      passwordKekParams,
-      passwordKekSalt: toBase64(passwordKekSaltData),
       encryptedAccountKey,
       accountKeyEncryptionNonce,
       encryptedAccountKeyRecovery,
@@ -109,23 +107,19 @@ describe("opaque-flow — register + login round-trip (real crypto, real contain
   const email = "alice@example.com";
   const password = "correct horse battery staple";
 
-  it("accountKey decrypts identically via passwordKek (real Argon2id) and recoveryKek paths", async () => {
+  it("accountKey decrypts identically via serverKek (the login's export key) and recoveryKek paths", async () => {
     const { accountKey, recoveryKey } = await registerCapturingKeys(email, password);
 
     const [user] = await db.select().from(usersTable);
     const stored = await db.query.keysTable.findFirst({ where: { userId: user!.userId } });
     expect(stored).toBeDefined();
 
-    const passwordKek = await retrievePRK(
-      password,
-      fromBase64(stored!.passwordKekSalt),
-      stored!.passwordKekParams,
-    );
-    const decryptedViaPassword = decryptXChaChaWithAAD(
-      passwordKek,
+    const { exportKey } = await loginAndGetAuthKey(email, password);
+    const decryptedViaLogin = decryptXChaChaWithAAD(
+      await hkdf(exportKey, "serverAccountKey"),
       stored!.encryptedAccountKey,
       stored!.accountKeyEncryptionNonce,
-      ACCOUNT_KEY_AAD,
+      SERVER_ACCOUNT_KEY_AAD,
     );
 
     const recoveryKek = await hkdf(
@@ -140,7 +134,7 @@ describe("opaque-flow — register + login round-trip (real crypto, real contain
       ACCOUNT_KEY_AAD,
     );
 
-    expect(Array.from(decryptedViaPassword)).toEqual(Array.from(accountKey));
+    expect(Array.from(decryptedViaLogin)).toEqual(Array.from(accountKey));
     expect(Array.from(decryptedViaRecovery)).toEqual(Array.from(accountKey));
 
     // The two stored account-key wraps must use distinct nonces — the same key
@@ -148,25 +142,25 @@ describe("opaque-flow — register + login round-trip (real crypto, real contain
     expect(stored!.accountKeyEncryptionNonce).not.toBe(stored!.accountKeyEncryptionNonceRecovery);
   });
 
-  it("wrong password yields a different passwordKek that fails AEAD verification", async () => {
+  it("the right password and the database alone don't open the stored wrap", async () => {
     await registerCapturingKeys(email, password);
 
     const [user] = await db.select().from(usersTable);
     const stored = await db.query.keysTable.findFirst({ where: { userId: user!.userId } });
 
-    const wrongKek = await retrievePRK(
-      "WRONG-PASSWORD",
-      fromBase64(stored!.passwordKekSalt),
-      stored!.passwordKekParams,
-    );
-    expect(() =>
-      decryptXChaChaWithAAD(
-        wrongKek,
-        stored!.encryptedAccountKey,
-        stored!.accountKeyEncryptionNonce,
-        ACCOUNT_KEY_AAD,
-      ),
-    ).toThrow();
+    // Every salt in the row, in case the password KEK ever comes back as the server's.
+    for (const salt of [stored!.recoveryKekSalt, stored!.recoveryVerifier]) {
+      const passwordKek = await retrievePRK(password, fromBase64(salt), { t: 1, m: 8, p: 1 });
+      for (const aad of [ACCOUNT_KEY_AAD, SERVER_ACCOUNT_KEY_AAD])
+        expect(() =>
+          decryptXChaChaWithAAD(
+            passwordKek,
+            stored!.encryptedAccountKey,
+            stored!.accountKeyEncryptionNonce,
+            aad,
+          ),
+        ).toThrow();
+    }
   });
 
   it("registration creates the personal vault, and login hands back its key", async () => {

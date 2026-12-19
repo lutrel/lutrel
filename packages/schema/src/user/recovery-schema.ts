@@ -1,7 +1,7 @@
 import z from "zod";
 import { canonicalBase64 } from "../base64-schema";
 import { emailSchema } from "./email-schema";
-import { recoveryWrapSchema, userKeySchema } from "./key-schema";
+import { recoveryKeySchema, recoveryWrapSchema, userKeySchema } from "./key-schema";
 import { opaqueMessageSchema } from "./opaque-schema";
 import { passwordSchema } from "./password-schema";
 
@@ -23,7 +23,7 @@ export const startRecoveryOutputSchema = z.object({
 
 /**
  * Finish recovery: replace the OPAQUE record and the key set (same account key,
- * new password wrap, new recovery key). Vault keys are untouched.
+ * new server wrap, new recovery key). Vault keys are untouched.
  */
 export const finishRecoveryInputSchema = z.object({
   email: emailSchema,
@@ -36,11 +36,12 @@ export const finishRecoveryInputSchema = z.object({
  * A password reset done on the device while the server was out of reach (a
  * linked profile, ADR 0001 D10 amended): what `finishRecovery` needs once
  * online. Kept encrypted under the account key (`sealedPendingRecoverySchema`).
- * `recoveryAuthKey` is the old recovery key's proof, never the key itself.
+ * `recoveryAuthKey` is the old recovery key's proof, never the key itself. The
+ * server wrap is added when it is sent: offline there is no export key (ADR 0007).
  */
 export const pendingRecoverySchema = z.object({
   recoveryAuthKey: canonicalBase64().length(44),
-  userKeys: userKeySchema,
+  recoveryKeys: recoveryKeySchema,
 });
 
 export const sealedPendingRecoverySchema = z.object({

@@ -44,7 +44,6 @@ import {
 } from "react";
 import { preferences } from "../shared/preferences";
 import type { BiometricPrompt, UnlockedState, VaultStatus } from "../shared/protocol";
-import { passwordWrapChanged, type SeenWrap } from "./biometric";
 import { clearClipboard } from "./clipboard";
 import { createDeviceLogins } from "./device-login";
 import { isFirstSyncPending } from "./first-sync";
@@ -151,27 +150,6 @@ function useUnlockedReport(
   // elsewhere) drops it.
   useEffect(() => reportUnlocked(snapshot));
   return reportSeq;
-}
-
-/** The open profile's password wrap, to tell a password change (`passwordWrapChanged`). */
-function wrapOf(store: ClientHooks["store"]): SeenWrap | null {
-  const wrap = store.accountKeyMaterial?.encryptedAccountKey;
-  const profileId = store.active?.entry.profileId;
-  return profileId && wrap ? { profileId, wrap } : null;
-}
-
-/** A password change elsewhere drops the biometric unlock: its wrap opens the old key only. */
-function useDropBiometricOnPasswordChange(store: ClientHooks["store"]) {
-  const seenWrap = useRef<SeenWrap | null>(null);
-  useEffect(() => {
-    const now = wrapOf(store);
-    const changed = passwordWrapChanged(seenWrap.current, now);
-    seenWrap.current = now;
-    if (!changed || !now || !store.biometricKeyMaterial) return;
-    store.forgetQuickUnlock(now.profileId, { keepSession: true }).catch((e: unknown) => {
-      logError("Dropping the biometric unlock after a password change failed", e);
-    });
-  });
 }
 
 function hostStatus({ store, session }: ClientHooks): VaultStatus {
@@ -448,7 +426,6 @@ function HostBridge({ onDeps, onUnlockedChange }: BridgeProps) {
   );
   const when = useCommitWaiters();
   const reportSeq = useUnlockedReport(hooks, onUnlockedChange);
-  useDropBiometricOnPasswordChange(hooks.current.store);
 
   const onDepsRef = useRef(onDeps);
   useEffect(() => {

@@ -5,6 +5,7 @@ import {
   passwordKeySchema,
   recoveryKeySchema,
   recoveryWrapSchema,
+  serverKeyWrapSchema,
   setArgonBounds,
   userKeyPairSchema,
   userKeySchema,
@@ -31,7 +32,11 @@ const VALID_RECOVERY_KEY = {
   accountKeyEncryptionNonceRecovery: b64(24),
   recoveryVerifier: b64(32),
 };
-const VALID_USER_KEY = { ...VALID_PASSWORD_KEY, ...VALID_RECOVERY_KEY };
+const VALID_SERVER_WRAP = {
+  encryptedAccountKey: b64(48),
+  accountKeyEncryptionNonce: b64(24),
+};
+const VALID_USER_KEY = { ...VALID_SERVER_WRAP, ...VALID_RECOVERY_KEY };
 
 describe("argonParams bounds (superRefine)", () => {
   it("accepts the documented default (t=3, m=128MiB, p=1)", () => {
@@ -65,7 +70,7 @@ describe("argonParams bounds (superRefine)", () => {
   });
 });
 
-describe("userKeySchema (merged password + recovery)", () => {
+describe("userKeySchema (merged server wrap + recovery)", () => {
   it("accepts a fully-populated key bundle", () => {
     expect(() => userKeySchema.parse(VALID_USER_KEY)).not.toThrow();
   });
@@ -74,6 +79,14 @@ describe("userKeySchema (merged password + recovery)", () => {
     const incomplete = { ...VALID_USER_KEY };
     delete (incomplete as Record<string, unknown>)[key];
     expect(() => userKeySchema.parse(incomplete)).toThrow();
+  });
+
+  it.each([
+    ["serverKeyWrapSchema", serverKeyWrapSchema],
+    ["userKeySchema", userKeySchema],
+  ])("%s refuses a device's password wrap", (_name, schema) => {
+    const deviceWrap = { ...VALID_RECOVERY_KEY, ...VALID_PASSWORD_KEY };
+    expect(schema.safeParse(deviceWrap).success).toBe(false);
   });
 });
 
@@ -86,6 +99,8 @@ const KEY_FIELDS: [string, string, z.ZodObject, number][] = [
   ["passwordKeySchema", "passwordKekSalt", passwordKeySchema, 44],
   ["passwordKeySchema", "encryptedAccountKey", passwordKeySchema, 64],
   ["passwordKeySchema", "accountKeyEncryptionNonce", passwordKeySchema, 32],
+  ["serverKeyWrapSchema", "encryptedAccountKey", serverKeyWrapSchema, 64],
+  ["serverKeyWrapSchema", "accountKeyEncryptionNonce", serverKeyWrapSchema, 32],
   ["vaultKeyWrapSchema", "encryptedVaultKey", vaultKeyWrapSchema, 64],
   ["vaultKeyWrapSchema", "vaultKeyEncryptionNonce", vaultKeyWrapSchema, 32],
   ["vaultKeyLinkSchema", "encryptedVaultKey", vaultKeyLinkSchema, 64],

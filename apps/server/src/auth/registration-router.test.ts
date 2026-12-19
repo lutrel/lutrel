@@ -28,8 +28,8 @@ async function runRegistration(
     registrationRequest: started.registrationRequest,
     invite,
   });
-  const { registrationRecord } = await started.finish(registrationResponse);
-  const keys = await buildRegistrationKeys(password);
+  const { registrationRecord, exportKey } = await started.finish(registrationResponse);
+  const keys = await buildRegistrationKeys(exportKey);
   const { userKeys } = keys;
   const userKeyPair = { ...keys.userKeyPair, publicKey: publicKey ?? keys.userKeyPair.publicKey };
   const personalVault = { ...keys.personalVault, vaultId: vaultId ?? keys.personalVault.vaultId };
@@ -166,7 +166,7 @@ describe("registrationRouter — edge cases", () => {
         email: "alice@example.com",
         registrationRecord: "AAAA",
         // @ts-expect-error — passing a partial userKeys to trigger schema rejection.
-        userKeys: { passwordKekSalt: "too-short" },
+        userKeys: { recoveryKekSalt: "too-short" },
       }),
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });

@@ -1,5 +1,6 @@
-import { SESSION_SIGNED_OUT, unwrapVaultKey } from "@repo/crypto";
+import { SESSION_SIGNED_OUT, unwrapVaultKey, wrapAccountKeyForServer } from "@repo/crypto";
 import { db, deviceCredentialsTable, keysTable, usersTable, vaultMembersTable } from "@repo/db";
+import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   changeAccountPassword,
@@ -7,24 +8,28 @@ import {
   type PasswordChangeTRPCClient,
   WrongPasswordError,
 } from "../../../../packages/client/src/account/change-password";
+import { wrapGivenAccountKeyForPassword } from "../../../../packages/client/src/account/rekey-password-keys";
 import type { LoginSessionFn } from "../../../../packages/client/src/login";
+import { unwrapAccountKeyWithPassword } from "../../../../packages/client/src/util/derive-password-kek";
 import { secretsStore } from "../../../../packages/store/src/secrets-store";
 import { FRESH_AUTH_WINDOW_MS } from "../../src/auth/auth-middleware";
 import { redis } from "../../src/redis";
+import { purgeClosedKeySets } from "../../src/user/purge-key-sets";
+import { DAY_MS } from "../../src/util/time";
 import { truncateAll } from "../setup/db-helpers";
 import { fakeAuthenticator } from "../setup/fake-authenticator";
 import { clientStartRegistration } from "../setup/opaque-client";
 import { deriveAuthKey } from "../setup/signed-request";
 import { buildTestContext } from "../setup/test-context";
-import { buildUserKeys } from "../setup/user-keys";
 import {
-  accountKeyViaPassword,
+  accountKeyViaLogin,
   activeKeySet,
   callSigned,
   createCaller,
   loginAndGetAuthKey,
   memberWrap,
   register,
+  replaceActiveKeySet,
 } from "./_helpers";
 
 const email = "alice@example.com";
@@ -94,15 +99,9 @@ async function registerAndUnlock() {
   secretsStore.unlockWithAccountKey(accountKey.slice());
   const [user] = await db.select({ userId: usersTable.userId }).from(usersTable);
   if (!user) throw new Error("no user");
-  const keys = await activeKeySet();
   const { userKeyPair } = await loginAndGetAuthKey(email, password);
-  const material = {
-    passwordKekParams: keys.passwordKekParams,
-    passwordKekSalt: keys.passwordKekSalt,
-    encryptedAccountKey: keys.encryptedAccountKey,
-    accountKeyEncryptionNonce: keys.accountKeyEncryptionNonce,
-    userKeyPair,
-  };
+  const passwordWrap = await wrapGivenAccountKeyForPassword(password, accountKey);
+  const material = { ...passwordWrap, userKeyPair };
   return { accountKey, account: { email, userId: user.userId }, material };
 }
 
@@ -146,14 +145,12 @@ describe("password change (real Postgres + Redis)", () => {
       newPassword,
     );
 
-    // The server's new wrap is the one returned, and opens the same account key.
+    // The device's new wrap and the server's open the same account key.
     const after = await activeKeySet();
-    expect(after).toMatchObject({
-      encryptedAccountKey: changed.encryptedAccountKey,
-      passwordKekSalt: changed.passwordKekSalt,
-    });
+    expect(await unwrapAccountKeyWithPassword(newPassword, changed)).toEqual(accountKey);
+    expect(after.encryptedAccountKey).not.toBe(changed.encryptedAccountKey);
     expect(changed.userKeyPair).toEqual(material.userKeyPair);
-    expect(await accountKeyViaPassword(newPassword)).toEqual(accountKey);
+    expect(await accountKeyViaLogin(email, newPassword)).toEqual(accountKey);
     // Recovery wrap and vault keys untouched: the recovery key and records still work.
     expect(after).toMatchObject({
       recoveryKekSalt: before.recoveryKekSalt,
@@ -232,12 +229,28 @@ describe("password change (real Postgres + Redis)", () => {
     expect(await db.select().from(keysTable)).toHaveLength(1);
   });
 
-  it("never sends either password to the server", async () => {
+  it("never sends either password, an export key or the device's wrap to the server", async () => {
     const { account, material } = await registerAndUnlock();
     const captured: CapturedCall[] = [];
     const { trpc, attach } = passwordChangeClient(captured);
+    const before = await loginAndGetAuthKey(email, password);
 
-    await changeAccountPassword(trpc, attach, account, material, password, newPassword);
+    const changed = await changeAccountPassword(
+      trpc,
+      attach,
+      account,
+      material,
+      password,
+      newPassword,
+    );
+    // The registration's export key is every later login's too.
+    const after = await loginAndGetAuthKey(email, newPassword);
+    const secrets = [before.exportKey, after.exportKey].flatMap((key) => [
+      Buffer.from(key).toString("base64"),
+      Buffer.from(key).toString("hex"),
+    ]);
+    for (const wrap of [material, changed])
+      secrets.push(wrap.encryptedAccountKey, wrap.passwordKekSalt);
 
     expect(captured.map((c) => c.path)).toEqual([
       "login.startLogin",
@@ -249,6 +262,8 @@ describe("password change (real Postgres + Redis)", () => {
       const serialized = JSON.stringify(call.input);
       expect(serialized.includes(password), `password leaked in ${call.path}`).toBe(false);
       expect(serialized.includes(newPassword), `new password leaked in ${call.path}`).toBe(false);
+      for (const secret of secrets)
+        expect(serialized.includes(secret), `key material leaked in ${call.path}`).toBe(false);
     }
   });
 
@@ -277,8 +292,8 @@ describe("password change (real Postgres + Redis)", () => {
     await expect(cc.user.startPasswordChange(input)).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 
-  it("refuses to finish when the key set changed since the start", async () => {
-    await register(email, password);
+  /** A password change taken up to its last call, with the server's wrap still to add. */
+  async function startChange(accountKey: Uint8Array) {
     const { sessionId, authKey } = await loginAndGetAuthKey(email, password);
     const started = await clientStartRegistration(newPassword, email);
     const startInput = { email, registrationRequest: started.registrationRequest };
@@ -291,38 +306,98 @@ describe("password change (real Postgres + Redis)", () => {
     );
     const { attemptId, registrationResponse } =
       await startCaller.user.startPasswordChange(startInput);
-    const { registrationRecord } = await started.finish(registrationResponse);
+    const { registrationRecord, exportKey } = await started.finish(registrationResponse);
+    const serverKeyWrap = await wrapAccountKeyForServer(exportKey, accountKey);
 
-    // A concurrent rekey closes the key set the attempt was bound to.
-    const { passwordKekParams, passwordKekSalt, encryptedAccountKey, accountKeyEncryptionNonce } =
-      await buildUserKeys(password);
-    const passwordKeys = {
-      passwordKekParams,
-      passwordKekSalt,
-      encryptedAccountKey,
-      accountKeyEncryptionNonce,
+    const finish = async (wrap = serverKeyWrap) => {
+      const input = { attemptId, registrationRecord, serverKeyWrap: wrap };
+      const caller = await callSigned(
+        sessionId,
+        authKey,
+        "mutation",
+        "user.finishPasswordChange",
+        input,
+      );
+      return await caller.user.finishPasswordChange(input);
     };
-    const rekeyCaller = await callSigned(
-      sessionId,
-      authKey,
-      "mutation",
-      "user.rekeyPasswordKeys",
-      passwordKeys,
-    );
-    await rekeyCaller.user.rekeyPasswordKeys(passwordKeys);
+    return { finish };
+  }
 
-    const finishInput = { attemptId, registrationRecord, passwordKeys };
-    const finishCaller = await callSigned(
-      sessionId,
-      authKey,
-      "mutation",
-      "user.finishPasswordChange",
-      finishInput,
-    );
-    await expect(finishCaller.user.finishPasswordChange(finishInput)).rejects.toMatchObject({
-      code: "CONFLICT",
-    });
+  it("refuses to finish when the key set changed since the start", async () => {
+    const { accountKey } = await register(email, password);
+    const { finish } = await startChange(accountKey);
+
+    await replaceActiveKeySet();
+
+    await expect(finish()).rejects.toMatchObject({ code: "CONFLICT" });
     // The OPAQUE record stayed: the old password still logs in.
     await expect(loginAndGetAuthKey(email, password)).resolves.toBeDefined();
+  });
+
+  it("a change that fails leaves the old record and wrap working together", async () => {
+    const { accountKey } = await register(email, password);
+    const before = await activeKeySet();
+    await register("bob@example.com", password);
+    const { finish } = await startChange(accountKey);
+    const [bobs] = (await db.select().from(keysTable)).filter((k) => k.userId !== before.userId);
+    if (!bobs) throw new Error("no second key set");
+
+    // A wrap that's already stored breaks the insert, inside the transaction.
+    await expect(
+      finish({
+        encryptedAccountKey: bobs.encryptedAccountKey,
+        accountKeyEncryptionNonce: bobs.accountKeyEncryptionNonce,
+      }),
+    ).rejects.toThrow();
+
+    expect(await accountKeyViaLogin(email, password)).toEqual(accountKey);
+    const own = await db.select().from(keysTable).where(eq(keysTable.userId, before.userId));
+    expect(own).toEqual([before]);
+  });
+
+  it("refuses a device's password wrap as the server's", async () => {
+    const { accountKey } = await register(email, password);
+    const { finish } = await startChange(accountKey);
+    const deviceWrap = await wrapGivenAccountKeyForPassword(newPassword, accountKey);
+
+    await expect(finish(deviceWrap as never)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
+  it("two changes at once leave one active key set, opened by its own password only", async () => {
+    const { account, accountKey, material } = await registerAndUnlock();
+    const passwords = [newPassword, "another new master password"];
+
+    const changes = await Promise.allSettled(
+      passwords.map((next) => {
+        const { trpc, attach } = passwordChangeClient();
+        return changeAccountPassword(trpc, attach, account, material, password, next);
+      }),
+    );
+    await redis.flushall();
+
+    const rows = await db.select().from(keysTable);
+    expect(rows.filter((r) => r.valid_to === null)).toHaveLength(1);
+    const logins = await Promise.allSettled(
+      [password, ...passwords].map((candidate) => accountKeyViaLogin(email, candidate)),
+    );
+    const opened = logins.filter((login) => login.status === "fulfilled");
+    expect(opened.map((login) => login.value)).toEqual([accountKey]);
+    expect(changes.filter((change) => change.status === "fulfilled").length).toBeLessThan(2);
+  });
+
+  it("purges closed key sets once the retention window has passed, never the active one", async () => {
+    const { account, accountKey, material } = await registerAndUnlock();
+    const { trpc, attach } = passwordChangeClient();
+    await changeAccountPassword(trpc, attach, account, material, password, newPassword);
+
+    const retentionMs = 14 * DAY_MS;
+    expect(await purgeClosedKeySets(Date.now(), retentionMs)).toBe(0);
+    expect(await db.select().from(keysTable)).toHaveLength(2);
+
+    expect(await purgeClosedKeySets(Date.now() + retentionMs + 60_000, retentionMs)).toBe(1);
+    expect(await db.select().from(keysTable)).toEqual([
+      expect.objectContaining({ valid_to: null }),
+    ]);
+    expect(await accountKeyViaLogin(email, newPassword)).toEqual(accountKey);
   });
 });

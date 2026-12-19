@@ -66,8 +66,6 @@ beforeEach(async () => {
     info: {
       email: "alice@example.com",
       userId: "u-alice",
-      password: PASSWORD,
-      userPasswordKeys: local.material,
       recoveryKeys: loginRecoveryWrap(local.recovery),
       vaultKeys: local.vaults,
       userKeyPair: local.material.userKeyPair,
@@ -86,14 +84,18 @@ describe("useLinkAccount", () => {
       expect(await result.current.linkAccount(" Alice@Example.com ", PASSWORD, "")).toBe(true);
     });
 
-    const [, email, password, keyring, invite] = registerLocalVault.mock.calls[0]!;
+    const [, email, password, keyring, accountKey, invite] = registerLocalVault.mock.calls[0]!;
     expect({ email, password, invite }).toEqual({
       email: "alice@example.com",
       password: PASSWORD,
       invite: undefined,
     });
+    // A copy of the account key for the server's wrap, wiped afterwards; never the device's wrap.
+    expect(accountKey).toEqual(new Uint8Array(32));
+    expect(secretsStore.isVaultUnlocked).toBe(true);
+    expect(JSON.stringify(keyring)).not.toContain("passwordKek");
     expect(keyring).toMatchObject({
-      userKeys: { ...local.recovery, encryptedAccountKey: local.material.encryptedAccountKey },
+      recovery: local.recovery,
       personalVault: { vaultId: local.vaults[0]!.vaultId },
       userKeyPair: local.material.userKeyPair,
     });

@@ -129,9 +129,9 @@ see docs/architecture/auth.md, Web biometric unlock and device login).
   encoded, the host the decoded bytes once the KEK is derived; the strings can't be wiped.
 - **Removal.** "Remove Touch ID unlock" drops the material (`forgetQuickUnlock`) and, online, the server's copy of
   the credential (`user.removeDeviceCredential`, best-effort). A password change elsewhere
-  drops it too: the host sees the open profile's password wrap change (`host/biometric.ts` `passwordWrapChanged`,
-  taken in by the next login here); so does a rewrap of a wrap below the Argon2 floor. The credential stays in
-  the OS's passkey store (iCloud Keychain): nothing in the extension can delete it.
+  drops it too, at the next online unlock with the new password here (`useUnlock`, `useConnectServer`:
+  `forgetQuickUnlock` whenever a login replaces the password wrap). The credential stays in the OS's passkey store
+  (iCloud Keychain): nothing in the extension can delete it.
 
 ## Desktop app unlock
 

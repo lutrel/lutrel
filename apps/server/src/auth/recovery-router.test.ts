@@ -45,8 +45,8 @@ describe("recoveryRouter — input encoding", () => {
       email,
       registrationRequest: started.registrationRequest,
     });
-    const { registrationRecord } = await started.finish(registrationResponse);
-    const { recoveryKey: _, ...userKeys } = await buildUserKeys(password);
+    const { registrationRecord, exportKey } = await started.finish(registrationResponse);
+    const { recoveryKey: _, ...userKeys } = await buildUserKeys(exportKey);
     const input = { email, attemptId: crypto.randomUUID(), userKeys };
     const canonical = withSpareBits(registrationRecord);
 

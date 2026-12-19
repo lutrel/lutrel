@@ -1,5 +1,4 @@
-import { deriveOpaquePassword, normalizeEmail, wipe } from "@repo/crypto";
-import type { PendingRecovery } from "@repo/schema";
+import { deriveOpaquePassword, normalizeEmail, wipe, wrapAccountKeyForServer } from "@repo/crypto";
 import type { ProfileEntry } from "@repo/store";
 import { logError } from "@repo/util";
 import { useCallback, useContext, useState } from "react";
@@ -174,9 +173,12 @@ export function useRecovery() {
 
     // Online, the server learns of it before the device does: a cached wrap
     // the key still opens may be stale (recovered elsewhere since).
-    const sent = networkOffline
-      ? "unreachable"
-      : await sendNow(email, newPassword, recovered.serverRecovery);
+    let sent: Awaited<ReturnType<typeof sendNow>> = "unreachable";
+    try {
+      if (!networkOffline) sent = await sendNow(email, newPassword, recovered);
+    } finally {
+      wipe(recovered.accountKey);
+    }
     if (sent === "refused" || sent === "throttled") {
       wipe(recovered.recoveryKey);
       setRecoveryError(sent === "refused" ? "failed" : "throttled");
@@ -251,10 +253,16 @@ export function useRecovery() {
     return recoveryKey;
   }
 
-  async function sendNow(email: string, newPassword: string, pending: PendingRecovery) {
+  async function sendNow(
+    email: string,
+    newPassword: string,
+    { serverRecovery, accountKey }: LinkedRecovery,
+  ): Promise<"done" | "refused" | "throttled" | "unreachable"> {
     const opaquePassword = await deriveOpaquePassword(newPassword, email);
     try {
-      await finishPendingRecovery(trpc, email, opaquePassword, pending);
+      await finishPendingRecovery(trpc, email, opaquePassword, serverRecovery, (exportKey) =>
+        wrapAccountKeyForServer(exportKey, accountKey),
+      );
       return "done";
     } catch (err) {
       if (err instanceof RecoveryFailedError) return "refused";

@@ -8,8 +8,7 @@ import type { AccountKeyMaterial, VaultUnlockInfo } from "@repo/schema";
 import { type LocalProfile, secretsStore } from "@repo/store";
 import { logError } from "@repo/util";
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
-import { rekeyLocalIfBelowFloor } from "../account/rekey-password-keys";
-import { storeRekeyedWrap } from "../account/store-rekeyed-wrap";
+import { rekeyIfBelowFloor, wrapGivenAccountKeyForPassword } from "../account/rekey-password-keys";
 import type { PendingDeviceLogin, SecondFactorPrompt } from "../login";
 import { staleDeviceCredentialKey } from "../preferences/preference-keys";
 import { usePreferences } from "../providers/PreferencesProvider";
@@ -17,7 +16,7 @@ import { useSecondFactorPrompt } from "../providers/SecondFactorPromptProvider";
 import { SessionContext } from "../providers/SessionProvider";
 import { type ActiveProfile, useStore } from "../providers/StoreProvider";
 import { BiometricGoneError, biometricAuthenticator } from "../util/biometric-authenticator";
-import { derivePasswordKek, unwrapAccountKeyWithPassword } from "../util/derive-password-kek";
+import { derivePasswordKek } from "../util/derive-password-kek";
 import { endServerSession } from "../util/end-server-session";
 import { persistSession } from "../util/persist-session";
 import { removeStaleDeviceCredential } from "../util/remove-stale-device-credential";
@@ -57,27 +56,27 @@ export function useUnlock() {
   /**
    * After an online login (`loginUser`, server session attached): open the
    * account's profile (adding one for an account new to this device, ADR 0001
-   * D2), derive the password KEK, unwrap the account key and with it the vault
-   * keys. Other profiles are never touched. Resolves `false` on a wrong
-   * password (or a vault key that doesn't open), with the server session
-   * revoked again and nothing stored.
+   * D2), wrap the account key the login opened under the typed password for this
+   * device (ADR 0007 D3) and open the vault keys with it. Other profiles are never
+   * touched. Resolves `false` when the server's wrap or a vault key doesn't open,
+   * with the server session revoked again and nothing stored. Takes over and wipes
+   * `info.accountKey`.
    */
   async function unlock(info: VaultUnlockInfo): Promise<boolean> {
     setUnlockError(undefined);
-    const { password, userPasswordKeys, recoveryKeys, vaultKeys, userKeyPair } = info;
-
-    let accountKey: Uint8Array;
-    try {
-      accountKey = await unwrapAccountKeyWithPassword(password, userPasswordKeys);
-    } catch (e) {
-      logError("Vault unlock failed", e);
+    const { password, accountKey, recoveryKeys, vaultKeys, userKeyPair } = info;
+    if (!accountKey) {
+      logError("Vault unlock failed: the server's account key wrap didn't open");
       await failUnlock("failed");
       return false;
     }
 
-    const material: AccountKeyMaterial = { ...userPasswordKeys, userKeyPair };
+    // A profile already here only gets to a login when its own wrap didn't open with the password.
+    const passwordChanged = store.profiles.some((p) => p.userId === info.userId);
     let opened: ActiveProfile;
     try {
+      const passwordWrap = await wrapGivenAccountKeyForPassword(password, accountKey);
+      const material: AccountKeyMaterial = { ...passwordWrap, userKeyPair };
       opened = await store.openAccountProfile(
         { userId: info.userId, email: normalizeEmail(info.email) },
         material,
@@ -92,6 +91,8 @@ export function useUnlock() {
       return false;
     }
 
+    if (passwordChanged) await dropQuickUnlock(opened.entry.profileId);
+
     try {
       unlockWithAccountKey("linked", accountKey, vaultKeys, userKeyPair);
     } catch (e) {
@@ -104,9 +105,17 @@ export function useUnlock() {
     // No OPAQUE password kept: enrolling uses the attached session.
     await persistSession(opened.entry.profileId);
 
-    void storeRekeyedWrap(trpc, store, opened.entry.profileId, password, material);
     void removeStaleDeviceCredential(trpc, preferences, opened.entry.profileId);
     return true;
+  }
+
+  /** The password was changed elsewhere: what unlocked without it goes (ADR 0007 D3). */
+  async function dropQuickUnlock(profileId: string) {
+    try {
+      await store.forgetQuickUnlock(profileId, { keepSession: true });
+    } catch (e) {
+      logError("Removing the biometric unlock failed", e);
+    }
   }
 
   /**
@@ -156,10 +165,13 @@ export function useUnlock() {
     { active, profile, material }: UnlockTarget,
     password: string,
   ) {
+    // Not the typed password: that one just opened the stored wrap, there is nothing to check.
+    const opaquePassword =
+      profile.mode === "linked" && !networkOffline ? secretsStore.copyOpaquePassword() : undefined;
     await persistSession(active.entry.profileId);
-    if (profile.mode === "local") void rekeyLocal(active, password, material);
-    if (profile.mode === "linked" && !networkOffline)
-      void connect(password).then((result) => {
+    void rekey(active, password, material);
+    if (opaquePassword)
+      void connect(opaquePassword).then((result) => {
         releaseIfDone(active)(result);
         if (result === "online")
           void removeStaleDeviceCredential(trpc, preferences, active.entry.profileId);
@@ -255,12 +267,17 @@ export function useUnlock() {
     }
   }
 
-  /** Local profile: raise a password wrap below the Argon2 floor, on the device only. */
-  async function rekeyLocal(active: ActiveProfile, password: string, material: AccountKeyMaterial) {
+  /** Raise a password wrap below the Argon2 floor, on the device only. */
+  async function rekey(active: ActiveProfile, password: string, material: AccountKeyMaterial) {
+    const { profileId } = active.entry;
     try {
-      const rekeyed = await rekeyLocalIfBelowFloor(password, material);
-      if (rekeyed)
-        await store.saveAccount(active.entry.profileId, rekeyed, await active.vault.getVaults());
+      const rekeyed = await rekeyIfBelowFloor(password, material);
+      if (!rekeyed) return;
+      // A password changed meanwhile has its own wrap: this one would bring the old password back.
+      const now = store.current();
+      const stored = now?.accountKeyMaterial?.encryptedAccountKey;
+      if (now?.entry.profileId !== profileId || stored !== material.encryptedAccountKey) return;
+      await store.saveAccount(profileId, rekeyed, null);
     } catch (e) {
       logError("Storing the rekeyed password wrap failed", e);
     }

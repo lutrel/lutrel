@@ -8,11 +8,16 @@ import {
   RegistrationRecord,
   RegistrationResponse,
 } from "@cloudflare/opaque-ts";
-import { OPAQUE_SERVER_IDENTITY, opaqueConfig } from "@repo/crypto";
+import {
+  genKey,
+  OPAQUE_SERVER_IDENTITY,
+  opaqueConfig,
+  wrapAccountKeyForServer,
+} from "@repo/crypto";
 import { opaqueKsf } from "@repo/crypto/services/opaque-ksf";
 import { SECOND_FACTOR_EXPIRED, SECOND_FACTOR_INVALID } from "@repo/schema";
 import { TRPCClientError } from "@trpc/client";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { freshLogin, WrongPasswordError } from "../src/account/change-password";
 import {
   LoginFinishFailedError,
@@ -26,8 +31,22 @@ import {
   SecondFactorExpiredError,
   type SecondFactorPrompt,
 } from "../src/login";
-import { b64ToBytes, bytesToB64, opaqueInputFor } from "../src/opaque";
+import { b64ToBytes, bytesToB64, opaqueInputFor, takeBytes } from "../src/opaque";
 import { SUCCESS, trpcError } from "./fixtures/login-answers";
+
+// Real, but with the key buffers a login takes from opaque-ts in reach of the tests.
+vi.mock("../src/opaque", async (importActual) => {
+  const actual = await importActual<typeof import("../src/opaque")>();
+  return { ...actual, takeBytes: vi.fn(actual.takeBytes) };
+});
+beforeEach(() => void vi.mocked(takeBytes).mockClear());
+
+/** The export key of the one login since the test started, and opaque-ts' own copy. */
+function exportKeyBuffers() {
+  const { calls, results } = vi.mocked(takeBytes).mock;
+  expect(calls).toHaveLength(2);
+  return { library: calls[1]![0], held: results[1]!.value as Uint8Array };
+}
 
 const PASSWORD = "correct horse battery staple";
 const EMAIL = "alice@example.com";
@@ -58,6 +77,9 @@ async function fakeServer({ twoFactor = false, password = PASSWORD } = {}) {
   );
   if (fin instanceof Error) throw fin;
   const record = fin.record.serialize();
+  const accountKey = genKey();
+  const serverKeyWrap = await wrapAccountKeyForServer(Uint8Array.from(fin.export_key), accountKey);
+  const success = { ...SUCCESS, serverKeyWrap };
 
   const attempts = new Map<string, string>();
   let starts = 0;
@@ -100,7 +122,7 @@ async function fakeServer({ twoFactor = false, password = PASSWORD } = {}) {
           );
           if (server.authFinish(ke3, expected) instanceof Error) throw new Error("UNAUTHORIZED");
           if (twoFactor) return { secondFactorRequired: true, challengeId: crypto.randomUUID() };
-          return state.finishAnswer ?? SUCCESS;
+          return state.finishAnswer ?? success;
         },
       },
       verifySecondFactor: {
@@ -108,13 +130,13 @@ async function fakeServer({ twoFactor = false, password = PASSWORD } = {}) {
           verified.push(code);
           if (state.verifyError) throw state.verifyError;
           if (code !== CODE) throw trpcError("UNAUTHORIZED", 401, SECOND_FACTOR_INVALID);
-          return SUCCESS;
+          return success;
         },
       },
     },
   } as unknown as LoginTRPCClient;
 
-  return { trpc, state, verified, starts: () => starts };
+  return { trpc, state, verified, accountKey, starts: () => starts };
 }
 
 /** A prompt answering with `codes` in turn (null: cancel). */
@@ -273,6 +295,67 @@ describe("loginUser — second factor", () => {
   });
 });
 
+describe("loginUser — export key (ADR 0007)", () => {
+  it("is held through the code prompt, opens the account key, and is wiped", async () => {
+    const { trpc, accountKey } = await fakeServer({ twoFactor: true });
+    const prompt = vi.fn<SecondFactorPrompt>(async () => {
+      expect(exportKeyBuffers().held.some((b) => b !== 0)).toBe(true);
+      return CODE;
+    });
+
+    const info = await loginUser(trpc, async () => {}, EMAIL, PASSWORD, prompt);
+
+    expect(prompt).toHaveBeenCalledOnce();
+    expect(info.accountKey).toEqual(accountKey);
+    const { library, held } = exportKeyBuffers();
+    expect([...library, ...held].every((b) => b === 0)).toBe(true);
+    expect(JSON.stringify(info)).not.toContain("export");
+  });
+
+  const failing = async () => {
+    throw new Error("not attached");
+  };
+  it.each<[string, (string | null)[], Error | undefined, (() => Promise<void>)?]>([
+    ["the code prompt is closed", [null], undefined],
+    ["the prompt is closed after a wrong code", ["000000", null], undefined],
+    ["the challenge ran out", [CODE], trpcError("UNAUTHORIZED", 401, SECOND_FACTOR_EXPIRED)],
+    ["the codes are throttled", [CODE], trpcError("TOO_MANY_REQUESTS", 429, "too many")],
+    ["the connection drops", [CODE], new TRPCClientError("Failed to fetch")],
+    ["the session can't be taken over", [CODE], undefined, failing],
+  ])("is wiped when %s", async (_, codes, verifyError, session = async () => {}) => {
+    const { trpc, state } = await fakeServer({ twoFactor: true });
+    state.verifyError = verifyError;
+
+    await expect(loginUser(trpc, session, EMAIL, PASSWORD, promptWith(...codes))).rejects.toThrow();
+
+    const { library, held } = exportKeyBuffers();
+    expect([...library, ...held].every((b) => b === 0)).toBe(true);
+  });
+
+  it("is wiped when the server refuses the finish", async () => {
+    const { trpc, state } = await fakeServer();
+    state.finishError = trpcError("UNAUTHORIZED", 401, "no");
+    await expect(loginUser(trpc, async () => {}, EMAIL, PASSWORD)).rejects.toThrow();
+    expect(exportKeyBuffers().held.every((b) => b === 0)).toBe(true);
+  });
+
+  it.each([
+    ["is missing", undefined],
+    [
+      "was made with another export key",
+      {
+        encryptedAccountKey: btoa("\0".repeat(48)),
+        accountKeyEncryptionNonce: btoa("\0".repeat(24)),
+      },
+    ],
+  ])("gives no account key when the server's wrap %s", async (_, serverKeyWrap) => {
+    const { trpc, state } = await fakeServer();
+    state.finishAnswer = { ...SUCCESS, serverKeyWrap };
+    const info = await loginUser(trpc, async () => {}, EMAIL, PASSWORD);
+    expect(info.accountKey).toBeNull();
+  });
+});
+
 describe("loginUser — request failures", () => {
   const networkError = () => new TRPCClientError("Failed to fetch");
 
@@ -314,13 +397,14 @@ describe("loginUser — request failures", () => {
     );
   });
 
-  it("refuses a login answer with Argon2 params past the bounds, before any session", async () => {
+  it("refuses a login answer with a device's password wrap, before any session", async () => {
     const { trpc, state } = await fakeServer();
     state.finishAnswer = {
       ...SUCCESS,
-      userPasswordKeys: {
-        ...SUCCESS.userPasswordKeys,
-        passwordKekParams: { t: 3, m: 4 * 1024 * 1024, p: 4 },
+      serverKeyWrap: {
+        encryptedAccountKey: btoa("\0".repeat(48)),
+        accountKeyEncryptionNonce: btoa("\0".repeat(24)),
+        passwordKekParams: { t: 3, m: 65536, p: 1 },
       },
     };
     const session = vi.fn(async () => {});

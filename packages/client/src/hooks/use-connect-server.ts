@@ -1,11 +1,17 @@
 import { deriveOpaquePassword, wipe } from "@repo/crypto";
-import type { AccountKeyMaterial, MemberVault, PendingRecovery } from "@repo/schema";
+import type {
+  AccountKeyMaterial,
+  MemberVault,
+  PasswordKeySchema,
+  PendingRecovery,
+} from "@repo/schema";
 import { type LocalProfile, sameVaults, secretsStore } from "@repo/store";
 import { logError } from "@repo/util";
 import { useContext, useRef } from "react";
+import { opensPasswordWrap } from "../account/change-password";
 import { HeldSession } from "../account/held-session";
-import { storeRekeyedWrap } from "../account/store-rekeyed-wrap";
-import { reconnectKeyMaterial, ServerKeyringMismatchError } from "../account/verify-server-keyring";
+import { wrapAccountKeyForPassword } from "../account/rekey-password-keys";
+import { ServerKeyringMismatchError, verifyReconnect } from "../account/verify-server-keyring";
 import {
   type AccountLogin,
   DeviceLoginRejectedError,
@@ -58,15 +64,19 @@ export type ServerLogin = (
   onSecondFactor: SecondFactorPrompt,
 ) => Promise<AccountLogin>;
 
-type AttachOutcome = { result: ConnectResult; profileId?: string; info?: AccountLogin };
-
 type LinkedProfile = Extract<LocalProfile, { mode: "linked" }>;
 
 type AttachTarget = { active: ActiveProfile; profile: LinkedProfile; stored: AccountKeyMaterial };
 
-type AttachAttempt = { session: HeldSession; epoch: number; password?: string };
+/**
+ * This device's new password wrap when the login's password isn't the one of the stored wrap;
+ * asked only once the login opened the server's wrap to the unlocked account key (ADR 0007 D3).
+ */
+type NewPasswordWrap = (stored: AccountKeyMaterial) => Promise<PasswordKeySchema | undefined>;
 
-type CheckedKeys = { cachedVaults: MemberVault[]; material: AccountKeyMaterial };
+type AttachAttempt = { session: HeldSession; epoch: number; newWrap?: NewPasswordWrap };
+
+type CheckedKeys = { cachedVaults: MemberVault[]; newWrap?: PasswordKeySchema };
 
 // One connect at a time, app-wide: the unlock and `useAutoReconnect` can both
 // try right after an unlock, and a second login would only race the first (and
@@ -91,7 +101,7 @@ export function useConnectServer(onSecondFactor?: SecondFactorPrompt) {
   /**
    * `credential`: the password as typed, or an OPAQUE password
    * (`deriveOpaquePassword`), which `connect` takes over and wipes. Only the
-   * typed password can raise a password wrap below the Argon2 floor.
+   * typed password can replace a stored wrap it doesn't open (changed elsewhere).
    * Never throws.
    */
   function connect(credential: string | Uint8Array): Promise<ConnectResult> {
@@ -106,7 +116,7 @@ export function useConnectServer(onSecondFactor?: SecondFactorPrompt) {
    * login unused: the caller discards it. Never throws.
    */
   function connectWithDevice(login: ServerLogin): Promise<ConnectResult> {
-    return join(async (epoch) => (await attach(login, epoch)).result).result;
+    return join((epoch) => attach(login, epoch)).result;
   }
 
   function join(start: (epoch: number) => Promise<ConnectResult>) {
@@ -128,13 +138,21 @@ export function useConnectServer(onSecondFactor?: SecondFactorPrompt) {
     credential: string | Uint8Array,
     epoch: number,
   ): Promise<ConnectResult> {
+    let kept: PasswordKeySchema | undefined;
+    const newWrap: NewPasswordWrap = async (stored) => {
+      if (kept || typeof credential !== "string") return kept;
+      return (await opensPasswordWrap(credential, stored))
+        ? undefined
+        : await wrapAccountKeyForPassword(credential);
+    };
     try {
-      const { result, profileId, info } = await attach(
+      return await attach(
         async (session, email, ask) => {
           const opaquePassword =
             typeof credential === "string"
               ? await deriveOpaquePassword(credential, email)
               : credential;
+          kept = secretsStore.keptPasswordKeys(opaquePassword);
           try {
             await finishPendingReset(email, opaquePassword);
             return await loginWithOpaquePassword(trpc, session, email, opaquePassword, ask);
@@ -143,42 +161,35 @@ export function useConnectServer(onSecondFactor?: SecondFactorPrompt) {
           }
         },
         epoch,
-        typeof credential === "string" ? credential : undefined,
+        newWrap,
       );
-      if (result === "online" && typeof credential === "string" && profileId && info)
-        void storeRekeyedWrap(trpc, storeRef.current, profileId, credential, {
-          ...info.userPasswordKeys,
-          userKeyPair: info.userKeyPair,
-        });
-      return result;
     } finally {
       if (credential instanceof Uint8Array) wipe(credential);
     }
   }
 
-  /** `password`: the typed one, which can check a password wrap that changed on the server. */
   async function attach(
     login: ServerLogin,
     epoch: number,
-    password?: string,
-  ): Promise<AttachOutcome> {
-    if (!stillUnlocked(epoch)) return { result: "cancelled" };
-    if (secretsStore.hasServerSession) return { result: "online" };
+    newWrap?: NewPasswordWrap,
+  ): Promise<ConnectResult> {
+    if (!stillUnlocked(epoch)) return "cancelled";
+    if (secretsStore.hasServerSession) return "online";
     // The profile that is unlocked now: switching profiles locks first.
     const active = storeRef.current.current();
     const profile = active?.profile;
-    if (!active || profile?.mode !== "linked") return { result: "cancelled" };
+    if (!active || profile?.mode !== "linked") return "cancelled";
     const stored = active.accountKeyMaterial;
     if (!stored) {
       logError("The unlocked profile holds no key material to check the server's against");
-      return { result: "unreachable" };
+      return "unreachable";
     }
 
     // Hold the session back until it's checked. A session that is never
     // attached is never used, and dies via its TTL.
     const session = new HeldSession();
     try {
-      return await attachHeld({ active, profile, stored }, login, { session, epoch, password });
+      return await attachHeld({ active, profile, stored }, login, { session, epoch, newWrap });
     } finally {
       session.release();
     }
@@ -188,30 +199,32 @@ export function useConnectServer(onSecondFactor?: SecondFactorPrompt) {
     target: AttachTarget,
     login: ServerLogin,
     attempt: AttachAttempt,
-  ): Promise<AttachOutcome> {
-    const info = await checkedLogin(target.profile, login, attempt);
-    if (typeof info === "string") return { result: info };
-    const checked = await checkedServerKeys(target, info, attempt);
-    if (typeof checked === "string") return { result: checked };
-    if (!stillUnlocked(attempt.epoch)) return { result: "cancelled" };
-
-    const { profileId } = target.active.entry;
-    const result = await adoptSession(profileId, info, checked, attempt);
-    return result === "online" ? { result, profileId, info } : { result };
-  }
-
-  /** The login, once it is this vault's account and the vault is still unlocked. */
-  async function checkedLogin(
-    profile: LinkedProfile,
-    login: ServerLogin,
-    { session, epoch }: AttachAttempt,
-  ): Promise<AccountLogin | ConnectResult> {
+  ): Promise<ConnectResult> {
     let info: AccountLogin;
     try {
-      info = await login(session.hold, profile.email, prompt);
+      info = await login(attempt.session.hold, target.profile.email, prompt);
     } catch (e) {
       return loginFailure(e);
     }
+    let checked: CheckedKeys | ConnectResult;
+    try {
+      const refused = loginRefusal(target.profile, info, attempt);
+      if (refused) return refused;
+      checked = await checkedServerKeys(target, info, attempt);
+    } finally {
+      if (info.accountKey) wipe(info.accountKey);
+    }
+    if (typeof checked === "string") return checked;
+    if (!stillUnlocked(attempt.epoch)) return "cancelled";
+    return await adoptSession(target, info, checked, attempt);
+  }
+
+  /** Why a login can't be used: not this vault's account, or the vault was locked meanwhile. */
+  function loginRefusal(
+    profile: LinkedProfile,
+    info: AccountLogin,
+    { session, epoch }: AttachAttempt,
+  ): ConnectResult | undefined {
     if (!session.isHeld) return "unreachable";
 
     // The email now belongs to another account (e.g. re-registered after a
@@ -221,17 +234,18 @@ export function useConnectServer(onSecondFactor?: SecondFactorPrompt) {
       return "rejected";
     }
     // Re-check: the vault may have been locked during the login.
-    return stillUnlocked(epoch) ? info : "cancelled";
+    return stillUnlocked(epoch) ? undefined : "cancelled";
   }
 
   async function checkedServerKeys(
     { active, stored }: AttachTarget,
     info: AccountLogin,
-    { epoch, password }: AttachAttempt,
+    { epoch, newWrap }: AttachAttempt,
   ): Promise<CheckedKeys | ConnectResult> {
     try {
       const cachedVaults = await active.vault.getVaults();
-      return { cachedVaults, material: await checkedKeyMaterial(info, stored, password) };
+      checkServerKeys(info);
+      return { cachedVaults, newWrap: await newWrap?.(stored) };
     } catch (e) {
       if (!stillUnlocked(epoch)) return "cancelled";
       if (e instanceof ServerKeyringMismatchError) {
@@ -244,12 +258,18 @@ export function useConnectServer(onSecondFactor?: SecondFactorPrompt) {
   }
 
   async function adoptSession(
-    profileId: string,
+    { active, stored }: AttachTarget,
     info: AccountLogin,
-    { cachedVaults, material }: CheckedKeys,
+    { cachedVaults, newWrap }: CheckedKeys,
     { session, epoch }: AttachAttempt,
   ): Promise<ConnectResult> {
+    const { profileId } = active.entry;
+    // As of now: a floor rekey may have stored another wrap during the login.
+    const latest = storeRef.current.current()?.accountKeyMaterial ?? stored;
+    const material = { ...latest, ...newWrap, userKeyPair: info.userKeyPair };
     try {
+      // First: cut off in between, the next connect finds the old wrap and does both again.
+      if (newWrap) await dropQuickUnlock(profileId);
       await storeRef.current.saveAccount(profileId, material, info.vaultKeys, {
         recoveryWrap: info.recoveryKeys,
       });
@@ -266,20 +286,21 @@ export function useConnectServer(onSecondFactor?: SecondFactorPrompt) {
     return "online";
   }
 
-  async function checkedKeyMaterial(
-    info: AccountLogin,
-    stored: AccountKeyMaterial,
-    password?: string,
-  ) {
+  function checkServerKeys(info: AccountLogin) {
     const accountKey = secretsStore.exportAccountKey();
     try {
-      return await reconnectKeyMaterial(
-        info,
-        { accountKey, stored, expected: secretsStore.keptPasswordKeys },
-        password,
-      );
+      verifyReconnect(accountKey, info);
     } finally {
       wipe(accountKey);
+    }
+  }
+
+  /** The password is a new one: what unlocked without it goes (ADR 0007 D3). */
+  async function dropQuickUnlock(profileId: string) {
+    try {
+      await storeRef.current.forgetQuickUnlock(profileId, { keepSession: true });
+    } catch (e) {
+      logError("Removing the biometric unlock failed", e);
     }
   }
 
@@ -301,7 +322,9 @@ export function useConnectServer(onSecondFactor?: SecondFactorPrompt) {
       return;
     }
     try {
-      await finishPendingRecovery(trpc, email, opaquePassword, pending);
+      await finishPendingRecovery(trpc, email, opaquePassword, pending, (exportKey) =>
+        secretsStore.wrapAccountKeyForServer(exportKey),
+      );
     } catch (e) {
       if (!(e instanceof RecoveryFailedError)) throw e;
       logError("The server refused the password reset made on this device");

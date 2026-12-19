@@ -1,15 +1,6 @@
 import { sameAccountKey, unwrapUserPrivateKey, unwrapVaultKey, wipe } from "@repo/crypto";
-import {
-  type AccountKeyMaterial,
-  type MemberVault,
-  type PasswordKeySchema,
-  passwordKeySchema,
-  type UserKeyPair,
-  type VaultUnlockInfo,
-} from "@repo/schema";
-import { unwrapAccountKeyWithPassword } from "../util/derive-password-kek";
-
-type ServerKeyring = Pick<VaultUnlockInfo, "userPasswordKeys" | "userKeyPair" | "vaultKeys">;
+import type { MemberVault, UserKeyPair } from "@repo/schema";
+import type { AccountLogin } from "../login";
 
 /** The server's keys aren't the ones of the account key they were checked against. */
 export class ServerKeyringMismatchError extends Error {
@@ -49,43 +40,17 @@ export function verifyServerKeyring(
 }
 
 /**
- * The key material to store after a reconnect, once the server's keyring is
- * checked against the unlocked account key (`verifyServerKeyring`). The
- * server's password wrap is taken when it is the stored one or the one this
- * device made itself (`expected`: a password change the server didn't
- * confirm), or when it opens with the typed `password` to that same account
- * key. Without the password (an OPAQUE password kept for the reconnect, a
- * device login) any other wrap can't be checked, and the stored one stays.
- * Throws `ServerKeyringMismatchError` when the server's keys aren't this
- * account's.
+ * Checks a reconnect's login against the unlocked `accountKey`: the server's
+ * keyring (`verifyServerKeyring`) and, after a password login, that its wrap
+ * opened to that same key (ADR 0007 D3). A device login gets no wrap to check.
+ * Throws `ServerKeyringMismatchError`.
  */
-export async function reconnectKeyMaterial(
-  server: ServerKeyring,
-  device: { accountKey: Uint8Array; stored: AccountKeyMaterial; expected?: PasswordKeySchema },
-  password?: string,
-): Promise<AccountKeyMaterial> {
-  verifyServerKeyring(device.accountKey, server);
-  const { userPasswordKeys: keys, userKeyPair } = server;
-  const known = [device.stored, device.expected].some((k) => k && samePasswordKeys(k, keys));
-  if (known) return { ...keys, userKeyPair };
-  if (password === undefined) return { ...device.stored, userKeyPair };
-
-  let accountKey: Uint8Array;
-  try {
-    accountKey = await unwrapAccountKeyWithPassword(password, keys);
-  } catch (e) {
-    throw new ServerKeyringMismatchError(e);
-  }
-  try {
-    if (!sameAccountKey(accountKey, device.accountKey)) throw new ServerKeyringMismatchError();
-  } finally {
-    wipe(accountKey);
-  }
-  return { ...keys, userKeyPair };
-}
-
-function samePasswordKeys(a: PasswordKeySchema, b: PasswordKeySchema) {
-  return (Object.keys(passwordKeySchema.shape) as (keyof PasswordKeySchema)[]).every(
-    (key) => JSON.stringify(a[key]) === JSON.stringify(b[key]),
-  );
+export function verifyReconnect(
+  accountKey: Uint8Array,
+  login: Pick<AccountLogin, "accountKey" | "userKeyPair" | "vaultKeys">,
+) {
+  verifyServerKeyring(accountKey, login);
+  if (login.accountKey === undefined) return;
+  if (login.accountKey === null || !sameAccountKey(login.accountKey, accountKey))
+    throw new ServerKeyringMismatchError();
 }

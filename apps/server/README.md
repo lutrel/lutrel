@@ -93,4 +93,4 @@ Integration tests cover the full OPAQUE flow, session lifecycle, replay protecti
 ## Encrypted-at-rest fields
 
 - **Email**: stored as XChaCha20-Poly1305 ciphertext + HMAC-SHA256 lookup hash (server-key derived). Never as plaintext.
-- **Vault key**: stored wrapped twice — once by `passwordKEK` (derived from the user's password via Argon2id), once by `recoveryKEK` (derived from the recovery key the client generated). Server cannot unwrap either.
+- **Account key**: stored wrapped twice — once by `serverKEK` (derived on the client from OPAQUE's `export_key`, ADR 0007), once by `recoveryKEK` (derived from the recovery key the client generated). Server cannot unwrap either.

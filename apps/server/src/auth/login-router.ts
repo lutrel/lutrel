@@ -131,21 +131,21 @@ async function denyIfDisabled(
   throw accountDisabledError();
 }
 
+type KeysFor = Pick<VerifiedLogin, "userId" | "emailHash" | "deviceCredentialId">;
+
 /**
- * What a completed login hands out besides the session: the password and
- * recovery wraps of the account key, the wrap of every vault key the user holds
- * and the current keypair.
+ * What a completed login hands out besides the session: the server's and the
+ * recovery wrap of the account key, the wrap of every vault key the user holds
+ * and the current keypair. A device login gets no server wrap: it has no export
+ * key to open it with (ADR 0007 D3).
  */
 async function loginKeys(
   log: LoginLog | undefined,
   stage: LoginStage,
-  userId: string,
-  emailHash: string,
+  { userId, emailHash, deviceCredentialId }: KeysFor,
 ) {
   const keyQueryRes = await db.query.keysTable.findFirst({
     columns: {
-      passwordKekParams: true,
-      passwordKekSalt: true,
       encryptedAccountKey: true,
       accountKeyEncryptionNonce: true,
       recoveryKekSalt: true,
@@ -181,7 +181,7 @@ async function loginKeys(
     recoveryKekSalt,
     encryptedAccountKeyRecovery,
     accountKeyEncryptionNonceRecovery,
-    ...userPasswordKeys
+    ...serverKeyWrap
   } = keyQueryRes;
   const recoveryKeys = {
     recoveryKekSalt,
@@ -189,7 +189,12 @@ async function loginKeys(
     accountKeyEncryptionNonceRecovery,
   };
 
-  return { userPasswordKeys, recoveryKeys, vaultKeys, userKeyPair };
+  return {
+    ...(!deviceCredentialId && { serverKeyWrap }),
+    recoveryKeys,
+    vaultKeys,
+    userKeyPair,
+  };
 }
 
 /** The session's auth key (base64), derived from the login's session key as the client does. */
@@ -228,7 +233,7 @@ async function completeLogin(log: LoginLog | undefined, stage: LoginStage, login
     return { secondFactorRequired: true as const, challengeId };
   }
 
-  const keys = await loginKeys(log, stage, userId, emailHash);
+  const keys = await loginKeys(log, stage, login);
   if (!deviceCredentialId) await resetLoginThrottle(emailHash);
   const sessionId = await setSession(
     {
@@ -568,7 +573,7 @@ export const loginRouter = router({
         denySecondFactor(log, "revoked", SECOND_FACTOR_EXPIRED, emailHash);
       }
       await denyIfDisabled(log, "verifySecondFactor", userId, emailHash);
-      const keys = await loginKeys(log, "verifySecondFactor", userId, emailHash);
+      const keys = await loginKeys(log, "verifySecondFactor", challenge);
 
       await spendSecondFactorCode(log, { ...challenge, challengeId, throttle }, code, attempts);
       // Single use: a parallel request with another good code gets nothing.

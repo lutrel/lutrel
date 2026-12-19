@@ -7,7 +7,6 @@ export const ACCOUNT_EVENT_TYPES = [
   "login_failed",
   "second_factor_failed",
   "password_changed",
-  "password_keys_updated",
   "account_recovered",
   "email_verified",
   "two_factor_enabled",

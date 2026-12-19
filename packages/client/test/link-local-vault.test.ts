@@ -9,6 +9,7 @@ import {
 } from "@cloudflare/opaque-ts";
 import {
   createVault,
+  genKey,
   getPasswordKekParams,
   OPAQUE_SERVER_IDENTITY,
   opaqueConfig,
@@ -25,11 +26,12 @@ import {
   LinkRejectedError,
   type LinkTRPCClient,
   LinkUnavailableError,
+  type LocalVaultKeyring,
   localVaultKeyring,
   registerLocalVault,
 } from "../src/account/link-local-vault";
 import { b64ToBytes, bytesToB64 } from "../src/opaque";
-import { RegistrationFinishFailedError, type RegistrationKeyring } from "../src/register";
+import { RegistrationFinishFailedError } from "../src/register";
 
 type FinishInput = Parameters<LinkTRPCClient["register"]["finishRegistration"]["mutate"]>[0];
 
@@ -107,7 +109,7 @@ async function fakeServer() {
             recoveryVerifier: _v,
             encryptedAccountKeyRecovery,
             accountKeyEncryptionNonceRecovery,
-            ...userPasswordKeys
+            ...serverKeyWrap
           } = userKeys;
           const vaultKeys: MemberVault[] = [
             { ...personalVault, kind: "personal", role: "owner" },
@@ -116,7 +118,7 @@ async function fakeServer() {
           return {
             sessionId: "s-1",
             userId: account.userId,
-            userPasswordKeys,
+            serverKeyWrap,
             recoveryKeys: {
               recoveryKekSalt,
               encryptedAccountKeyRecovery,
@@ -133,7 +135,9 @@ async function fakeServer() {
   return { trpc, finished, accounts, state };
 }
 
-async function localKeyring(password = PASSWORD): Promise<RegistrationKeyring> {
+async function localKeyring(
+  password = PASSWORD,
+): Promise<[keyring: LocalVaultKeyring, accountKey: Uint8Array]> {
   const local = await generateLocalVault(password);
   const work: MemberVault = {
     ...createVault(local.accountKey, { name: "Work" }),
@@ -141,9 +145,8 @@ async function localKeyring(password = PASSWORD): Promise<RegistrationKeyring> {
     role: "owner",
   };
   const keyring = localVaultKeyring(local.material, local.recovery, [...local.vaults, work]);
-  wipe(local.accountKey);
   wipe(local.recoveryKey);
-  return keyring;
+  return [keyring, local.accountKey];
 }
 
 const previous = getPasswordKekParams();
@@ -187,13 +190,18 @@ describe("localVaultKeyring", () => {
 describe("registerLocalVault", () => {
   it("registers the local keyring as it is and logs in to it, the session held back", async () => {
     const { trpc, finished } = await fakeServer();
-    const keyring = await localKeyring();
+    const [keyring, accountKey] = await localKeyring();
 
-    const { info, session } = await registerLocalVault(trpc, EMAIL, PASSWORD, keyring);
+    const { info, session } = await registerLocalVault(trpc, EMAIL, PASSWORD, keyring, accountKey);
 
-    // Nothing generated: the wraps, the verifier, the keypair and every vault go up unchanged.
+    // The recovery wrap, the verifier, the keypair and every vault go up unchanged; the server's
+    // wrap is new, the device's password wrap stays here.
     expect(finished).toHaveLength(1);
-    expect(finished[0]).toMatchObject({ email: EMAIL, ...keyring });
+    const { recovery, ...unchanged } = keyring;
+    expect(finished[0]).toMatchObject({ email: EMAIL, ...unchanged, userKeys: recovery });
+    expect(JSON.stringify(finished[0])).not.toContain("passwordKek");
+    expect(accountKey.some((b) => b !== 0)).toBe(true);
+    expect(info).not.toHaveProperty("accountKey");
     expect(finished[0]!.vaults).toHaveLength(1);
     expect(info.userKeyPair.publicKey).toBe(keyring.userKeyPair.publicKey);
     expect(info.vaultKeys.map((v) => v.vaultId)).toEqual([
@@ -205,11 +213,11 @@ describe("registerLocalVault", () => {
 
   it("finishes an interrupted link: the account exists, the invite is spent, the login decides", async () => {
     const { trpc, state } = await fakeServer();
-    const keyring = await localKeyring();
-    await registerLocalVault(trpc, EMAIL, PASSWORD, keyring, "invite");
+    const [keyring, accountKey] = await localKeyring();
+    await registerLocalVault(trpc, EMAIL, PASSWORD, keyring, accountKey, "invite");
 
     state.refuseFinish = true;
-    const { info } = await registerLocalVault(trpc, EMAIL, PASSWORD, keyring, "invite");
+    const { info } = await registerLocalVault(trpc, EMAIL, PASSWORD, keyring, accountKey, "invite");
 
     expect(info.userKeyPair.publicKey).toBe(keyring.userKeyPair.publicKey);
   });
@@ -217,18 +225,18 @@ describe("registerLocalVault", () => {
   it("refuses an email taken by another account with another password", async () => {
     const { trpc } = await fakeServer();
     const other = "someone else's password";
-    await registerLocalVault(trpc, EMAIL, other, await localKeyring(other));
+    await registerLocalVault(trpc, EMAIL, other, ...(await localKeyring(other)));
 
-    await expect(registerLocalVault(trpc, EMAIL, PASSWORD, await localKeyring())).rejects.toThrow(
-      LinkRejectedError,
-    );
+    await expect(
+      registerLocalVault(trpc, EMAIL, PASSWORD, ...(await localKeyring())),
+    ).rejects.toThrow(LinkRejectedError);
   });
 
   it("refuses an email taken by another account with the same password", async () => {
     const { trpc } = await fakeServer();
-    await registerLocalVault(trpc, EMAIL, PASSWORD, await localKeyring());
+    await registerLocalVault(trpc, EMAIL, PASSWORD, ...(await localKeyring()));
 
-    const mismatch = registerLocalVault(trpc, EMAIL, PASSWORD, await localKeyring());
+    const mismatch = registerLocalVault(trpc, EMAIL, PASSWORD, ...(await localKeyring()));
     await expect(mismatch).rejects.toThrow(LinkAccountMismatchError);
     // Handed back to be ended, never attached.
     await expect(mismatch).rejects.toMatchObject({
@@ -236,13 +244,22 @@ describe("registerLocalVault", () => {
     });
   });
 
+  it("refuses an account whose server wrap opens to another account key", async () => {
+    const { trpc } = await fakeServer();
+    const [keyring, accountKey] = await localKeyring();
+    await registerLocalVault(trpc, EMAIL, PASSWORD, keyring, accountKey);
+
+    const mismatch = registerLocalVault(trpc, EMAIL, PASSWORD, keyring, genKey());
+    await expect(mismatch).rejects.toThrow(LinkAccountMismatchError);
+  });
+
   it("reports the registration's failure when there is no account to log in to", async () => {
     const { trpc, state, accounts } = await fakeServer();
     state.refuseFinish = true;
 
-    await expect(registerLocalVault(trpc, EMAIL, PASSWORD, await localKeyring())).rejects.toThrow(
-      RegistrationFinishFailedError,
-    );
+    await expect(
+      registerLocalVault(trpc, EMAIL, PASSWORD, ...(await localKeyring())),
+    ).rejects.toThrow(RegistrationFinishFailedError);
     expect(accounts.size).toBe(0);
   });
 });

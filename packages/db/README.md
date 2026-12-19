@@ -18,7 +18,7 @@ Drizzle ORM schema + migrations for [Lutrel](../../README.md). PostgreSQL 19.
 The server never sees plaintext for:
 
 - **email** — XChaCha20-Poly1305 ciphertext + server-keyed HMAC-SHA256 lookup hash
-- **vault key** — wrapped by `passwordKEK` and (separately) by `recoveryKEK`
+- **account key** — wrapped by `serverKEK` (from OPAQUE's `export_key`, ADR 0007) and (separately) by `recoveryKEK`
 
 ## Env
 

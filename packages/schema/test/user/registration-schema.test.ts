@@ -14,8 +14,6 @@ const VALID_USER_KEYS = {
   encryptedAccountKeyRecovery: b64(48),
   accountKeyEncryptionNonceRecovery: b64(24),
   recoveryVerifier: b64(32),
-  passwordKekParams: { t: 3, m: 128 * 1024, p: 1 },
-  passwordKekSalt: b64(32),
   encryptedAccountKey: b64(48),
   accountKeyEncryptionNonce: b64(24),
 };
@@ -98,11 +96,11 @@ describe("finishRegistrationInputSchema composes key-schema", () => {
     expect(() => finishRegistrationInputSchema.parse(valid)).not.toThrow();
   });
 
-  it("rejects when userKeys has out-of-range Argon t", () => {
+  it("rejects a device's password wrap", () => {
     expect(() =>
       finishRegistrationInputSchema.parse({
         ...valid,
-        userKeys: { ...VALID_USER_KEYS, passwordKekParams: { t: 99, m: 128 * 1024, p: 1 } },
+        userKeys: { ...VALID_USER_KEYS, passwordKekParams: { t: 3, m: 128 * 1024, p: 1 } },
       }),
     ).toThrow();
   });

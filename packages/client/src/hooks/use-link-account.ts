@@ -1,4 +1,4 @@
-import { normalizeEmail } from "@repo/crypto";
+import { normalizeEmail, wipe } from "@repo/crypto";
 import type { AccountKeyMaterial } from "@repo/schema";
 import { type LocalProfile, secretsStore } from "@repo/store";
 import { logError } from "@repo/util";
@@ -94,18 +94,23 @@ export function useLinkAccount() {
     const keyring = await readKeyring(active, material);
     if (!keyring) return "failed";
 
+    // Locked during the password check: there is no key to upload.
+    if (secretsStore.lockEpoch !== epoch) return "failed";
+    const accountKey = secretsStore.exportAccountKey();
     let linked: LinkedAccount;
     try {
-      linked = await registerLocalVault(trpc, email, password, keyring, invite);
+      linked = await registerLocalVault(trpc, email, password, keyring, accountKey, invite);
     } catch (e) {
       if (e instanceof LinkAccountMismatchError) await endForeignSession(e.session);
       return linkFailure(e);
+    } finally {
+      wipe(accountKey);
     }
 
     const session = HeldSession.of(linked.session);
     try {
       return await adoptAccount(
-        { profileId: active.entry.profileId, epoch, email },
+        { profileId: active.entry.profileId, epoch, email, material },
         linked.info,
         session,
       );
@@ -126,7 +131,12 @@ export function useLinkAccount() {
 
   /** Makes the profile the new account's, unless the vault was locked or switched meanwhile. */
   async function adoptAccount(
-    { profileId, epoch, email }: { profileId: string; epoch: number; email: string },
+    {
+      profileId,
+      epoch,
+      email,
+      material,
+    }: { profileId: string; epoch: number; email: string; material: AccountKeyMaterial },
     info: LinkedAccount["info"],
     session: HeldSession,
   ): Promise<LinkAccountError | undefined> {
@@ -141,10 +151,10 @@ export function useLinkAccount() {
 
     const profile: LocalProfile = { profileId, mode: "linked", email, userId: info.userId };
     try {
-      // The server's copy of the keyring this vault just uploaded: the same wraps.
+      // The device's password wrap stays; the rest is the keyring this vault just uploaded.
       await store.saveAccount(
         profileId,
-        { ...info.userPasswordKeys, userKeyPair: info.userKeyPair },
+        { ...material, userKeyPair: info.userKeyPair },
         info.vaultKeys,
         { profile, recoveryWrap: info.recoveryKeys },
       );

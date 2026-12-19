@@ -71,7 +71,7 @@ Tests sit next to the code as `*.test.ts(x)`.
 | Add or change a message between contexts | `shared/protocol.ts`, then the receiving side (`background/controller.ts`, `host/host-api.ts`) |
 | Change what the vault answers (logins, TOTP, credentials) | `host/host-api.ts`, `host/logins.ts` |
 | Change unlock, lock, auto-lock | `background/controller.ts`, `host/VaultHost.tsx` |
-| Change Touch ID unlock | `popup/biometric.ts`, `popup/BiometricView.tsx`, `host/biometric.ts` |
+| Change Touch ID unlock | `popup/biometric.ts`, `popup/BiometricView.tsx`, `host/host-api.ts` |
 | Change the desktop app unlock | `background/desktop.ts`, `popup/DesktopView.tsx`, `@repo/crypto` `native-pairing.ts` |
 | Change the popup UI | `popup/*View.tsx`, styled with `@repo/ui` |
 | Change which fields get the inline menu | `content/fields.ts`, `content/inline-menu.ts`, `menu/Menu.tsx` |

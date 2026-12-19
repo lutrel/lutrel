@@ -15,7 +15,7 @@ Shared client-side logic for [Lutrel](../../README.md): auth hooks, the tRPC cli
 
 ## OPAQUE flow (client side)
 
-1. **Register** — `opaque.client.startRegistration` → server → `opaque.client.finishRegistration`. Locally derives `passwordKEK` (Argon2id), generates a `recoveryKey` client-side (server never sees it), and wraps `vaultKey` twice.
+1. **Register** — `opaque.client.startRegistration` → server → `opaque.client.finishRegistration`. Derives `serverKEK` from the registration's `export_key`, generates a `recoveryKey` client-side (server never sees it), and wraps `accountKey` with both. The device's own password wrap (Argon2id) comes with the login and is never uploaded (ADR 0007).
 2. **Login** — `opaque.client.startLogin` → server → `opaque.client.finishLogin`. Derives `sessionKey`. `secretsStore.unlock()` then derives `sessionSecret` + `authKey` via HKDF and stores them in memory.
 
 ## Conventions

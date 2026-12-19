@@ -55,8 +55,6 @@ export function makeKeyRow(userId: string, overrides: Partial<KeyRow> = {}): Key
     keySetId: crypto.randomUUID(),
     userId,
     recoveryKekSalt: `rec-kek-salt-${uniq}`,
-    passwordKekParams: { t: 1, m: 8, p: 1 },
-    passwordKekSalt: `pwd-kek-salt-${uniq}`,
     encryptedAccountKey: `enc-ak-${uniq}`,
     accountKeyEncryptionNonce: `ak-nonce-${uniq}`,
     encryptedAccountKeyRecovery: `enc-ak-rec-${uniq}`,
@@ -78,17 +76,15 @@ export async function insertKey(
 
 export async function insertKeyRow(client: Client, row: KeyRow): Promise<void> {
   await client.query(
-    `INSERT INTO "keys" ("keySetId", "userId", "recoveryKekSalt", "passwordKekParams", "passwordKekSalt",
+    `INSERT INTO "keys" ("keySetId", "userId", "recoveryKekSalt",
                         "encryptedAccountKey", "accountKeyEncryptionNonce",
                         "encryptedAccountKeyRecovery", "accountKeyEncryptionNonceRecovery",
                         "recoveryVerifier")
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
     [
       row.keySetId,
       row.userId,
       row.recoveryKekSalt,
-      JSON.stringify(row.passwordKekParams),
-      row.passwordKekSalt,
       row.encryptedAccountKey,
       row.accountKeyEncryptionNonce,
       row.encryptedAccountKeyRecovery,
@@ -171,8 +167,6 @@ export type KeyRow = {
   keySetId: string;
   userId: string;
   recoveryKekSalt: string;
-  passwordKekParams: { t: number; m: number; p: number };
-  passwordKekSalt: string;
   encryptedAccountKey: string;
   accountKeyEncryptionNonce: string;
   encryptedAccountKeyRecovery: string;

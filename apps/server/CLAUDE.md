@@ -39,7 +39,7 @@ per user) — never `UPDATE` key material in place.
   mobile Settings (`SessionsSection`)
 - `activity` → `activityRouter` (list — the account's security log, `account_events`, see Account activity in
   `docs/architecture/auth.md`) — `protectedProcedure`. Record a new event type with `recordAccountEvent` / `recordAction`
-- `user` → `userRouter` (heartbeat, emailVerificationStatus, sendVerificationCode, verifyEmail, rekeyPasswordKeys, startPasswordChange, finishPasswordChange, deleteAccount, publicKey — another user's public key by email, a verified-only mutation, 60 an hour shared with `vault.invite`;
+- `user` → `userRouter` (heartbeat, emailVerificationStatus, sendVerificationCode, verifyEmail, startPasswordChange, finishPasswordChange, deleteAccount, publicKey — another user's public key by email, a verified-only mutation, 60 an hour shared with `vault.invite`;
   registerDeviceCredential, linkDeviceCredential, removeDeviceCredential (biometric device login: web and extension WebAuthn, desktop Touch ID device key, ADR 0004);
   two-factor: twoFactorStatus, startTotpEnrollment, confirmTotp, disableTotp, regenerateBackupCodes)
 

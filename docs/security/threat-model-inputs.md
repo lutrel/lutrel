@@ -21,10 +21,10 @@ copy does (the table below: records and keys stay encrypted, the plaintext metad
 | Earlier vault keys (after a rotation) | each wrapped by the key that replaced it (AAD: `vaultId` + `keyVersion`); whoever holds the current key opens them all |
 | Vaults lost or left with unsent changes (`revoked_vaults` / `revoked_records`) | the vault's last wrap and chain (as above) and the latest unsent version of each record, under the vault key, until the user copies or discards them |
 | Pinned peer keys (`peerKey:<userId>`), removed members (`removedPeer:<vaultId>:<userId>`) in `key_material` | plaintext public keys of other users this device shared with, and whom it removed from which vault (who you share with is visible) |
-| Account key | wrapped by the Argon2id password KEK, and by the recovery KEK (needs the recovery key to open): `local` profiles keep that recovery wrap + the recovery verifier, `linked` ones the server's recovery wrap without the verifier, refreshed by every login (since 2026-10-23, for a password reset offline) |
-| Pending recovery (`pendingRecovery` in `key_material`; a `linked` profile's password reset made on the device, until the server took or refused it) | XChaCha20-Poly1305 under the account key (AAD `lutrel/pending-recovery/v1`): the old recovery key's proof (`recoveryAuthKey`, never the key) and the new key set (password + recovery wraps, verifier) |
+| Account key | wrapped by the Argon2id password KEK (this device's own wrap, never sent to the server, ADR 0007), and by the recovery KEK (needs the recovery key to open): `local` profiles keep that recovery wrap + the recovery verifier, `linked` ones the server's recovery wrap without the verifier, refreshed by every login (since 2026-10-23, for a password reset offline) |
+| Pending recovery (`pendingRecovery` in `key_material`; a `linked` profile's password reset made on the device, until the server took or refused it) | XChaCha20-Poly1305 under the account key (AAD `lutrel/pending-recovery/v1`): the old recovery key's proof (`recoveryAuthKey`, never the key) and the new recovery wrap and verifier; no password or server wrap |
 | Web biometric enrollment | account key, wrapped with a WebAuthn-PRF-derived key (`packages/crypto/src/biometric.ts`), plus the credential id. A linked profile logs in to the server with the credential itself (device login: the server holds its public key, the private key stays in the authenticator), so nothing stored on the device logs in |
-| Browser extension biometric enrollment (`apps/extension`, Touch ID) | as the web one: the account key, wrapped with a WebAuthn-PRF-derived key, plus the credential id and the PRF salt, in the extension's profile database (`key_material`). The credential's rpId is the web app's host (a host permission; the extension's credential is not the web app's): code on that domain can prompt for it too and, with the credential id and PRF salt (only in the extension's database), would get the same PRF output, still behind the user's Touch ID (see web served-code trust). A linked profile logs in with the credential as web does (device login: the server holds its public key and takes its assertions only from the extension origins it is configured with, `EXTENSION_ORIGINS`, with the web app's host as rpId), so nothing stored on the device logs in; code on the web app's domain that prompts for the credential could sign a device login too, behind the same Touch ID. Dropped by Remove Touch ID unlock (online, the server's copy too) and when a login here brings a new password wrap (a password change elsewhere); the credential itself stays in the OS passkey store |
+| Browser extension biometric enrollment (`apps/extension`, Touch ID) | as the web one: the account key, wrapped with a WebAuthn-PRF-derived key, plus the credential id and the PRF salt, in the extension's profile database (`key_material`). The credential's rpId is the web app's host (a host permission; the extension's credential is not the web app's): code on that domain can prompt for it too and, with the credential id and PRF salt (only in the extension's database), would get the same PRF output, still behind the user's Touch ID (see web served-code trust). A linked profile logs in with the credential as web does (device login: the server holds its public key and takes its assertions only from the extension origins it is configured with, `EXTENSION_ORIGINS`, with the web app's host as rpId), so nothing stored on the device logs in; code on the web app's domain that prompts for the credential could sign a device login too, behind the same Touch ID. Dropped by Remove Touch ID unlock (online, the server's copy too) and when a login here replaces the password wrap (a password change elsewhere); the credential itself stays in the OS passkey store |
 | Browser extension unlocked state (`apps/extension`, while unlocked) | the profile id and its login bundle (account key + server session: session id, `authKey`, salt) in `chrome.storage.session`, so the vault reopens after the browser stops the background or the offscreen document. In memory only (never written to disk by the browser), cleared on browser close, on the auto-lock (the web app's default, 15 min without using the popup), on Lock and on a sign-out from elsewhere; readable by the extension's own pages only (default `TRUSTED_CONTEXTS`, not content scripts), never sent to the popup. No master password and no OPAQUE password; a site's login captured from a submitted form (origin, username, password) waits there too, also while locked, for at most 5 min (see Browser extension save prompt). The extension's preferences (generator defaults & co.) sit in its `localStorage` (no key material); a TOTP secret stays in the vault host, the popup gets only the current code |
 | Browser extension desktop pairing (`apps/extension`, Chrome and Firefox) | the Ed25519 secret key paired with the desktop app and its last unlock counter, in IndexedDB of the extension's origin (on disk, in the browser profile; not readable by content scripts or web pages, never sent to the popup). Whoever holds it gets the paired profile's login bundle from the running desktop app while that profile's vault is open there (see Desktop extension pairings). Not a non-extractable key: it must also open the app's answer through its X25519 form. Stored only once the app confirmed the pairing; dropped by Forget desktop pairing and when the app answers `not_paired` (revoked there) |
 | Native messaging channel (`apps/desktop`, macOS) | between the browser's host process (`lutrel-native-host`) and the running app: a Unix socket `~/Library/Application Support/com.lutrel.pass.desktop/nmh/app.sock` (directory 0700, socket 0600, the app answers only a peer of its own user), one connection per request. Holds nothing at rest. In flight: pairing messages (public key, nonces, signature), signed unlock requests and the sealed login bundle (encrypted to the paired key; the host relays it and never logs it). The browser frames it over the host's stdin / stdout. Any process of the same user can connect to the socket or start the host, so nothing on the channel is trusted without the paired key's signature (see Browser extension unlock through the desktop app) |
@@ -70,20 +70,25 @@ gone.
 
 ## Linked profile (account on the device)
 
-Same local copy as above, so the same offline-guessing exposure: the cached password wrap is the
-one the server holds (the account key wrap is the same on every device), so a device copy is as
-useful to an attacker as the server's key set. Additionally:
+Same local copy as above, so the same offline-guessing exposure: the device's password wrap
+can be guessed against without limit. The server never gets that wrap (ADR 0007). Additionally:
 
-- A password change or recovery elsewhere rewraps the account key; an old device copy still
-  opens with the **old** password, and with it the vault keys of that time. A password change
+- **The server's copy.** The account key there is wrapped with a key from OPAQUE's `export_key`, which depends on the
+  password and on `OPAQUE_OPRF_SEED`. The database alone allows no offline guessing of the master password; the
+  database together with the seed (host compromise, or backups of both in one place) does, at the cost of OPAQUE's
+  Argon2id KSF (64 MiB × 3) per guess. Keep the two backups apart (`docs/ops/deploy.md`, Backups). `export_key` is
+  never stored, sent or logged, and is wiped when a login or registration ends, however it ends.
+
+- A password change or recovery elsewhere rewraps the account key; a device keeps opening with the
+  **old** password until the next online unlock with the new one there, and an old copy always does, and with it the vault keys of that time. A password change
   doesn't rotate vault keys; rotating a vault's key (Settings → Vaults) does: the live records are
   re-encrypted under the new key and the server takes no new ciphertext under the old one, so an
   old copy's keys open only what existed before the rotation (history versions stay under the old
   key, and a device's copy of them stays readable).
-- **Server copy of old wraps.** The server closes the replaced key set (old password wrap, old
+- **Server copy of old wraps.** The server closes the replaced key set (old server wrap, old
   recovery wrap and verifier) and deletes it `KEY_SET_RETENTION_DAYS` (default 14) later, in the
-  hourly purge (`purgeClosedKeySets`). Until then a database leak can still be cracked with the
-  old password or opened with the old recovery key; database backups keep it as long as they
+  hourly purge (`purgeClosedKeySets`). Until then a database leak can still be opened with the old
+  recovery key; the old password opens it only with the replaced OPAQUE record and the OPRF seed as well; database backups keep it as long as they
   are retained.
 - **Password reset on the device** (ADR 0001 D10, amended 2026-10-23). The cached recovery wrap
   lets the recovery key open the account key without the server, as for a `local` profile. That
@@ -189,7 +194,7 @@ Opt-in per device (Settings → Security on web, Settings → General on mobile)
 Opt-in per account (Settings → Security). It gates the **server login** only: with it on, a correct
 OPAQUE finish yields no session and no key material until `login.verifySecondFactor` gets a TOTP
 code (±1 step, each step once) or an unused backup code. Someone with a phished / reused password
-but no authenticator can't pull the password wrap or the vault ciphertext from the server.
+but no authenticator can't pull the account key's wrap or the vault ciphertext from the server.
 
 - **Not a device lock.** A profile cached on the device still unlocks with the master password
   alone (offline-first, ADR 0001); the device copy is exactly as exposed as without two-factor.
@@ -400,8 +405,8 @@ or another extension can and cannot do:
   credential's private key and Touch ID).
 - Argon2 parameters are chosen per device from fixed sets, down to a 64 MiB × 3 floor; the web
   (WASM Argon2) reaches the strong set on a laptop, but lands on the floor where the WASM can't run
-  (pure-JS fallback). A wrap is only redone below the floor, so an
-  account wrapped on a slow device keeps the floor cost until a password change elsewhere.
+  (pure-JS fallback). Each device makes its own wrap, so a slow one
+  doesn't weaken the others' copies.
 - Sharing (ADR 0001 D7): removing a member, a member leaving or declining marks the vault
   `keyRotationNeeded`; the removing device rotates at once, otherwise the next owner or manager
   online does. Until then the server takes puts under the old key; the removed member has no server

@@ -1,6 +1,5 @@
-import type { ArgonParams } from "@repo/schema";
 import { type InferSelectModel, sql } from "drizzle-orm";
-import { index, json, pgTable, timestamp, uniqueIndex, varchar } from "drizzle-orm/pg-core";
+import { index, pgTable, timestamp, uniqueIndex, varchar } from "drizzle-orm/pg-core";
 import { timestamps } from "../utils/columns.helpers";
 import { usersTable } from "./users";
 
@@ -16,12 +15,10 @@ export const keysTable = pgTable(
       .references(() => usersTable.userId, { onDelete: "cascade" }),
 
     // Recovery-side material is copied unchanged into every new key-set version
-    // (e.g. a password rekey), so it is not unique across rows.
+    // (a password change), so it is not unique across rows.
     recoveryKekSalt: varchar().notNull(),
 
-    passwordKekParams: json().notNull().$type<ArgonParams>(),
-    passwordKekSalt: varchar().notNull().unique(),
-
+    // Under a KEK from OPAQUE's export key (ADR 0007), never a password wrap.
     encryptedAccountKey: varchar().notNull().unique(),
     accountKeyEncryptionNonce: varchar().notNull().unique(),
 

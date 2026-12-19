@@ -1,24 +1,24 @@
-import { genKey, getToken } from "@repo/crypto";
-import { db, keysTable } from "@repo/db";
+import { genKey, getToken, unwrapServerAccountKey } from "@repo/crypto";
+import { db, keysTable, usersTable } from "@repo/db";
 import {
   type MemberVault,
-  type PasswordKeySchema,
   type PushChange,
   RECORD_CRYPTO_VERSION,
   type RecoveryWrapSchema,
+  type ServerKeyWrap,
   type UserKeyPair,
   type VaultKeyWrap,
 } from "@repo/schema";
 import { toBase64 } from "@repo/util";
-import { and, isNull } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { expect } from "vitest";
-import { unwrapAccountKeyWithPassword } from "../../../../packages/client/src/util/derive-password-kek";
 import { appRouter } from "../../src/router";
 import { createCallerFactory } from "../../src/trpc";
+import { replaceKeySet } from "../../src/user/replace-key-set";
 import { clientStartLogin, clientStartRegistration } from "../setup/opaque-client";
 import { deriveAuthKey, signRequest } from "../setup/signed-request";
 import { buildTestContext } from "../setup/test-context";
-import { buildRegistrationKeys } from "../setup/user-keys";
+import { buildRegistrationKeys, buildUserKeys } from "../setup/user-keys";
 
 export const createCaller = createCallerFactory(appRouter);
 
@@ -34,9 +34,9 @@ export async function register(
     registrationRequest: started.registrationRequest,
     invite,
   });
-  const { registrationRecord } = await started.finish(registrationResponse);
+  const { registrationRecord, exportKey } = await started.finish(registrationResponse);
   const { recoveryKey, accountKey, userKeys, personalVault, userKeyPair } =
-    await buildRegistrationKeys(password);
+    await buildRegistrationKeys(exportKey);
   await caller.register.finishRegistration({
     email,
     registrationRecord,
@@ -62,7 +62,8 @@ export async function loginAndGetAuthKey(
   authKey: Uint8Array;
   vaultKeys: MemberVault[];
   userKeyPair: UserKeyPair;
-  userPasswordKeys: PasswordKeySchema;
+  serverKeyWrap: ServerKeyWrap | undefined;
+  exportKey: Uint8Array;
   recoveryKeys: RecoveryWrapSchema;
 }> {
   const caller = createCaller(buildTestContext(undefined));
@@ -94,7 +95,8 @@ export async function loginAndGetAuthKey(
     authKey,
     vaultKeys: finished.vaultKeys,
     userKeyPair: finished.userKeyPair,
-    userPasswordKeys: finished.userPasswordKeys,
+    serverKeyWrap: finished.serverKeyWrap,
+    exportKey: result.exportKey,
     recoveryKeys: finished.recoveryKeys,
   };
 }
@@ -120,9 +122,23 @@ export async function activeKeySet() {
   return active;
 }
 
-/** Unwrap the account key from the active key set with a master password. */
-export async function accountKeyViaPassword(pw: string): Promise<Uint8Array> {
-  return unwrapAccountKeyWithPassword(pw, await activeKeySet());
+/** Log in as a new device would and open the account key with what the server hands out. */
+export async function accountKeyViaLogin(email: string, password: string): Promise<Uint8Array> {
+  const { exportKey, serverKeyWrap } = await loginAndGetAuthKey(email, password);
+  if (!serverKeyWrap) throw new Error("no server key wrap");
+  return unwrapServerAccountKey(exportKey, serverKeyWrap);
+}
+
+/** Stands in for a change from elsewhere: another key set, under the OPAQUE record as it is. */
+export async function replaceActiveKeySet() {
+  const active = await activeKeySet();
+  const [user] = await db
+    .select({ registrationRecord: usersTable.registrationRecord })
+    .from(usersTable)
+    .where(eq(usersTable.userId, active.userId));
+  if (!user) throw new Error("no user");
+  const { recoveryKey: _, ...userKeys } = await buildUserKeys(genKey());
+  await db.transaction((tx) => replaceKeySet(tx, active, { userKeys, ...user }));
 }
 
 /** Turn two-factor on from a fresh session; returns the secret and the backup codes. */

@@ -17,6 +17,9 @@ const SECRETS = {
   recoveryAuthKey: "rak-ffff",
   passwordKekSalt: "salt-gggg",
   userKeys: "keys-hhhh",
+  serverKeyWrap: "wrap-jjjj",
+  exportKey: "ek-kkkk",
+  export_key: "ek-llll",
   ciphertext: "ct-0123456789abcdef",
   connectionParams: "cp-signature-iiii",
 };

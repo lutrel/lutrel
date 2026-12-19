@@ -329,13 +329,14 @@ describe("useRecovery — account vault on this device", () => {
     );
     expect(recoveryWrap).not.toHaveProperty("recoveryVerifier");
 
-    // The server's proof is the old key's; the key set is the one just made.
+    // The server's proof is the old key's; the recovery wrap is the one just made. The
+    // server's wrap comes when it's sent, the device's stays here.
     const pending = pendingOf(call);
     expect(pending.recoveryAuthKey).toBe(
       toBase64(await deriveRecoveryAuthKey(keyring.recoveryKey)),
     );
-    expect(pending.userKeys).toMatchObject(recoveryWrap);
-    expect(pending.userKeys.encryptedAccountKey).toBe(material.encryptedAccountKey);
+    expect(pending.recoveryKeys).toMatchObject(recoveryWrap);
+    expect(JSON.stringify(pending)).not.toContain(material.encryptedAccountKey);
     expect(store.forgetQuickUnlock).toHaveBeenCalledWith(ALICE.profileId);
     expect(recoverAccount).not.toHaveBeenCalled();
   });
@@ -352,6 +353,7 @@ describe("useRecovery — account vault on this device", () => {
       "alice@example.com",
       expect.any(Uint8Array),
       pendingOf(call),
+      expect.any(Function),
     );
     expect(store.clearPendingRecovery).toHaveBeenCalledWith(ALICE.profileId);
     expect(recoverAccount).not.toHaveBeenCalled();

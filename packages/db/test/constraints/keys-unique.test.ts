@@ -28,11 +28,7 @@ describe("keys unique constraints", () => {
     await truncateAll(client);
   });
 
-  const uniqueFields: Array<keyof KeyRow> = [
-    "passwordKekSalt",
-    "encryptedAccountKey",
-    "accountKeyEncryptionNonce",
-  ];
+  const uniqueFields: Array<keyof KeyRow> = ["encryptedAccountKey", "accountKeyEncryptionNonce"];
 
   for (const field of uniqueFields) {
     it(`rejects duplicate ${field}`, async () => {

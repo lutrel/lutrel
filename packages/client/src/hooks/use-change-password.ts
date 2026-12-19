@@ -171,8 +171,9 @@ export function useChangePassword(onSecondFactor?: SecondFactorPrompt) {
 
   /**
    * The change got no answer: a login with the new password tells whether the
-   * server took it (it then stores the server's new wrap, `useConnectServer`).
-   * When it didn't, go back online with the current password.
+   * server took it (it then stores `changed`, kept with that password, and drops
+   * the quick unlocks, `useConnectServer`). When it didn't, go back online with
+   * the current password.
    */
   async function confirmChange(
     active: ActiveProfile,
@@ -181,19 +182,20 @@ export function useChangePassword(onSecondFactor?: SecondFactorPrompt) {
     newPassword: string,
     changed: AccountKeyMaterial,
   ): Promise<ChangePasswordError | undefined> {
+    // Kept on when the result is unknown: `useAutoReconnect` tries it once it can.
+    await keepForReconnect(email, newPassword, changed);
     await dropRevokedSession(active);
     const result = await connect(newPassword);
     if (result === "online") {
-      await dropQuickUnlock(active);
+      secretsStore.clearOpaquePassword();
       return undefined;
     }
     if (result === "rejected") {
+      secretsStore.clearOpaquePassword();
       const restored = await connect(currentPassword);
       if (restored !== "online") await keepForReconnect(email, currentPassword);
       return "failed";
     }
-    // Unknown: `useAutoReconnect` tries the new password once it can.
-    await keepForReconnect(email, newPassword, changed);
     return "unconfirmed";
   }
 

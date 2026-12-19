@@ -23,8 +23,8 @@ async function register(email: string, password: string) {
     email,
     registrationRequest: started.registrationRequest,
   });
-  const { registrationRecord } = await started.finish(registrationResponse);
-  const { userKeys, personalVault, userKeyPair } = await buildRegistrationKeys(password);
+  const { registrationRecord, exportKey } = await started.finish(registrationResponse);
+  const { userKeys, personalVault, userKeyPair } = await buildRegistrationKeys(exportKey);
   await caller.register.finishRegistration({
     email,
     registrationRecord,
