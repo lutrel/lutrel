@@ -9,6 +9,7 @@ import {
   genSalt,
   normalizeEmail,
   OPAQUE_SERVER_IDENTITY,
+  type SecretKey,
   unwrapServerAccountKey,
   wipe,
 } from "@repo/crypto";
@@ -111,8 +112,9 @@ export async function loginUser(
   rawEmail: string,
   password: string,
   onSecondFactor: SecondFactorPrompt = noSecondFactor,
+  secretKey?: SecretKey,
 ): Promise<VaultUnlockInfo> {
-  const opaquePassword = await deriveOpaquePassword(password, rawEmail);
+  const opaquePassword = await deriveOpaquePassword(password, rawEmail, secretKey);
   try {
     const login = await loginWithOpaquePassword(
       trpc,

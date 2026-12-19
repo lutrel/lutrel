@@ -1,5 +1,14 @@
-import { type AKEExportKeyPair, OpaqueServer, RegistrationRequest } from "@cloudflare/opaque-ts";
 import {
+  type AKEExportKeyPair,
+  KE2,
+  OpaqueClient,
+  OpaqueServer,
+  RegistrationRecord,
+  RegistrationRequest,
+} from "@cloudflare/opaque-ts";
+import {
+  deriveOpaquePassword,
+  generateSecretKey,
   OPAQUE_SERVER_IDENTITY,
   opaqueConfig,
   unwrapAccountKeyWithRecoveryKey,
@@ -7,10 +16,11 @@ import {
   unwrapUserPrivateKey,
   unwrapVaultKey,
 } from "@repo/crypto";
+import { opaqueKsf } from "@repo/crypto/services/opaque-ksf";
 import { TRPCClientError } from "@trpc/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { generateAccountKeyring } from "../src/account/new-keyring";
-import { b64ToBytes, bytesToB64 } from "../src/opaque";
+import { b64ToBytes, bytesToB64, opaqueInput } from "../src/opaque";
 import {
   RegistrationFinishFailedError,
   RegistrationStartFailedError,
@@ -72,7 +82,7 @@ async function fakeServer() {
     },
   } as unknown as RegistrationTRPCClient;
 
-  return { trpc, finished };
+  return { trpc, finished, server };
 }
 
 describe("registerNewUser", () => {
@@ -169,6 +179,33 @@ describe("registerNewUser", () => {
 
     expect(error).toBeInstanceOf(RegistrationFinishFailedError);
     expect(error).not.toBeInstanceOf(RegistrationUnconfirmedError);
+  });
+
+  it("registers the OPAQUE password derived with the secret key (ADR 0008 D1)", {
+    timeout: 30_000,
+  }, async () => {
+    const { trpc, finished, server } = await fakeServer();
+    const secretKey = generateSecretKey();
+
+    await registerNewUser(trpc, EMAIL, PASSWORD, RECOVERY_KEY.slice(), undefined, secretKey);
+
+    const record = RegistrationRecord.deserialize(
+      opaqueConfig,
+      b64ToBytes(finished[0]!.registrationRecord),
+    );
+    const logsIn = async (key?: Uint8Array) => {
+      const client = new OpaqueClient(opaqueConfig, opaqueKsf);
+      const ke1 = await client.authInit(
+        opaqueInput(await deriveOpaquePassword(PASSWORD, EMAIL, key)),
+      );
+      if (ke1 instanceof Error) throw ke1;
+      const init = await server.authInit(ke1, record, EMAIL, EMAIL);
+      if (init instanceof Error) throw init;
+      const ke2 = KE2.deserialize(opaqueConfig, init.ke2.serialize());
+      return !((await client.authFinish(ke2, OPAQUE_SERVER_IDENTITY, EMAIL)) instanceof Error);
+    };
+    expect(await logsIn(secretKey)).toBe(true);
+    expect(await logsIn()).toBe(false);
   });
 
   it("creates a new keypair per registration", async () => {

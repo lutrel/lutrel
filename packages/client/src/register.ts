@@ -1,4 +1,4 @@
-import { normalizeEmail, wipe } from "@repo/crypto";
+import { normalizeEmail, type SecretKey, wipe } from "@repo/crypto";
 import type { FinishRegistrationInput } from "@repo/schema";
 import type { AppRouter } from "@repo/types";
 import type { TRPCClient } from "@trpc/client";
@@ -58,6 +58,7 @@ export async function registerNewUser(
   password: string,
   newRecoveryKey: Uint8Array,
   invite?: string,
+  secretKey?: SecretKey,
 ): Promise<void> {
   const recoveryKey = newRecoveryKey.slice();
   try {
@@ -73,6 +74,7 @@ export async function registerNewUser(
         return { userKeys: { ...recovery, ...accountKeyWrap }, personalVault, userKeyPair };
       },
       invite,
+      secretKey,
     );
   } finally {
     wipe(recoveryKey);
@@ -95,10 +97,11 @@ export async function registerAccount(
   password: string,
   getKeyring: (exportKey: Uint8Array) => RegistrationKeyring | Promise<RegistrationKeyring>,
   invite?: string,
+  secretKey?: SecretKey,
 ): Promise<void> {
   const email = normalizeEmail(rawEmail);
   const { registrationRecord, exportKey } = await registerOpaque(
-    await opaqueInputFor(password, email),
+    await opaqueInputFor(password, email, secretKey),
     email,
     async (registrationRequest) => {
       try {

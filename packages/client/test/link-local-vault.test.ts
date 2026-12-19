@@ -9,6 +9,7 @@ import {
 } from "@cloudflare/opaque-ts";
 import {
   createVault,
+  generateSecretKey,
   genKey,
   getPasswordKekParams,
   OPAQUE_SERVER_IDENTITY,
@@ -30,6 +31,7 @@ import {
   localVaultKeyring,
   registerLocalVault,
 } from "../src/account/link-local-vault";
+import { loginUser, OpaqueLoginFailedError } from "../src/login";
 import { b64ToBytes, bytesToB64 } from "../src/opaque";
 import { RegistrationFinishFailedError } from "../src/register";
 
@@ -261,5 +263,51 @@ describe("registerLocalVault", () => {
       registerLocalVault(trpc, EMAIL, PASSWORD, ...(await localKeyring())),
     ).rejects.toThrow(RegistrationFinishFailedError);
     expect(accounts.size).toBe(0);
+  });
+});
+
+// ADR 0008 D1: the fake server holds what a breach gives, the database and the OPRF seed.
+describe("an account with a secret key", () => {
+  const login = (trpc: LinkTRPCClient, password: string, secretKey?: Uint8Array) =>
+    loginUser(trpc, async () => {}, EMAIL, password, undefined, secretKey);
+
+  it("opens with the password and the key, never with the password alone", {
+    timeout: 30_000,
+  }, async () => {
+    const { trpc } = await fakeServer();
+    const [keyring, accountKey] = await localKeyring();
+    const secretKey = generateSecretKey();
+    const saved = secretKey.slice();
+
+    const linking = registerLocalVault(
+      trpc,
+      EMAIL,
+      PASSWORD,
+      keyring,
+      accountKey,
+      undefined,
+      secretKey,
+    );
+    // The caller's buffer may go before the link is done (an unmount).
+    wipe(secretKey);
+    await linking;
+
+    await expect(login(trpc, PASSWORD)).rejects.toThrow(OpaqueLoginFailedError);
+    await expect(login(trpc, PASSWORD, generateSecretKey())).rejects.toThrow(
+      OpaqueLoginFailedError,
+    );
+    const opened = await login(trpc, PASSWORD, saved);
+    expect(opened.accountKey).toEqual(accountKey);
+  });
+
+  it("links without a key as before: the password alone opens it", async () => {
+    const { trpc } = await fakeServer();
+    const [keyring, accountKey] = await localKeyring();
+    await registerLocalVault(trpc, EMAIL, PASSWORD, keyring, accountKey);
+
+    await expect(login(trpc, PASSWORD, generateSecretKey())).rejects.toThrow(
+      OpaqueLoginFailedError,
+    );
+    expect((await login(trpc, PASSWORD)).accountKey).toEqual(accountKey);
   });
 });

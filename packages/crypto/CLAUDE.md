@@ -43,6 +43,14 @@ Every derivation from a password goes through `normalizePassword` (NFKC): `genPa
 in `packages/client` `derivePasswordKek`, the rekey and the export key. `retrievePRK` / `argon2idAsync` take the string
 as given. No raw-form fallback. Details: `docs/architecture/auth.md`.
 
+## Secret key (ADR 0008)
+
+`src/secret-key.ts`: `generateSecretKey`, `formatSecretKey` (`L1-` and groups, Luhn mod 32 check character),
+`parseSecretKey` (on the device only; names a recovery key typed in its place). A `SecretKey` is the ASCII of the
+canonical form, the bytes `deriveOpaquePassword` mixes in with a second HKDF (`lutrel/opaque-password/secret-key/v1`,
+ADR 0008 D1); without one the derivation is today's. Both values are pinned in `test/hash.test.ts`. Never send or log
+the key.
+
 ## Key buffers
 
 The WebAuthn PRF output is wiped once the biometric KEK is derived (`biometricKekFrom`, zeroes the browser's buffer).

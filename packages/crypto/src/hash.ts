@@ -1,5 +1,6 @@
 import { hkdf as hkdf_, hmac, sha256 } from "@noble/hashes/webcrypto.js";
 import { fromString } from "@repo/util";
+import { SECRET_KEY_BYTES, type SecretKey } from "./secret-key";
 import { type ArgonOpts, argon2idAsync } from "./util/argon2-impl";
 import { hkdfInfo } from "./util/constants";
 import { genSalt, wipe } from "./util/secrets-utils";
@@ -128,18 +129,44 @@ export function normalizePassword(password: string): string {
   return password.normalize("NFKC");
 }
 
+const OPAQUE_PASSWORD_BYTES = 32;
+
 /**
  * What OPAQUE gets instead of the password (registration, login, password
  * change, recovery). A device keeps it to reconnect or re-run the login after
  * a biometric unlock: unlike the password string it can be wiped, and it is
  * worthless for any other account or site.
+ *
+ * With the account's secret key (`generateSecretKey` / `parseSecretKey`) it is mixed in by a
+ * second HKDF, so the server's data opens to no password guess without it (ADR 0008 D1).
  */
-export async function deriveOpaquePassword(password: string, email: string): Promise<Uint8Array> {
-  const passwordBytes = fromString(normalizePassword(password));
+export async function deriveOpaquePassword(
+  password: string,
+  email: string,
+  secretKey?: SecretKey,
+): Promise<Uint8Array> {
+  let input: Uint8Array | undefined;
+  if (secretKey) {
+    if (secretKey.length !== SECRET_KEY_BYTES) throw new Error("not a canonical secret key");
+    // Copied before the first await: a caller unmounting wipes its own.
+    input = new Uint8Array(OPAQUE_PASSWORD_BYTES + SECRET_KEY_BYTES);
+    input.set(secretKey, OPAQUE_PASSWORD_BYTES);
+  }
   try {
-    return await hkdf(passwordBytes, "opaquePassword", fromString(normalizeEmail(email)));
+    const salt = fromString(normalizeEmail(email));
+    const passwordBytes = fromString(normalizePassword(password));
+    let derived: Uint8Array;
+    try {
+      derived = await hkdf(passwordBytes, "opaquePassword", salt, OPAQUE_PASSWORD_BYTES);
+    } finally {
+      wipe(passwordBytes);
+    }
+    if (!input) return derived;
+    input.set(derived);
+    wipe(derived);
+    return await hkdf(input, "opaquePasswordSecretKey", salt, OPAQUE_PASSWORD_BYTES);
   } finally {
-    wipe(passwordBytes);
+    if (input) wipe(input);
   }
 }
 

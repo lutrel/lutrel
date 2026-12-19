@@ -24,6 +24,7 @@ describe("protocol strings", () => {
       emailCode,
       mailDomain,
       hkdfInfo.serverAccountKey,
+      hkdfInfo.opaquePasswordSecretKey,
     ].map(toString);
     expect(actual).toEqual([
       "lutrel/seal/auth/v2",
@@ -34,6 +35,7 @@ describe("protocol strings", () => {
       "lutrel/email-code/v1",
       "lutrel/mail-domain/v1",
       "lutrel/server-account-key/v1",
+      "lutrel/opaque-password/secret-key/v1",
     ]);
   });
 

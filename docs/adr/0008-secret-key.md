@@ -1,6 +1,6 @@
 # ADR 0008 — Optional secret key, mixed into the OPAQUE password
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-19
 - **Tracking:** PB-210 (builds on ADR 0002 and ADR 0007)
 
@@ -123,7 +123,9 @@ both back). The key comes from exactly one of four places:
   `SignInSheet` and `ReconnectSheet`, and the desktop app through the web forms. A profile that stores a key shows
   it there as "Stored secret key" (masked) with two actions: type another, or "Sign in without a secret key". The
   login uses exactly what the form shows. `signInToAccount` takes the key with the email and password and passes it
-  through `unlockByEmail` to `unlockLocal` and to `loginUser`.
+  through `unlockByEmail` to `unlockLocal` and to `loginUser`. The key a recovery hands to the sign-in (D7) comes
+  this way too: mobile `SignInSheet` opens with it filled in, and web `RecoverPage` passes it to `signInToAccount`
+  (or fills `AccountLoginPage`'s field when it falls back to it).
 - **A pending link or a pending reset of the profile** (D4 Linking, D7). While one exists, the key sealed in it wins
   over the stored one: linking's registration and login use the pending link's, a reconnect the pending reset's.
 - **Otherwise the stored key**: the unlock card (`useUnlock`'s `reconnectPassword` and its server fallback
@@ -190,9 +192,13 @@ login. That is the only cost, in every flow.
   ADR 0001 D10) drops the pending link in its transaction and issues its own kit with the recovery key alone: the
   pending link was never proven, and the next link offers the choice again. If that link's registration had
   committed, its account keeps the email, and the next link is refused as "email taken". The way out is recovering
-  that account with the dropped kit (D7). Turning the key off is in the settings once linked. Linking without a key
-  writes no pending link: no new recovery key, no kit, as today. `CreateAccountDialog` and `CreateAccountSheet` gain
-  the kit step.
+  that account with the dropped kit (D7), choosing "No secret key" and the local vault's password as the new one,
+  then making the next link without a key too: the only choice that opens the recovered account, as a key would
+  write a pending link whose login that keyless account refuses for good. That link registers nothing new and logs
+  in to that account, so only that recovery lets it through. The same way out holds when the local password changed
+  after the registration committed. The key can be turned on in the settings once linked, and turned off there too.
+  Linking without a key writes no pending link: no new recovery key, no kit, as today. `CreateAccountDialog` and
+  `CreateAccountSheet` gain the kit step.
 
 ### D5 — Adding a device: setup code and manual entry
 

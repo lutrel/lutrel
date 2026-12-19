@@ -1,4 +1,4 @@
-import { normalizeEmail, wipe } from "@repo/crypto";
+import { normalizeEmail, type SecretKey, wipe } from "@repo/crypto";
 import type { AccountKeyMaterial, ServerKeyWrap } from "@repo/schema";
 import { secretsStore } from "@repo/store";
 import type { AppRouter } from "@repo/types";
@@ -113,51 +113,59 @@ export async function changeAccountPassword(
   newPassword: string,
   onSecondFactor?: SecondFactorPrompt,
   beforeLogin: () => Promise<void> = async () => {},
+  secretKey?: SecretKey,
 ): Promise<AccountKeyMaterial> {
-  const email = normalizeEmail(account.email);
-  await beforeLogin();
-  await freshLogin(
-    trpc,
-    attach,
-    { ...account, email },
-    currentPassword,
-    PasswordChangeFailedError,
-    onSecondFactor,
-  );
-
-  const {
-    reply: { attemptId },
-    registrationRecord,
-    exportKey,
-  } = await registerOpaque(
-    await opaqueInputFor(newPassword, email),
-    email,
-    (registrationRequest) =>
-      callServer(() => trpc.user.startPasswordChange.mutate({ email, registrationRequest })),
-    () => new PasswordChangeFailedError(),
-  );
-
-  let serverKeyWrap: ServerKeyWrap;
+  // A copy: it is used after awaits, and a caller unmounting wipes its own.
+  const key = secretKey?.slice();
   try {
-    serverKeyWrap = await secretsStore.wrapAccountKeyForServer(exportKey);
-  } finally {
-    wipe(exportKey);
-  }
-  const passwordWrap = await wrapAccountKeyForPassword(newPassword);
-  const changed = { ...passwordWrap, userKeyPair: material.userKeyPair };
-  try {
-    await trpc.user.finishPasswordChange.mutate({
-      attemptId,
+    const email = normalizeEmail(account.email);
+    await beforeLogin();
+    await freshLogin(
+      trpc,
+      attach,
+      { ...account, email },
+      currentPassword,
+      PasswordChangeFailedError,
+      onSecondFactor,
+      key,
+    );
+
+    const {
+      reply: { attemptId },
       registrationRecord,
-      serverKeyWrap,
-    });
-  } catch (e) {
-    if (isThrottled(e)) throw new LoginThrottledError();
-    if (!isServerAnswer(e)) throw new PasswordChangeUnconfirmedError(changed);
-    throw new PasswordChangeFailedError();
-  }
+      exportKey,
+    } = await registerOpaque(
+      await opaqueInputFor(newPassword, email, key),
+      email,
+      (registrationRequest) =>
+        callServer(() => trpc.user.startPasswordChange.mutate({ email, registrationRequest })),
+      () => new PasswordChangeFailedError(),
+    );
 
-  return changed;
+    let serverKeyWrap: ServerKeyWrap;
+    try {
+      serverKeyWrap = await secretsStore.wrapAccountKeyForServer(exportKey);
+    } finally {
+      wipe(exportKey);
+    }
+    const passwordWrap = await wrapAccountKeyForPassword(newPassword);
+    const changed = { ...passwordWrap, userKeyPair: material.userKeyPair };
+    try {
+      await trpc.user.finishPasswordChange.mutate({
+        attemptId,
+        registrationRecord,
+        serverKeyWrap,
+      });
+    } catch (e) {
+      if (isThrottled(e)) throw new LoginThrottledError();
+      if (!isServerAnswer(e)) throw new PasswordChangeUnconfirmedError(changed);
+      throw new PasswordChangeFailedError();
+    }
+
+    return changed;
+  } finally {
+    if (key) wipe(key);
+  }
 }
 
 /**
@@ -179,11 +187,19 @@ export async function freshLogin(
   password: string,
   failed: new () => Error,
   onSecondFactor: SecondFactorPrompt = noSecondFactor,
+  secretKey?: SecretKey,
 ): Promise<void> {
   const session = new HeldSession();
   try {
     try {
-      const info = await loginUser(trpc, session.hold, account.email, password, onSecondFactor);
+      const info = await loginUser(
+        trpc,
+        session.hold,
+        account.email,
+        password,
+        onSecondFactor,
+        secretKey,
+      );
       if (info.accountKey) wipe(info.accountKey);
       // The email now belongs to another account: never touch it.
       if (info.userId !== account.userId || !session.isHeld) throw new failed();

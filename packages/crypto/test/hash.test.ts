@@ -1,4 +1,6 @@
+import { hkdf as nobleHkdf } from "@noble/hashes/hkdf.js";
 import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
 import { fromString } from "@repo/util";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import {
@@ -149,6 +151,47 @@ describe("hashDeviceName", () => {
 });
 
 describe("deriveOpaquePassword", () => {
+  const SECRET_KEY = fromString(`L1${"ABCDEFGHJKMNPQRSTVWXYZ0123"}`);
+
+  // Every account's OPAQUE record is registered with these: a change locks everyone out.
+  it("derives the pinned value without a secret key, and with one (ADR 0008 D1)", async () => {
+    expect(bytesToHex(await deriveOpaquePassword("hunter2", "alice@example.com"))).toBe(
+      "8295c226d407f1b8ea19a3cc62ebd12e7f3047c4686c766d8dc11b903921a886",
+    );
+    expect(bytesToHex(await deriveOpaquePassword("hunter2", "alice@example.com", SECRET_KEY))).toBe(
+      "fb1075fc5f12fd5cf10e5f6fba29d9cb7b6a7795b3e6f11f72c5304cfab71c21",
+    );
+  });
+
+  it("mixes the key into the password's HKDF output, salted with the account", async () => {
+    const salt = fromString("alice@example.com");
+    const withoutKey = await deriveOpaquePassword("hunter2", "Alice@Example.com");
+    const expected = nobleHkdf(
+      sha256,
+      new Uint8Array([...withoutKey, ...SECRET_KEY]),
+      salt,
+      fromString("lutrel/opaque-password/secret-key/v1"),
+      32,
+    );
+    expect(await deriveOpaquePassword("hunter2", "Alice@Example.com", SECRET_KEY)).toEqual(
+      expected,
+    );
+  });
+
+  it("differs per secret key, and leaves the caller's key as it is", async () => {
+    const other = fromString(`L1${"0".repeat(26)}`);
+    const a = await deriveOpaquePassword("hunter2", "alice@example.com", SECRET_KEY);
+    expect(await deriveOpaquePassword("hunter2", "alice@example.com", other)).not.toEqual(a);
+    expect(await deriveOpaquePassword("hunter2", "alice@example.com")).not.toEqual(a);
+    expect(SECRET_KEY).toEqual(fromString(`L1${"ABCDEFGHJKMNPQRSTVWXYZ0123"}`));
+  });
+
+  it("refuses a key that isn't in its canonical form", async () => {
+    await expect(
+      deriveOpaquePassword("hunter2", "alice@example.com", fromString("L1-ABCDE")),
+    ).rejects.toThrow();
+  });
+
   it("is 32 bytes, the same for the email in any case", async () => {
     const a = await deriveOpaquePassword("hunter2", "Alice@Example.com ");
     expect(a.length).toBe(32);

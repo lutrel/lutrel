@@ -1,17 +1,26 @@
-import { OpaqueServer, RegistrationRequest } from "@cloudflare/opaque-ts";
 import {
+  KE2,
+  OpaqueClient,
+  OpaqueServer,
+  RegistrationRecord,
+  RegistrationRequest,
+} from "@cloudflare/opaque-ts";
+import {
+  deriveOpaquePassword,
   generateRecoveryKeys,
+  generateSecretKey,
   genKey,
   OPAQUE_SERVER_IDENTITY,
   opaqueConfig,
   unwrapAccountKeyWithRecoveryKey,
 } from "@repo/crypto";
+import { opaqueKsf } from "@repo/crypto/services/opaque-ksf";
 import type { UserKeySchema } from "@repo/schema";
 import { toBase64 } from "@repo/util";
 import { TRPCClientError } from "@trpc/client";
 import { describe, expect, it } from "vitest";
 import { LoginThrottledError } from "../src/login";
-import { b64ToBytes, bytesToB64 } from "../src/opaque";
+import { b64ToBytes, bytesToB64, opaqueInput } from "../src/opaque";
 import {
   RecoveryFailedError,
   type RecoveryTRPCClient,
@@ -35,6 +44,7 @@ async function account(finish: () => void) {
   const accountKey = genKey();
   const { recoveryKey, ...recoveryKeys } = await generateRecoveryKeys(accountKey);
   const committed: UserKeySchema[] = [];
+  const records: string[] = [];
   const trpc = {
     recovery: {
       startRecovery: {
@@ -51,14 +61,33 @@ async function account(finish: () => void) {
         },
       },
       finishRecovery: {
-        mutate: async ({ userKeys }: { userKeys: UserKeySchema }) => {
+        mutate: async ({
+          userKeys,
+          registrationRecord,
+        }: {
+          userKeys: UserKeySchema;
+          registrationRecord: string;
+        }) => {
           committed.push(userKeys);
+          records.push(registrationRecord);
           finish();
         },
       },
     },
   } as unknown as RecoveryTRPCClient;
-  return { trpc, accountKey, oldKey: toBase64(recoveryKey), committed };
+  /** Whether `password` (with `secretKey`) logs in to the record the recovery committed. */
+  async function logsIn(password: string, secretKey?: Uint8Array): Promise<boolean> {
+    const record = RegistrationRecord.deserialize(opaqueConfig, b64ToBytes(records.at(-1)!));
+    const client = new OpaqueClient(opaqueConfig, opaqueKsf);
+    const opaquePassword = await deriveOpaquePassword(password, EMAIL, secretKey);
+    const ke1 = await client.authInit(opaqueInput(opaquePassword));
+    if (ke1 instanceof Error) throw ke1;
+    const init = await server.authInit(ke1, record, EMAIL, EMAIL);
+    if (init instanceof Error) throw init;
+    const ke2 = KE2.deserialize(opaqueConfig, init.ke2.serialize());
+    return !((await client.authFinish(ke2, OPAQUE_SERVER_IDENTITY, EMAIL)) instanceof Error);
+  }
+  return { trpc, accountKey, oldKey: toBase64(recoveryKey), committed, logsIn };
 }
 
 function failing(error: Error) {
@@ -68,6 +97,22 @@ function failing(error: Error) {
 }
 
 describe("recoverAccount", () => {
+  // ADR 0008 D7: the recovery key alone recovers, whatever key the account had.
+  it("registers the new password with the new secret key, or without one", {
+    timeout: 30_000,
+  }, async () => {
+    const { trpc, oldKey, logsIn } = await account(() => {});
+    const secretKey = generateSecretKey();
+
+    await recoverAccount(trpc, EMAIL, oldKey, "new password", genKey(), secretKey);
+    expect(await logsIn("new password", secretKey)).toBe(true);
+    expect(await logsIn("new password")).toBe(false);
+
+    await recoverAccount(trpc, EMAIL, oldKey, "newer password", genKey());
+    expect(await logsIn("newer password")).toBe(true);
+    expect(await logsIn("newer password", secretKey)).toBe(false);
+  });
+
   it.each([
     ["a lost reply", new TRPCClientError("Failed to fetch")],
     ["a server failing after its commit", serverError("INTERNAL_SERVER_ERROR", 500)],

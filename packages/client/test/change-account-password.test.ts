@@ -12,12 +12,17 @@ import type { LoginSessionFn } from "../src/login";
 // The OPAQUE and Argon2 steps are replaced: only the order of the server calls is under test.
 const loginUser = vi.hoisted(() => vi.fn());
 const exportKey = vi.hoisted(() => new Uint8Array(32));
+/** Copies of the secret key each step got, taken when it got it. */
+const keysSeen = vi.hoisted(() => [] as [step: string, key: Uint8Array | undefined][]);
 vi.mock("../src/login", async (importActual) => ({
   ...(await importActual<object>()),
   loginUser,
 }));
 vi.mock("../src/opaque", () => ({
-  opaqueInputFor: async () => "input",
+  opaqueInputFor: async (_password: string, _email: string, key?: Uint8Array) => {
+    keysSeen.push(["register", key?.slice()]);
+    return "input";
+  },
   registerOpaque: async (
     _input: string,
     _email: string,
@@ -41,8 +46,10 @@ beforeEach(() => {
   exportKey.fill(7);
   finish.mockReset();
   calls = [];
-  loginUser.mockImplementation(async (_trpc, hold: LoginSessionFn) => {
+  keysSeen.length = 0;
+  loginUser.mockImplementation(async (_trpc, hold: LoginSessionFn, ...rest: unknown[]) => {
     calls.push("login");
+    keysSeen.push(["login", (rest[3] as Uint8Array | undefined)?.slice()]);
     await hold("s-fresh", new Uint8Array(32).fill(1), new Uint8Array(32).fill(2));
     return { userId: ALICE.userId };
   });
@@ -87,6 +94,39 @@ describe("changeAccountPassword", () => {
       "attach",
       "startPasswordChange",
       "finishPasswordChange",
+    ]);
+  });
+
+  it("uses the secret key for the fresh login and the new record, copied up front", async () => {
+    const secretKey = new Uint8Array(28).fill(65);
+
+    const change = changeAccountPassword(
+      trpc,
+      async () => {},
+      ALICE,
+      material,
+      "current password",
+      "a brand new password",
+      undefined,
+      undefined,
+      secretKey,
+    );
+    secretKey.fill(0);
+    await change;
+
+    const key = new Uint8Array(28).fill(65);
+    expect(keysSeen).toEqual([
+      ["login", key],
+      ["register", key],
+    ]);
+  });
+
+  it("derives without a key when it is given none", async () => {
+    await changeAccountPassword(trpc, async () => {}, ALICE, material, "current", "a new one");
+
+    expect(keysSeen).toEqual([
+      ["login", undefined],
+      ["register", undefined],
     ]);
   });
 

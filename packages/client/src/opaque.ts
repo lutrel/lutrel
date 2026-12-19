@@ -1,5 +1,11 @@
 import { OpaqueClient, type RegistrationClient, RegistrationResponse } from "@cloudflare/opaque-ts";
-import { deriveOpaquePassword, OPAQUE_SERVER_IDENTITY, opaqueConfig, wipe } from "@repo/crypto";
+import {
+  deriveOpaquePassword,
+  OPAQUE_SERVER_IDENTITY,
+  opaqueConfig,
+  type SecretKey,
+  wipe,
+} from "@repo/crypto";
 import { opaqueKsf } from "@repo/crypto/services/opaque-ksf";
 import { fromBase64, toBase64 } from "@repo/util";
 
@@ -17,8 +23,12 @@ export function opaqueInput(opaquePassword: Uint8Array): string {
 }
 
 /** A registration's OPAQUE input (`deriveOpaquePassword`). */
-export async function opaqueInputFor(password: string, email: string): Promise<string> {
-  const opaquePassword = await deriveOpaquePassword(password, email);
+export async function opaqueInputFor(
+  password: string,
+  email: string,
+  secretKey?: SecretKey,
+): Promise<string> {
+  const opaquePassword = await deriveOpaquePassword(password, email, secretKey);
   try {
     return opaqueInput(opaquePassword);
   } finally {

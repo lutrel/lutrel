@@ -1,4 +1,4 @@
-import { sameAccountKey, wipe, wrapAccountKeyForServer } from "@repo/crypto";
+import { type SecretKey, sameAccountKey, wipe, wrapAccountKeyForServer } from "@repo/crypto";
 import {
   type AccountKeyMaterial,
   isCompleteKeyChain,
@@ -123,50 +123,62 @@ export async function registerLocalVault(
   { recovery, ...keyring }: LocalVaultKeyring,
   accountKey: Uint8Array,
   invite?: string,
+  secretKey?: SecretKey,
 ): Promise<LinkedAccount> {
-  let registerFailed: Error | undefined;
+  // A copy: the login runs after the registration's awaits, and a caller unmounting wipes its own.
+  const key = secretKey?.slice();
   try {
-    await registerAccount(
-      trpc,
-      email,
-      password,
-      async (exportKey) => ({
-        ...keyring,
-        userKeys: { ...recovery, ...(await wrapAccountKeyForServer(exportKey, accountKey)) },
-      }),
-      invite,
-    );
-  } catch (e) {
-    if (!(e instanceof RegistrationStartFailedError || e instanceof RegistrationFinishFailedError))
+    let registerFailed: Error | undefined;
+    try {
+      await registerAccount(
+        trpc,
+        email,
+        password,
+        async (exportKey) => ({
+          ...keyring,
+          userKeys: { ...recovery, ...(await wrapAccountKeyForServer(exportKey, accountKey)) },
+        }),
+        invite,
+        key,
+      );
+    } catch (e) {
+      if (
+        !(e instanceof RegistrationStartFailedError || e instanceof RegistrationFinishFailedError)
+      )
+        throw e;
+      registerFailed = e;
+    }
+
+    let session: LinkedAccount["session"] | undefined;
+    let login: PasswordLogin;
+    try {
+      login = await loginUser(
+        trpc,
+        async (...params) => {
+          session = params;
+        },
+        email,
+        password,
+        undefined,
+        key,
+      );
+    } catch (e) {
+      if (e instanceof LoginThrottledError) throw e;
+      // No account to log in to: the registration's failure is the one to report.
+      if (registerFailed) throw registerFailed;
+      if (e instanceof OpaqueLoginFailedError) throw new LinkRejectedError();
       throw e;
-    registerFailed = e;
+    }
+    const { accountKey: serverAccountKey, ...info } = login;
+    const sameKey = takeSameKey(serverAccountKey, accountKey);
+    if (!session) throw new LinkRejectedError();
+
+    // The email was taken by an account with the same password: never this vault's.
+    if (!sameKey || info.userKeyPair.publicKey !== keyring.userKeyPair.publicKey)
+      throw new LinkAccountMismatchError(session);
+
+    return { info, session };
+  } finally {
+    if (key) wipe(key);
   }
-
-  let session: LinkedAccount["session"] | undefined;
-  let login: PasswordLogin;
-  try {
-    login = await loginUser(
-      trpc,
-      async (...params) => {
-        session = params;
-      },
-      email,
-      password,
-    );
-  } catch (e) {
-    if (e instanceof LoginThrottledError) throw e;
-    // No account to log in to: the registration's failure is the one to report.
-    if (registerFailed) throw registerFailed;
-    if (e instanceof OpaqueLoginFailedError) throw new LinkRejectedError();
-    throw e;
-  }
-  const { accountKey: serverAccountKey, ...info } = login;
-  const sameKey = takeSameKey(serverAccountKey, accountKey);
-  if (!session) throw new LinkRejectedError();
-
-  // The email was taken by an account with the same password: never this vault's.
-  if (!sameKey || info.userKeyPair.publicKey !== keyring.userKeyPair.publicKey)
-    throw new LinkAccountMismatchError(session);
-
-  return { info, session };
 }

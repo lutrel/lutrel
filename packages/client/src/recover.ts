@@ -3,6 +3,7 @@ import {
   generateRecoveryKeys,
   normalizeEmail,
   openPendingRecovery,
+  type SecretKey,
   sealPendingRecovery,
   unwrapAccountKeyWithRecoveryKey,
   wipe,
@@ -86,6 +87,7 @@ export async function recoverAccount(
   rawRecoveryKey: string,
   newPassword: string,
   newRecoveryKey: Uint8Array,
+  secretKey?: SecretKey,
 ): Promise<void> {
   const email = normalizeEmail(rawEmail);
   const recoveryKey = parseRecoveryKey(rawRecoveryKey);
@@ -96,7 +98,7 @@ export async function recoverAccount(
 
   try {
     const registered = await registerOpaque(
-      await opaqueInputFor(newPassword, email),
+      await opaqueInputFor(newPassword, email, secretKey),
       email,
       async (registrationRequest) => {
         const recoveryAuthKey = await deriveRecoveryAuthKey(recoveryKey);
