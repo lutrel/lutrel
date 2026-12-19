@@ -235,16 +235,13 @@ async function completeLogin(log: LoginLog | undefined, stage: LoginStage, login
 
   const keys = await loginKeys(log, stage, login);
   if (!deviceCredentialId) await resetLoginThrottle(emailHash);
-  const sessionId = await setSession(
-    {
-      userId,
-      rawAuthKey,
-      authenticatedAt: Date.now(),
-      deviceName,
-      ...(deviceCredentialId && { deviceCredentialId, passwordless: true }),
-    },
-    (err) => log?.warn({ err }, "auth.session_evict_failed"),
-  );
+  const sessionId = await openSession(log, stage, login, {
+    userId,
+    rawAuthKey,
+    authenticatedAt: Date.now(),
+    deviceName,
+    ...(deviceCredentialId && { deviceCredentialId, passwordless: true }),
+  });
 
   log?.info({ emailHash, device: deviceCredentialId !== undefined }, "auth.login.success");
   recordLogin(deviceCredentialId ? "device" : "password", false);
@@ -253,6 +250,34 @@ async function completeLogin(log: LoginLog | undefined, stage: LoginStage, login
     log,
   });
   return { sessionId, userId, ...keys };
+}
+
+type NewSession = Parameters<typeof setSession>[0];
+
+function denyRevoked(log: LoginLog | undefined, stage: LoginStage, emailHash: string): never {
+  if (stage === "finishLogin") denyLogin(log, stage, "revoked", emailHash);
+  if (stage === "finishDeviceLogin") denyDeviceLogin(log, stage, "revoked");
+  denySecondFactor(log, "revoked", SECOND_FACTOR_EXPIRED, emailHash);
+}
+
+/**
+ * Store the login's session, then check `isLoginRevoked` again: a password change whose
+ * cut-off landed after the first check missed this session, so it ends here (auth.md, Login).
+ */
+async function openSession(
+  log: LoginLog | undefined,
+  stage: LoginStage,
+  { emailHash, startedAt }: Pick<VerifiedLogin, "emailHash" | "startedAt">,
+  session: NewSession,
+): Promise<string> {
+  const sessionId = await setSession(session, (err) =>
+    log?.warn({ err }, "auth.session_evict_failed"),
+  );
+  if (await isLoginRevoked(session.userId, startedAt)) {
+    await deleteSession(sessionId, session.userId);
+    denyRevoked(log, stage, emailHash);
+  }
+  return sessionId;
 }
 
 /** The client's KE1 and the record to answer it with: the user's, or the fake one for an unknown email. */
@@ -325,17 +350,14 @@ async function secondFactorSession(
 ): Promise<string> {
   const { userId, emailHash, deviceCredentialId } = challenge;
   await resetLoginThrottle(emailHash, throttle);
-  const sessionId = await setSession(
-    {
-      userId,
-      rawAuthKey: challenge.rawAuthKey,
-      authenticatedAt: Date.now(),
-      deviceName: challenge.deviceName,
-      secondFactor: true,
-      ...(deviceCredentialId && { deviceCredentialId, passwordless: true }),
-    },
-    (err) => log?.warn({ err }, "auth.session_evict_failed"),
-  );
+  const sessionId = await openSession(log, "verifySecondFactor", challenge, {
+    userId,
+    rawAuthKey: challenge.rawAuthKey,
+    authenticatedAt: Date.now(),
+    deviceName: challenge.deviceName,
+    secondFactor: true,
+    ...(deviceCredentialId && { deviceCredentialId, passwordless: true }),
+  });
 
   log?.info({ emailHash }, "auth.login.success");
   recordLogin(deviceCredentialId ? "device" : "password", true);
@@ -435,7 +457,7 @@ export const loginRouter = router({
       if (!userQueryRes) denyLogin(log, "finishLogin", "user_not_found", emailHash);
       // Password changed or recovered since startLogin: the old one doesn't log in.
       if (await isLoginRevoked(userId, loginAttempt.startedAt)) {
-        denyLogin(log, "finishLogin", "revoked", emailHash);
+        denyRevoked(log, "finishLogin", emailHash);
       }
 
       const rawAuthKey = await sessionAuthKey(bytesToB64(finResult.session_key), authSalt);
@@ -520,7 +542,7 @@ export const loginRouter = router({
       );
       if (!verified.ok) denyDeviceLogin(log, "finishDeviceLogin", verified.reason);
       if (await isLoginRevoked(userId, attempt.startedAt))
-        denyDeviceLogin(log, "finishDeviceLogin", "revoked");
+        denyRevoked(log, "finishDeviceLogin", user.emailHash);
 
       // Compare-and-swap: of two logins with one counter value one wins, and a
       // credential deleted meanwhile (revoked) matches nothing. A counter-less
@@ -570,7 +592,7 @@ export const loginRouter = router({
       // failure here doesn't burn a backup code or TOTP step.
       if (await isLoginRevoked(userId, challenge.startedAt)) {
         await takeSecondFactorChallenge(challengeId);
-        denySecondFactor(log, "revoked", SECOND_FACTOR_EXPIRED, emailHash);
+        denyRevoked(log, "verifySecondFactor", emailHash);
       }
       await denyIfDisabled(log, "verifySecondFactor", userId, emailHash);
       const keys = await loginKeys(log, "verifySecondFactor", challenge);
