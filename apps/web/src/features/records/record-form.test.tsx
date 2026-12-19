@@ -97,6 +97,32 @@ describe("RecordForm", () => {
     );
   });
 
+  it("hands back what it doesn't know inside a website and an extra field", async () => {
+    const onSubmit = vi.fn();
+    const ref = createRef<RecordFormHandle>();
+    const defaultValues = {
+      title: "GitHub",
+      websites: [{ value: "https://github.com", addedLater: "site" }],
+      customFields: [{ type: "text" as const, title: "Team", value: "core", addedLater: "item" }],
+    };
+    renderWithProviders(
+      <RecordForm type="login" onSubmit={onSubmit} ref={ref} defaultValues={defaultValues} />,
+    );
+
+    await userEvent.clear(screen.getByPlaceholderText("Value"));
+    await fill(screen.getByPlaceholderText("Value"), "platform");
+
+    ref.current?.triggerSubmit();
+    await waitFor(() =>
+      expect(onSubmit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          websites: defaultValues.websites,
+          customFields: [{ ...defaultValues.customFields[0], value: "platform" }],
+        }),
+      ),
+    );
+  });
+
   it("requires a title", async () => {
     const onSubmit = vi.fn();
     const ref = createRef<RecordFormHandle>();

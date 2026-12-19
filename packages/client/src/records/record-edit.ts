@@ -52,21 +52,19 @@ function normalizeFormValues<T extends RecordType>(
   }
 }
 
-/** What a passkey's form doesn't hold, unknown fields too; never where the record is stored. */
+/** What the type's form doesn't hold, unknown fields too; never where the record is stored. */
 function fieldsBesideForm(current: RecordData | undefined): Partial<RecordData> {
-  if (current?.type !== "passkey") return {};
+  if (!current) return {};
   const content = recordDataOf(current as DecryptedRecord);
-  return Object.fromEntries(
-    Object.entries(content).filter(([key]) => !(key in recordFormSchemas.passkey.shape)),
-  );
+  const formShape = recordFormSchemas[current.type].shape;
+  return Object.fromEntries(Object.entries(content).filter(([key]) => !(key in formShape)));
 }
 
 /**
  * The record data to save from a form of `type`. The forms only hold some of
- * a record's fields, so the ones they don't edit (favourite, and tags when
- * the values leave them out) are carried over from the current
- * version. A record keeps its type: saving it through another type's form
- * would drop its fields.
+ * a record's fields, so the rest (and tags, when the values leave them out)
+ * are carried over from the current version. A record keeps its type: saving
+ * it through another type's form would drop its fields.
  */
 export function recordFromForm<T extends RecordType>(
   type: T,
@@ -82,8 +80,6 @@ export function recordFromForm<T extends RecordType>(
   const tags = formTags === undefined ? current?.tags : normalizeTags(formTags);
   return {
     ...fieldsBesideForm(current),
-    favorite: current?.favorite,
-    importedFrom: current?.importedFrom,
     ...fields,
     ...(tags?.length ? { tags } : {}),
     type,

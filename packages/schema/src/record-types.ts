@@ -28,7 +28,8 @@ const title = z
 const text = z.string().max(MAX_FIELD_LENGTH, tooLong(MAX_FIELD_LENGTH)).optional();
 const longText = z.string().max(MAX_LONG_TEXT_LENGTH, tooLong(MAX_LONG_TEXT_LENGTH)).optional();
 
-const customFieldSchema = z.object({
+// Items are loose: a form's parse must hand back what a newer version added inside them.
+const customFieldSchema = z.looseObject({
   type: z.enum(["text", "secret"]),
   title,
   value: z
@@ -56,7 +57,7 @@ const baseRecordShape = {
 
 const websitesSchema = z
   .array(
-    z.object({
+    z.looseObject({
       value: z.union([
         z.literal(""),
         z
@@ -242,7 +243,7 @@ export function isRecordType<R extends { type: RecordType }, T extends RecordTyp
 
 /** Base fields no form edits; `recordFromForm` carries them over from the current version. */
 const FORM_OMIT = { type: true, favorite: true, importedFrom: true } as const;
-/** Not carried over by `recordFromForm`: `RecordRepository.update` takes it from the stored version. */
+/** No form edits it either: `RecordRepository.update` decides its value from the stored version. */
 const PASSWORD_FORM_OMIT = { ...FORM_OMIT, passwordChangedAt: true } as const;
 
 const formTags = { tags: tagsFormSchema.optional() };
