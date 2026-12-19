@@ -11,6 +11,16 @@ gets the password: every registration, login, password change and recovery passe
 (HKDF, `opaqueInputFor` / `loginWithOpaquePassword` in `packages/client`). That buffer, not the password, is what
 `secretsStore` keeps (`keepOpaquePassword`, wiped on lock) for the reconnect (and to get online for a pending web
 biometric enrollment); it is never stored.
+
+An account may have a secret key (ADR 0008), mixed in by `deriveOpaquePassword(password, email, secretKey)`. Every
+password login of the client takes one (`signInToAccount` → `unlockByEmail` → `unlockLocal` → `loginUser`, the
+reconnect's `connect`, the fresh logins `freshLogin`): the one given (the form's; `null` signs in without one), else
+the profile's stored key (`chosenSecretKey`). The profile stores it through `ProfileStore.loadSecretKey` /
+`saveSecretKey`: in the profile database (`key_material`, `secretKey`) on web and the extension, or a platform's
+own `SecretKeyStorage`. Removing the profile deletes it, a sign-out keeps it. The kept OPAQUE password keeps the key
+it was derived with (`keepOpaquePassword`, `keptSecretKey`), so the reconnect's login uses that one. Only a checked
+login changes the stored key (ADR 0008 D4, rule 1, `storeProvenSecretKey`): `useUnlock().unlock` and the
+reconnect's `adoptSession` store the key the login used, `null` deletes it, a refused login changes nothing.
 Every base64 field a client sends must be canonical (`canonicalBase64` in `@repo/schema`, over the shared
 `decodeCanonicalBase64` of `@repo/util` that also guards the signature header): OPAQUE messages, key sets, vault keys
 and seals, vault meta, recovery, device login and the login salt. Anything else is a BAD_REQUEST. An encrypted export
@@ -222,6 +232,8 @@ blocked otherwise: `changeAccountPassword` does a fresh OPAQUE login with the cu
 `user.startPasswordChange` (new OPAQUE registration; the email must be the session user's) and `finishPasswordChange`
 (attempt `passwordchange:<attemptId>` bound to the active `keySetId`; new key set: the server's wrap from the new registration's `export_key`, the recovery wrap carried over;
 new `registrationRecord`, `revokeUserSessions`; `replaceKeySet`), the device stores its own new password wrap, then the client logs in again with the new password (`useConnectServer`).
+The fresh login, the new registration and the login after it use the profile's stored secret key (ADR 0008 D6): a
+password change keeps the key.
 Both modes drop the biometric enrollment (the server deletes its credential); recovery key and vault keys stay, and so
 does the persisted mobile login (it holds the account key, not the password; `forgetQuickUnlock` `keepSession`).
 `linked`: the persisted login is rewritten without the server session before the fresh login ends the current one

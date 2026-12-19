@@ -1,5 +1,10 @@
 // @vitest-environment jsdom
-import { genKey, getPasswordKekParams, setPasswordKekParams } from "@repo/crypto";
+import {
+  generateSecretKey,
+  genKey,
+  getPasswordKekParams,
+  setPasswordKekParams,
+} from "@repo/crypto";
 import { secretsStore } from "@repo/store";
 import { act, type ContextType, createElement } from "react";
 import { createRoot } from "react-dom/client";
@@ -26,6 +31,8 @@ const store = vi.hoisted(() => ({
   current: () => store.active,
   saveAccount: vi.fn(),
   forgetQuickUnlock: vi.fn(),
+  loadSecretKey: vi.fn(async (): Promise<Uint8Array | null> => null),
+  saveSecretKey: vi.fn(),
 }));
 vi.mock("../src/providers/StoreProvider", async (importActual) => ({
   ...(await importActual<object>()),
@@ -35,7 +42,7 @@ vi.mock("../src/providers/StoreProvider", async (importActual) => ({
 vi.mock("../src/util/trpc", () => ({ useTRPC: () => ({}), useTRPCClient: () => ({}) }));
 vi.mock("../src/util/persist-session", () => ({ persistSession: vi.fn(async () => {}) }));
 const deriveOpaquePassword = vi.hoisted(() =>
-  vi.fn<(password: string, email: string) => Promise<Uint8Array>>(),
+  vi.fn<(password: string, email: string, secretKey?: Uint8Array) => Promise<Uint8Array>>(),
 );
 vi.mock("@repo/crypto", async (importActual) => ({
   ...(await importActual<object>()),
@@ -336,7 +343,11 @@ describe("useConnectServer", () => {
 
     expect(await connect("hunter2hunter2")).toBe("unreachable");
 
-    expect(deriveOpaquePassword).toHaveBeenCalledWith("hunter2hunter2", "alice@example.com");
+    expect(deriveOpaquePassword).toHaveBeenCalledWith(
+      "hunter2hunter2",
+      "alice@example.com",
+      undefined,
+    );
     expect(getPendingRecovery).toHaveBeenCalledOnce();
     expect(isZero(opaquePassword)).toBe(true);
     expect(loginWithOpaquePassword).not.toHaveBeenCalled();
@@ -432,5 +443,156 @@ describe("useConnectServer — the device's password wrap", () => {
       userKeyPair: local.material.userKeyPair,
     });
     expect(store.forgetQuickUnlock).toHaveBeenCalledOnce();
+  });
+});
+
+// ADR 0008 D4, rule 1: only a checked login changes the stored secret key, to the one it used.
+describe("useConnectServer — the secret key", () => {
+  const opaque = (fill: number) => new Uint8Array(32).fill(fill);
+  const profileId = () => local.profile.profileId;
+
+  function loginWorks() {
+    loginWithOpaquePassword.mockImplementation(async (_trpc, session: LoginSessionFn) => {
+      await session("s-1", sessionKey, salt());
+      return info;
+    });
+  }
+
+  /** The key each derivation got, copied before the connect wipes it. */
+  function recordDerivations() {
+    const seen: (Uint8Array | undefined)[] = [];
+    deriveOpaquePassword.mockImplementation(async (_password, _email, secretKey) => {
+      seen.push(secretKey?.slice());
+      return opaque(9);
+    });
+    return seen;
+  }
+
+  it("derives a typed password with the typed key, and stores it once the login checked out", async () => {
+    loginWorks();
+    const seen = recordDerivations();
+    const secretKey = generateSecretKey();
+    const typed = secretKey.slice();
+    let saved: Uint8Array | undefined;
+    store.saveSecretKey.mockImplementation(async (_profileId: string, key: Uint8Array) => {
+      saved = key.slice();
+    });
+    const { connect } = renderConnect();
+
+    expect(await connect(PASSWORD, secretKey)).toBe("online");
+
+    expect(seen).toEqual([typed]);
+    expect(store.saveSecretKey).toHaveBeenCalledOnce();
+    expect(store.saveSecretKey.mock.calls[0]?.[0]).toBe(profileId());
+    expect(saved).toEqual(typed);
+    // Stored before the account's wraps; the caller's key stays the caller's.
+    expect(store.saveSecretKey.mock.invocationCallOrder[0]).toBeLessThan(
+      store.saveAccount.mock.invocationCallOrder[0]!,
+    );
+    expect(secretKey).toEqual(typed);
+  });
+
+  it("deletes the stored key after a login without one", async () => {
+    loginWorks();
+    const seen = recordDerivations();
+    store.loadSecretKey.mockResolvedValue(generateSecretKey());
+    const { connect } = renderConnect();
+
+    expect(await connect(PASSWORD, null)).toBe("online");
+
+    expect(seen).toEqual([undefined]);
+    expect(store.saveSecretKey).toHaveBeenCalledExactlyOnceWith(profileId(), null);
+  });
+
+  it("uses the stored key when none is given, and leaves it as it is", async () => {
+    loginWorks();
+    const seen = recordDerivations();
+    const stored = generateSecretKey();
+    store.loadSecretKey.mockImplementation(async () => stored.slice());
+    const { connect } = renderConnect();
+
+    expect(await connect(PASSWORD)).toBe("online");
+
+    expect(seen).toEqual([stored]);
+    expect(store.saveSecretKey).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["rejected", new OpaqueLoginFailedError()],
+    ["unreachable", new Error("network")],
+  ])("changes nothing after a %s login", async (result, error) => {
+    loginWithOpaquePassword.mockRejectedValue(error);
+    recordDerivations();
+    const { connect } = renderConnect();
+
+    expect(await connect(PASSWORD, generateSecretKey())).toBe(result);
+
+    expect(store.saveSecretKey).not.toHaveBeenCalled();
+  });
+
+  it("reconnects with the key kept with the OPAQUE password, and stores that one", async () => {
+    loginWorks();
+    const secretKey = generateSecretKey();
+    secretsStore.keepOpaquePassword(opaque(7), undefined, secretKey);
+    store.loadSecretKey.mockResolvedValue(null);
+    let saved: Uint8Array | undefined;
+    store.saveSecretKey.mockImplementation(async (_profileId: string, key: Uint8Array) => {
+      saved = key.slice();
+    });
+    const { connect } = renderConnect();
+
+    expect(await connect(secretsStore.copyOpaquePassword()!)).toBe("online");
+
+    expect(deriveOpaquePassword).not.toHaveBeenCalled();
+    expect(saved).toEqual(secretKey);
+  });
+
+  it("stores nothing for an OPAQUE password it doesn't know the key of", async () => {
+    loginWorks();
+    secretsStore.keepOpaquePassword(opaque(7), undefined, generateSecretKey());
+    const { connect } = renderConnect();
+
+    expect(await connect(opaque(6))).toBe("online");
+
+    expect(store.loadSecretKey).not.toHaveBeenCalled();
+    expect(store.saveSecretKey).not.toHaveBeenCalled();
+  });
+
+  it("cancels when the vault is locked while the key is stored, saving nothing else", async () => {
+    loginWorks();
+    recordDerivations();
+    store.saveSecretKey.mockImplementationOnce(async () => secretsStore.lock());
+    const { connect } = renderConnect();
+
+    expect(await connect(PASSWORD, generateSecretKey())).toBe("cancelled");
+
+    expect(store.saveAccount).not.toHaveBeenCalled();
+    expect(attachServer).not.toHaveBeenCalled();
+    expect(isZero(sessionKey)).toBe(true);
+  });
+
+  it("saves the wrap a floor rekey stored while the key was stored", async () => {
+    loginWorks();
+    recordDerivations();
+    const rekeyed = {
+      ...local.material,
+      ...(await wrapGivenAccountKeyForPassword(PASSWORD, local.accountKey)),
+    };
+    store.saveSecretKey.mockImplementationOnce(async () => {
+      store.active = { ...(store.active as object), accountKeyMaterial: rekeyed };
+    });
+    const { connect } = renderConnect();
+
+    expect(await connect(PASSWORD, generateSecretKey())).toBe("online");
+
+    expect(store.saveAccount.mock.calls[0]?.[1]).toEqual(rekeyed);
+  });
+
+  it("stores nothing after a device login", async () => {
+    const { connectWithDevice } = renderConnect();
+
+    expect(await connectWithDevice(loginThen())).toBe("online");
+
+    expect(store.saveSecretKey).not.toHaveBeenCalled();
   });
 });

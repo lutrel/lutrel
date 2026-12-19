@@ -1,4 +1,4 @@
-import { deriveOpaquePassword, wipe } from "@repo/crypto";
+import { deriveOpaquePassword, type SecretKey, wipe } from "@repo/crypto";
 import type { AccountKeyMaterial, PasswordKeySchema } from "@repo/schema";
 import { type LocalProfile, secretsStore } from "@repo/store";
 import { logError } from "@repo/util";
@@ -10,6 +10,7 @@ import {
   PasswordChangeFailedError,
   PasswordChangeUnconfirmedError,
 } from "../account/change-password";
+import { chosenSecretKey } from "../account/secret-key";
 import type { SecondFactorPrompt } from "../login";
 import { useSecondFactorPrompt } from "../providers/SecondFactorPromptProvider";
 import { SessionContext } from "../providers/SessionProvider";
@@ -53,6 +54,9 @@ type ChangeTarget = {
   profile: LocalProfile;
   material: AccountKeyMaterial;
 };
+
+/** Whose login the change reconnects with: the email and the secret key it keeps (`null`: none). */
+type ReconnectAccount = { email: string; secretKey: SecretKey | null };
 
 /** The active profile with what a password change needs, while its vault is unlocked. */
 function unlockedTarget(active: ActiveProfile | null): ChangeTarget | undefined {
@@ -100,19 +104,29 @@ export function useChangePassword(onSecondFactor?: SecondFactorPrompt) {
     if (target.profile.mode === "linked" && (blocked || !secretsStore.hasServerSession))
       return "offline";
 
-    let changed: AccountKeyMaterial;
+    // A password change keeps the stored secret key (ADR 0008 D6); a local vault has none.
+    const secretKey =
+      target.profile.mode === "linked"
+        ? await chosenSecretKey(store, target.active.entry.profileId)
+        : null;
     try {
-      changed = await changedKeyMaterial(target, currentPassword, newPassword);
-    } catch (e) {
-      return await changeFailed(e, target, currentPassword, newPassword);
+      let changed: AccountKeyMaterial;
+      try {
+        changed = await changedKeyMaterial(target, currentPassword, newPassword, secretKey);
+      } catch (e) {
+        return await changeFailed(e, target, currentPassword, newPassword, secretKey);
+      }
+      return await storeChange(target, changed, newPassword, secretKey);
+    } finally {
+      if (secretKey) wipe(secretKey);
     }
-    return await storeChange(target, changed, newPassword);
   }
 
   function changedKeyMaterial(
     { active, profile, material }: ChangeTarget,
     currentPassword: string,
     newPassword: string,
+    secretKey: SecretKey | null,
   ): Promise<AccountKeyMaterial> {
     if (profile.mode === "local")
       return changeLocalPassword(material, currentPassword, newPassword);
@@ -125,6 +139,7 @@ export function useChangePassword(onSecondFactor?: SecondFactorPrompt) {
       newPassword,
       prompt,
       () => persistSession(active.entry.profileId, { withoutServer: true }),
+      secretKey ?? undefined,
     );
   }
 
@@ -133,9 +148,16 @@ export function useChangePassword(onSecondFactor?: SecondFactorPrompt) {
     { active, profile }: ChangeTarget,
     currentPassword: string,
     newPassword: string,
+    secretKey: SecretKey | null,
   ): Promise<ChangePasswordError | undefined> {
     if (e instanceof PasswordChangeUnconfirmedError && profile.mode === "linked")
-      return await confirmChange(active, profile.email, currentPassword, newPassword, e.material);
+      return await confirmChange(
+        active,
+        { email: profile.email, secretKey },
+        currentPassword,
+        newPassword,
+        e.material,
+      );
     // Refused: the attached session still works; the persisted login went out without it before
     // the fresh login, as on every linked change.
     if (profile.mode === "linked") {
@@ -153,6 +175,7 @@ export function useChangePassword(onSecondFactor?: SecondFactorPrompt) {
     { active, profile }: ChangeTarget,
     changed: AccountKeyMaterial,
     newPassword: string,
+    secretKey: SecretKey | null,
   ): Promise<ChangePasswordError | undefined> {
     try {
       await store.saveAccount(active.entry.profileId, changed, await active.vault.getVaults());
@@ -165,7 +188,8 @@ export function useChangePassword(onSecondFactor?: SecondFactorPrompt) {
 
     if (profile.mode === "linked") await dropRevokedSession(active);
     await dropQuickUnlock(active);
-    if (profile.mode === "linked") await reconnect(profile.email, newPassword);
+    if (profile.mode === "linked")
+      await reconnect({ email: profile.email, secretKey }, newPassword);
     return undefined;
   }
 
@@ -177,23 +201,23 @@ export function useChangePassword(onSecondFactor?: SecondFactorPrompt) {
    */
   async function confirmChange(
     active: ActiveProfile,
-    email: string,
+    account: ReconnectAccount,
     currentPassword: string,
     newPassword: string,
     changed: AccountKeyMaterial,
   ): Promise<ChangePasswordError | undefined> {
     // Kept on when the result is unknown: `useAutoReconnect` tries it once it can.
-    await keepForReconnect(email, newPassword, changed);
+    await keepForReconnect(account, newPassword, changed);
     await dropRevokedSession(active);
-    const result = await connect(newPassword);
+    const result = await connect(newPassword, account.secretKey);
     if (result === "online") {
       secretsStore.clearOpaquePassword();
       return undefined;
     }
     if (result === "rejected") {
       secretsStore.clearOpaquePassword();
-      const restored = await connect(currentPassword);
-      if (restored !== "online") await keepForReconnect(email, currentPassword);
+      const restored = await connect(currentPassword, account.secretKey);
+      if (restored !== "online") await keepForReconnect(account, currentPassword);
       return "failed";
     }
     return "unconfirmed";
@@ -222,21 +246,21 @@ export function useChangePassword(onSecondFactor?: SecondFactorPrompt) {
    * password kept in memory. Biometric enrollment comes with the next unlock,
    * so it doesn't keep it around.
    */
-  async function reconnect(email: string, newPassword: string) {
-    await keepForReconnect(email, newPassword);
-    const result = await connect(newPassword);
+  async function reconnect(account: ReconnectAccount, newPassword: string) {
+    await keepForReconnect(account, newPassword);
+    const result = await connect(newPassword, account.secretKey);
     if (canReleaseOpaquePassword(result, false)) secretsStore.clearOpaquePassword();
   }
 
   async function keepForReconnect(
-    email: string,
+    { email, secretKey }: ReconnectAccount,
     password: string,
     passwordKeys?: PasswordKeySchema,
   ) {
     const epoch = secretsStore.lockEpoch;
-    const opaquePassword = await deriveOpaquePassword(password, email);
+    const opaquePassword = await deriveOpaquePassword(password, email, secretKey ?? undefined);
     if (secretsStore.lockEpoch === epoch)
-      secretsStore.keepOpaquePassword(opaquePassword, passwordKeys);
+      secretsStore.keepOpaquePassword(opaquePassword, passwordKeys, secretKey);
     else wipe(opaquePassword);
   }
 

@@ -1,4 +1,4 @@
-import type { BiometricKeyMaterial } from "@repo/crypto";
+import type { BiometricKeyMaterial, SecretKey } from "@repo/crypto";
 import {
   ACCOUNT_KEY_MATERIAL_KEYS,
   type AccountKeyMaterial,
@@ -39,11 +39,13 @@ import {
   getPendingRecovery,
   getRecoveryKey,
   getRecoveryWrap,
+  getSecretKey,
   isPeerRemoved,
   replaceRecoveryWrap,
   setPeerKey,
   setPeerRemoved,
   setPendingRecovery,
+  setSecretKey,
   upsertAccountKey,
   upsertBiometricKey,
   upsertRecoveryKey,
@@ -652,6 +654,18 @@ export class Vault {
   async getRecoveryKeyMaterial(): Promise<RecoveryKeySchema | null> {
     await this.ready();
     return await getRecoveryKey(this.db);
+  }
+
+  /** The account's secret key (ADR 0008 D4); the caller wipes it. */
+  async getSecretKey(): Promise<SecretKey | null> {
+    await this.ready();
+    return await getSecretKey(this.db);
+  }
+
+  /** `null` deletes it. */
+  async setSecretKey(secretKey: SecretKey | null): Promise<void> {
+    await this.ready();
+    await setSecretKey(secretKey, this.db);
   }
 
   async getAccountKeyMaterial(): Promise<AccountKeyMaterial | null> {

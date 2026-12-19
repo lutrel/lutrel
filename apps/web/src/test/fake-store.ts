@@ -157,6 +157,14 @@ export function createFakeStore() {
         if (store.profile?.profileId === profileId) store.accountKeyMaterial = material;
       },
     ),
+    secretKeys: new Map<string, Uint8Array>(),
+    loadSecretKey: vi.fn(
+      async (profileId: string) => store.secretKeys.get(profileId)?.slice() ?? null,
+    ),
+    saveSecretKey: vi.fn(async (profileId: string, secretKey: Uint8Array | null) => {
+      if (secretKey) store.secretKeys.set(profileId, secretKey.slice());
+      else store.secretKeys.delete(profileId);
+    }),
     saveLocalKeyMaterial: vi.fn(
       async (profileId: string, material: AccountKeyMaterial, _recovery: RecoveryKeySchema) => {
         if (store.profile?.profileId === profileId) store.accountKeyMaterial = material;

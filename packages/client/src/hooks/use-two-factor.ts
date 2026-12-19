@@ -1,3 +1,4 @@
+import { wipe } from "@repo/crypto";
 import type { TwoFactorStatus } from "@repo/schema";
 import { secretsStore } from "@repo/store";
 import { logError } from "@repo/util";
@@ -5,6 +6,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { TRPCClientError } from "@trpc/client";
 import { useCallback, useContext, useState } from "react";
 import { freshLogin, freshLoginError } from "../account/change-password";
+import { chosenSecretKey } from "../account/secret-key";
 import type { SecondFactorPrompt } from "../login";
 import { useSecondFactorPrompt } from "../providers/SecondFactorPromptProvider";
 import { SessionContext } from "../providers/SessionProvider";
@@ -92,8 +94,7 @@ export function useTwoFactor(onSecondFactor?: SecondFactorPrompt) {
         setError("offline");
         return undefined;
       }
-      if (password !== null)
-        await freshLogin(trpc, attachServer, profile, password, TwoFactorFailedError, prompt);
+      if (password !== null) await freshLoginWithStoredKey(profile, password);
       return await action();
     } catch (e) {
       setError(toError(e));
@@ -102,6 +103,27 @@ export function useTwoFactor(onSecondFactor?: SecondFactorPrompt) {
       setPending(false);
       void queryClient.invalidateQueries({ queryKey: [TWO_FACTOR_KEY] });
       void queryClient.invalidateQueries({ queryKey: [ACCOUNT_ACTIVITY_KEY] });
+    }
+  }
+
+  /** The fresh login uses the stored secret key (ADR 0008 D4). */
+  async function freshLoginWithStoredKey(
+    account: { profileId: string; email: string; userId: string },
+    password: string,
+  ) {
+    const secretKey = await chosenSecretKey(store, account.profileId);
+    try {
+      await freshLogin(
+        trpc,
+        attachServer,
+        account,
+        password,
+        TwoFactorFailedError,
+        prompt,
+        secretKey ?? undefined,
+      );
+    } finally {
+      if (secretKey) wipe(secretKey);
     }
   }
 

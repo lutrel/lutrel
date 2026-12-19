@@ -5,7 +5,9 @@ import { LoginUnreachableError } from "@repo/client/src/login";
 import { RecoveryFailedError, RecoveryUnconfirmedError } from "@repo/client/src/recover";
 import { unwrapAccountKeyWithPassword } from "@repo/client/src/util/derive-password-kek";
 import {
+  deriveOpaquePassword,
   deriveRecoveryAuthKey,
+  generateSecretKey,
   getPasswordKekParams,
   openPendingRecovery,
   setPasswordKekParams,
@@ -16,7 +18,7 @@ import type { LocalProfile } from "@repo/store";
 import { toBase64 } from "@repo/util";
 import { act, renderHook } from "@testing-library/react";
 import type { ContextType, ReactNode } from "react";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createFakeStore, profileEntry } from "@/test/fake-store";
 
 const { recoverAccount, finishPendingRecovery } = vi.hoisted(() => ({
@@ -90,6 +92,40 @@ describe("useRecovery", () => {
 
     expect(store.removeProfile).not.toHaveBeenCalled();
     expect(store.forgetQuickUnlock).not.toHaveBeenCalled();
+  });
+
+  describe("secret key (ADR 0008 D7)", () => {
+    afterEach(() => store.secretKeys.clear());
+
+    /** The secret key `recoverAccount` derived the new OPAQUE password with, copied. */
+    async function recoverWith(email: string, secretKey?: Uint8Array | null) {
+      let seen: Uint8Array | undefined | "not called" = "not called";
+      recoverAccount.mockImplementationOnce(async (...args: unknown[]) => {
+        seen = (args[5] as Uint8Array | undefined)?.slice();
+      });
+      const { result } = renderHook(() => useRecovery());
+      await act(async () => {
+        await result.current.recover(email, "recovery-key", "new password", NEW_KEY, secretKey);
+      });
+      return seen;
+    }
+
+    it("keeps the key this device stores for the account when none is chosen", async () => {
+      const stored = generateSecretKey();
+      store.secretKeys.set(ALICE.profileId, stored.slice());
+
+      expect(await recoverWith("alice@example.com")).toEqual(stored);
+    });
+
+    it("uses the chosen key, or none", async () => {
+      store.secretKeys.set(ALICE.profileId, generateSecretKey());
+      const chosen = generateSecretKey();
+
+      expect(await recoverWith("alice@example.com", chosen)).toEqual(chosen);
+      expect(await recoverWith("alice@example.com", null)).toBeUndefined();
+      expect(await recoverWith("carol@example.com", chosen)).toEqual(chosen);
+      expect(await recoverWith("carol@example.com")).toBeUndefined();
+    });
   });
 });
 
@@ -442,6 +478,23 @@ describe("useRecovery — account vault on this device", () => {
     expect(store.clearPendingRecovery).toHaveBeenCalledWith(ALICE.profileId);
     expect(recoverAccount).not.toHaveBeenCalled();
     expect(store.removeProfile).not.toHaveBeenCalled();
+  });
+
+  it("online, derives the reset's OPAQUE password with the stored secret key", async () => {
+    const stored = generateSecretKey();
+    store.secretKeys.set(ALICE.profileId, stored.slice());
+    let sent: Uint8Array | undefined;
+    finishPendingRecovery.mockImplementationOnce(async (...args: unknown[]) => {
+      sent = (args[2] as Uint8Array).slice();
+    });
+
+    try {
+      expect((await recoverWith(keyring.recoveryKey, false)).done).toBe(true);
+    } finally {
+      store.secretKeys.clear();
+    }
+
+    expect(sent).toEqual(await deriveOpaquePassword(NEW_PASSWORD, "alice@example.com", stored));
   });
 
   it("stores a wrap for the saved key although the caller wipes its buffer mid-reset", async () => {

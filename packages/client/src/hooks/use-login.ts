@@ -1,3 +1,4 @@
+import type { SecretKey } from "@repo/crypto";
 import type { VaultUnlockInfo } from "@repo/schema";
 import { useCallback, useContext, useState } from "react";
 import {
@@ -72,12 +73,13 @@ export function useLogin() {
    * so the caller can run it off the main thread. With two-factor on, the code
    * is asked with `onSecondFactor` (default: the app's `SecondFactorPromptProvider`).
    * Resolves undefined when it failed (see `loginError`) or the user
-   * closed the code prompt.
+   * closed the code prompt. `secretKey`: the account's (ADR 0008), none when absent.
    */
   async function loginUser(
     email: string,
     password: string,
     onSecondFactor?: SecondFactorPrompt,
+    secretKey?: SecretKey | null,
   ): Promise<VaultUnlockInfo | undefined> {
     clearLoginErrors();
     try {
@@ -87,6 +89,7 @@ export function useLogin() {
         email,
         password,
         onSecondFactor ?? contextPrompt,
+        secretKey ?? undefined,
       );
     } catch (err) {
       if (err instanceof SecondFactorCancelledError) return;

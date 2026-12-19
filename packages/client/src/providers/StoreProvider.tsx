@@ -1,4 +1,4 @@
-import { type BiometricKeyMaterial, isPrfSupported } from "@repo/crypto";
+import { type BiometricKeyMaterial, isPrfSupported, type SecretKey } from "@repo/crypto";
 import {
   type AccountKeyMaterial,
   type MemberVault,
@@ -156,6 +156,10 @@ type StoreContextValue = {
   removeAllProfiles: () => Promise<void>;
   /** Record an export of a profile's data now (resets its backup reminder, ADR 0001 D12). */
   markExported: (profileId: string) => Promise<void>;
+  /** The profile's stored secret key (ADR 0008 D4), the caller wipes it. */
+  loadSecretKey: (profileId: string) => Promise<SecretKey | null>;
+  /** Only after a proof (ADR 0008 D4, rule 1, `storeProvenSecretKey`); `null` deletes it. */
+  saveSecretKey: (profileId: string, secretKey: SecretKey | null) => Promise<void>;
   /** Store the active profile's biometric enrollment (web, WebAuthn PRF). */
   saveBiometricKeyMaterial: (material: BiometricKeyMaterial) => Promise<void>;
   /** What unlocks a profile (default: the active one) without the password: biometric enrollment,
@@ -863,6 +867,8 @@ export function StoreProvider({
     removeProfile,
     removeAllProfiles,
     markExported,
+    loadSecretKey: (profileId) => profiles.loadSecretKey(profileId),
+    saveSecretKey: (profileId, secretKey) => profiles.saveSecretKey(profileId, secretKey),
     saveBiometricKeyMaterial,
     forgetQuickUnlock,
     signedOut,

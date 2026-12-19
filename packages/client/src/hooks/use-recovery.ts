@@ -1,7 +1,14 @@
-import { deriveOpaquePassword, normalizeEmail, wipe, wrapAccountKeyForServer } from "@repo/crypto";
+import {
+  deriveOpaquePassword,
+  normalizeEmail,
+  type SecretKey,
+  wipe,
+  wrapAccountKeyForServer,
+} from "@repo/crypto";
 import type { ProfileEntry } from "@repo/store";
 import { logError } from "@repo/util";
 import { useCallback, useContext, useRef, useState } from "react";
+import { chosenSecretKey } from "../account/secret-key";
 import { LoginThrottledError } from "../login";
 import { SessionContext } from "../providers/SessionProvider";
 import { useStore } from "../providers/StoreProvider";
@@ -168,6 +175,8 @@ export function useRecovery() {
    * docs/architecture/auth.md (Recovery).
    *
    * @param newKey saved by the user before this call (ADR 0008 rule 2); the caller's to wipe
+   * @param secretKey the account's from now on (ADR 0008 D7; `null`: none), the caller's to wipe;
+   *   absent, the one this device stores for the account (none without a profile)
    * @returns whether the password was reset
    */
   async function recover(
@@ -175,8 +184,20 @@ export function useRecovery() {
     recoveryKey: string,
     newPassword: string,
     newKey: Uint8Array,
+    secretKey?: SecretKey | null,
   ): Promise<boolean> {
-    return await withKeyCopy(newKey, (key) => resetAccount(email, recoveryKey, newPassword, key));
+    return await withKeyCopy(newKey, async (key) => {
+      const entry = accountProfileEntry(store.profiles, email);
+      // Copied before the first await, like `newKey`.
+      const chosen = entry
+        ? await chosenSecretKey(store, entry.profileId, secretKey)
+        : (secretKey?.slice() ?? null);
+      try {
+        return await resetAccount(email, recoveryKey, newPassword, key, chosen ?? undefined);
+      } finally {
+        if (chosen) wipe(chosen);
+      }
+    });
   }
 
   async function resetAccount(
@@ -184,16 +205,17 @@ export function useRecovery() {
     recoveryKey: string,
     newPassword: string,
     newKey: Uint8Array,
+    secretKey: SecretKey | undefined,
   ): Promise<boolean> {
     setFailure(undefined);
-    const onDevice = await recoverOnDevice(email, recoveryKey, newPassword, newKey);
+    const onDevice = await recoverOnDevice(email, recoveryKey, newPassword, newKey, secretKey);
     if (onDevice !== "server") return onDevice;
     if (networkOffline) {
       failReset("offline", email);
       return false;
     }
     try {
-      await recoverAccount(trpc, email, recoveryKey, newPassword, newKey);
+      await recoverAccount(trpc, email, recoveryKey, newPassword, newKey, secretKey);
     } catch (err) {
       if (err instanceof RecoveryKeyInvalidError) failReset("invalid_key", email);
       else if (err instanceof LoginThrottledError) failReset("throttled", email);
@@ -234,6 +256,7 @@ export function useRecovery() {
     recoveryKey: string,
     newPassword: string,
     newKey: Uint8Array,
+    secretKey: SecretKey | undefined,
   ): Promise<boolean | "server"> {
     const opened = await recoverWithDeviceWrap(email, recoveryKey, newPassword, newKey);
     if (opened === "server") return opened;
@@ -244,7 +267,7 @@ export function useRecovery() {
     // the key still opens may be stale (recovered elsewhere since).
     let sent: Awaited<ReturnType<typeof sendNow>> = "unreachable";
     try {
-      if (!networkOffline) sent = await sendNow(email, newPassword, recovered);
+      if (!networkOffline) sent = await sendNow(email, newPassword, secretKey, recovered);
     } finally {
       wipe(recovered.accountKey);
     }
@@ -330,9 +353,10 @@ export function useRecovery() {
   async function sendNow(
     email: string,
     newPassword: string,
+    secretKey: SecretKey | undefined,
     { serverRecovery, accountKey }: LinkedRecovery,
   ): Promise<"done" | "refused" | "throttled" | "unreachable"> {
-    const opaquePassword = await deriveOpaquePassword(newPassword, email);
+    const opaquePassword = await deriveOpaquePassword(newPassword, email, secretKey);
     try {
       await finishPendingRecovery(trpc, email, opaquePassword, serverRecovery, (exportKey) =>
         wrapAccountKeyForServer(exportKey, accountKey),

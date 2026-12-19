@@ -2,6 +2,7 @@ import {
   type BiometricKeyMaterial,
   deriveOpaquePassword,
   normalizeEmail,
+  type SecretKey,
   wipe,
 } from "@repo/crypto";
 import type { AccountKeyMaterial, VaultUnlockInfo } from "@repo/schema";
@@ -9,6 +10,7 @@ import { type LocalProfile, secretsStore } from "@repo/store";
 import { logError } from "@repo/util";
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { rekeyIfBelowFloor, wrapGivenAccountKeyForPassword } from "../account/rekey-password-keys";
+import { chosenSecretKey, storeProvenSecretKey } from "../account/secret-key";
 import type { PendingDeviceLogin, SecondFactorPrompt } from "../login";
 import { staleDeviceCredentialKey } from "../preferences/preference-keys";
 import { usePreferences } from "../providers/PreferencesProvider";
@@ -60,9 +62,10 @@ export function useUnlock() {
    * device (ADR 0007 D3) and open the vault keys with it. Other profiles are never
    * touched. Resolves `false` when the server's wrap or a vault key doesn't open,
    * with the server session revoked again and nothing stored. Takes over and wipes
-   * `info.accountKey`.
+   * `info.accountKey`. `secretKey`: the one the login used (`null`: none), stored once the vault
+   * opened (ADR 0008 D4, rule 1); absent, the stored key stays as it is.
    */
-  async function unlock(info: VaultUnlockInfo): Promise<boolean> {
+  async function unlock(info: VaultUnlockInfo, secretKey?: SecretKey | null): Promise<boolean> {
     setUnlockError(undefined);
     const { password, accountKey, recoveryKeys, vaultKeys, userKeyPair } = info;
     if (!accountKey) {
@@ -102,6 +105,8 @@ export function useUnlock() {
       return false;
     }
 
+    if (secretKey !== undefined)
+      await storeProvenSecretKey(store, opened.entry.profileId, secretKey);
     // No OPAQUE password kept: enrolling uses the attached session.
     await persistSession(opened.entry.profileId);
 
@@ -128,10 +133,14 @@ export function useUnlock() {
    * have been changed on another device: online, the server login decides.
    * Should the email now belong to another account, that account gets a
    * profile of its own; this one stays as it is.
+   *
+   * A linked profile's server login uses `secretKey` (`null`: none), else its stored key, and
+   * the reconnect gets it with the kept OPAQUE password (ADR 0008 D4). A local vault uses none.
    */
   async function unlockLocal(
     password: string,
     onSecondFactor?: SecondFactorPrompt,
+    secretKey?: SecretKey | null,
   ): Promise<boolean> {
     setUnlockError(undefined);
     const active = store.current();
@@ -140,24 +149,35 @@ export function useUnlock() {
       return false;
     }
     const target = { active, profile: active.profile, material: active.accountKeyMaterial };
+    const key =
+      target.profile.mode === "linked"
+        ? await chosenSecretKey(store, active.entry.profileId, secretKey)
+        : null;
+    try {
+      const opaquePassword = await reconnectPassword(target.profile, password, key);
+      if (await unlockWithPassword(active, password, opaquePassword, key)) {
+        await afterPasswordUnlock(target, password);
+        return true;
+      }
+      if (opaquePassword) wipe(opaquePassword);
 
-    const opaquePassword = await reconnectPassword(target.profile, password);
-    if (await unlockWithPassword(active, password, opaquePassword)) {
-      await afterPasswordUnlock(target, password);
-      return true;
+      const unlocked = await unlockOnServer(target, password, key, onSecondFactor);
+      if (unlocked !== undefined) return unlocked;
+      setUnlockError("failed");
+      return false;
+    } finally {
+      if (key) wipe(key);
     }
-    if (opaquePassword) wipe(opaquePassword);
-
-    const unlocked = await unlockOnServer(target, password, onSecondFactor);
-    if (unlocked !== undefined) return unlocked;
-    setUnlockError("failed");
-    return false;
   }
 
   /** Kept by the unlock for the reconnect (`useAutoReconnect`) and the biometric enrollment. */
-  async function reconnectPassword(profile: LocalProfile, password: string) {
+  async function reconnectPassword(
+    profile: LocalProfile,
+    password: string,
+    secretKey: SecretKey | null,
+  ) {
     return profile.mode === "linked"
-      ? await deriveOpaquePassword(password, profile.email)
+      ? await deriveOpaquePassword(password, profile.email, secretKey ?? undefined)
       : undefined;
   }
 
@@ -185,6 +205,7 @@ export function useUnlock() {
   async function unlockOnServer(
     { active, profile }: UnlockTarget,
     password: string,
+    secretKey: SecretKey | null,
     onSecondFactor?: SecondFactorPrompt,
   ): Promise<boolean | undefined> {
     // A reset made here waits for the server: the old password must not undo it.
@@ -200,8 +221,8 @@ export function useUnlock() {
       },
       { cancelled: ask.cancelled, done: ask.done },
     );
-    const info = await loginUser(profile.email, password, tracked);
-    if (info) return await unlock(info);
+    const info = await loginUser(profile.email, password, tracked, secretKey);
+    if (info) return await unlock(info, secretKey);
     return cancelled || ask.cancelled?.() ? false : undefined;
   }
 
@@ -216,6 +237,7 @@ export function useUnlock() {
     email: string,
     password: string,
     onSecondFactor?: SecondFactorPrompt,
+    secretKey?: SecretKey | null,
   ): Promise<boolean | undefined> {
     setUnlockError(undefined);
     const existing = store.profiles.find(
@@ -229,7 +251,7 @@ export function useUnlock() {
         setUnlockError("failed");
         return false;
       }
-      return await unlockLocal(password, onSecondFactor);
+      return await unlockLocal(password, onSecondFactor, secretKey);
     }
     if (networkOffline) {
       setUnlockError("wrong_account");
@@ -239,13 +261,15 @@ export function useUnlock() {
   }
 
   /**
-   * Derive the KEK and open the local copy of the keyring; the unlock keeps `opaquePassword`
-   * (`unlockVault`). Resolves `false` on a wrong password, with it left to the caller.
+   * Derive the KEK and open the local copy of the keyring; the unlock keeps `opaquePassword` with
+   * the secret key it was derived with (`unlockVault`). Resolves `false` on a wrong password, with
+   * it left to the caller.
    */
   async function unlockWithPassword(
     active: ActiveProfile,
     password: string,
     opaquePassword?: Uint8Array,
+    secretKey: SecretKey | null = null,
   ): Promise<boolean> {
     const { profile, accountKeyMaterial: material } = active;
     if (!profile || !material) return false;
@@ -259,6 +283,7 @@ export function useUnlock() {
         vaults,
         material.userKeyPair,
         opaquePassword,
+        secretKey,
       );
       return true;
     } catch (e) {

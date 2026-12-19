@@ -1,4 +1,10 @@
-import { BIOMETRIC_KEY, BIOMETRIC_REQUIRED_KEY, type BiometricKeyMaterial } from "@repo/crypto";
+import {
+  BIOMETRIC_KEY,
+  BIOMETRIC_REQUIRED_KEY,
+  type BiometricKeyMaterial,
+  SECRET_KEY_BYTES,
+  type SecretKey,
+} from "@repo/crypto";
 import {
   ACCOUNT_KEY_MATERIAL_KEYS,
   type AccountKeyMaterial,
@@ -13,6 +19,7 @@ import {
   userKeyPairSchema,
   userPublicKeySchema,
 } from "@repo/schema";
+import { fromString } from "@repo/util";
 import { eq, inArray, sql } from "drizzle-orm";
 import type { LocalDb } from "../local-db";
 import { keyMaterial } from "./tables";
@@ -135,6 +142,26 @@ export async function getPendingRecovery(db: LocalDb): Promise<SealedPendingReco
 
 export async function clearPendingRecovery(db: LocalDb): Promise<void> {
   await db.delete(keyMaterial).where(eq(keyMaterial.key, PENDING_RECOVERY_KEY));
+}
+
+/**
+ * SECRET KEY: the account's secret key on web and the extension (ADR 0008 D4), the ASCII of its
+ * canonical form. It lives and dies with the profile database.
+ */
+
+const SECRET_KEY_KEY = "secretKey";
+const CANONICAL_SECRET_KEY = new RegExp(`^L1[0-9A-HJKMNP-TV-Z]{${SECRET_KEY_BYTES - 2}}$`);
+
+/** A malformed entry reads as none: the next login asks for the key. */
+export async function getSecretKey(db: LocalDb): Promise<SecretKey | null> {
+  const value = (await getEntries([SECRET_KEY_KEY], db))[SECRET_KEY_KEY];
+  return value !== undefined && CANONICAL_SECRET_KEY.test(value) ? fromString(value) : null;
+}
+
+/** `null` deletes the stored key. */
+export async function setSecretKey(secretKey: SecretKey | null, db: LocalDb): Promise<void> {
+  if (secretKey) await upsertEntries([[SECRET_KEY_KEY, String.fromCharCode(...secretKey)]], db);
+  else await db.delete(keyMaterial).where(eq(keyMaterial.key, SECRET_KEY_KEY));
 }
 
 export async function upsertBiometricKey(

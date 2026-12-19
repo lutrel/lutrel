@@ -8,7 +8,12 @@ import {
   type NewLocalVault,
 } from "@repo/client/src/account/create-local-vault";
 import { unwrapAccountKeyWithPassword } from "@repo/client/src/util/derive-password-kek";
-import { deriveOpaquePassword, getPasswordKekParams, setPasswordKekParams } from "@repo/crypto";
+import {
+  deriveOpaquePassword,
+  generateSecretKey,
+  getPasswordKekParams,
+  setPasswordKekParams,
+} from "@repo/crypto";
 import { type LocalProfile, secretsStore } from "@repo/store";
 import { act, renderHook } from "@testing-library/react";
 import type { ContextType, ReactNode } from "react";
@@ -32,7 +37,9 @@ vi.mock("@repo/client/src/account/change-password", async (importActual) => ({
 }));
 const persistSession = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock("@repo/client/src/util/persist-session", () => ({ persistSession }));
-const connect = vi.hoisted(() => vi.fn(async () => "online"));
+const connect = vi.hoisted(() =>
+  vi.fn(async (_credential: string, _secretKey?: Uint8Array | null) => "online"),
+);
 vi.mock("@repo/client/src/hooks/use-connect-server", async (importActual) => ({
   ...(await importActual<object>()),
   useConnectServer: () => ({ connect }),
@@ -186,6 +193,7 @@ describe("useChangePassword — linked account", () => {
       NEW_PASSWORD,
       expect.any(Function),
       expect.any(Function),
+      undefined,
     );
     expect(store.saveAccount).toHaveBeenCalledWith(ALICE.profileId, changed, local.vaults);
     expect(store.forgetQuickUnlock).toHaveBeenCalledWith(ALICE.profileId, { keepSession: true });
@@ -195,11 +203,40 @@ describe("useChangePassword — linked account", () => {
     expect(persistSession.mock.invocationCallOrder[0]).toBeLessThan(
       connect.mock.invocationCallOrder[0]!,
     );
-    expect(connect).toHaveBeenCalledWith(NEW_PASSWORD);
+    expect(connect).toHaveBeenCalledWith(NEW_PASSWORD, null);
     expect(store.saveAccount.mock.invocationCallOrder[0]).toBeLessThan(
       connect.mock.invocationCallOrder[0]!,
     );
     expect(secretsStore.hasOpaquePassword).toBe(false);
+  });
+
+  it("keeps the stored secret key: the fresh login, the new password and the reconnect use it", async () => {
+    const secretKey = generateSecretKey();
+    store.secretKeys.set(ALICE.profileId, secretKey);
+    const seen: { change?: Uint8Array; connect?: Uint8Array } = {};
+    changeAccountPassword.mockImplementationOnce(async (...args: unknown[]) => {
+      seen.change = (args[8] as Uint8Array).slice();
+      return local.material;
+    });
+    connect.mockImplementationOnce(async (_password: string, key?: Uint8Array | null) => {
+      seen.connect = key?.slice();
+      return "unreachable";
+    });
+    const { result } = renderChange("online");
+
+    try {
+      await act(async () => {
+        expect(await result.current.changePassword(PASSWORD, NEW_PASSWORD)).toBe(true);
+      });
+
+      expect(seen).toEqual({ change: secretKey, connect: secretKey });
+      const kept = await deriveOpaquePassword(NEW_PASSWORD, ALICE.email, secretKey);
+      expect(secretsStore.copyOpaquePassword()).toEqual(kept);
+      expect(secretsStore.keptSecretKey(kept)).toEqual(secretKey);
+      expect(store.saveSecretKey).not.toHaveBeenCalled();
+    } finally {
+      store.secretKeys.clear();
+    }
   });
 
   it("keeps the new OPAQUE password for the auto-reconnect when logging in again fails", async () => {
@@ -252,7 +289,7 @@ describe("useChangePassword — linked account", () => {
 
       expect(detachServer).toHaveBeenCalled();
       expect(connect).toHaveBeenCalledTimes(1);
-      expect(connect).toHaveBeenCalledWith(NEW_PASSWORD);
+      expect(connect).toHaveBeenCalledWith(NEW_PASSWORD, null);
       // The old session left the persisted login first; the connect writes the new one.
       expect(persistSession.mock.invocationCallOrder[0]).toBeLessThan(
         connect.mock.invocationCallOrder[0]!,
@@ -271,7 +308,7 @@ describe("useChangePassword — linked account", () => {
       });
 
       expect(result.current.changeError).toBe("failed");
-      expect(connect).toHaveBeenNthCalledWith(2, PASSWORD);
+      expect(connect).toHaveBeenNthCalledWith(2, PASSWORD, null);
       expect(store.saveAccount).not.toHaveBeenCalled();
       expect(store.forgetQuickUnlock).not.toHaveBeenCalled();
     });

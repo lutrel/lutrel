@@ -1,3 +1,4 @@
+import { wipe } from "@repo/crypto";
 import { secretsStore } from "@repo/store";
 import { logError } from "@repo/util";
 import { useCallback, useContext, useRef, useState } from "react";
@@ -9,6 +10,7 @@ import {
   SoleVaultOwnerError,
 } from "../account/delete-account";
 import { removeProfile } from "../account/remove-profile";
+import { chosenSecretKey } from "../account/secret-key";
 import { useSecondFactorPrompt } from "../providers/SecondFactorPromptProvider";
 import { SessionContext } from "../providers/SessionProvider";
 import { useStore } from "../providers/StoreProvider";
@@ -92,13 +94,26 @@ export function useDeleteAccount() {
     if (blocked || !secretsStore.hasServerSession) return "offline";
 
     try {
-      await deleteAccount(trpc, attachServer, profile, password, prompt);
+      await deleteWithStoredKey(profile, password);
     } catch (e) {
       return deletionError(e);
     }
 
     await removeDeletedProfile(active.entry.profileId);
     return undefined;
+  }
+
+  /** The fresh login uses the stored secret key (ADR 0008 D4). */
+  async function deleteWithStoredKey(
+    account: { profileId: string; email: string; userId: string },
+    password: string,
+  ) {
+    const secretKey = await chosenSecretKey(store, account.profileId);
+    try {
+      await deleteAccount(trpc, attachServer, account, password, prompt, secretKey ?? undefined);
+    } finally {
+      if (secretKey) wipe(secretKey);
+    }
   }
 
   async function removeDeletedProfile(profileId: string) {

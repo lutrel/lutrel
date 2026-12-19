@@ -24,6 +24,8 @@ import { unwrapAccountKeyWithPassword } from "@repo/client/src/util/derive-passw
 import {
   createUserKeyPair,
   createVault,
+  deriveOpaquePassword,
+  generateSecretKey,
   genKey,
   getPasswordKekParams,
   SESSION_SIGNED_OUT,
@@ -45,7 +47,7 @@ import { fromString, toBase64 } from "@repo/util";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { TRPCClientError } from "@trpc/client";
 import type { ContextType, ReactNode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createFakeStore, profileEntry } from "@/test/fake-store";
 
 // Real hooks and the real secretsStore; only I/O at the edges is replaced.
@@ -172,10 +174,11 @@ const session = {
       wraps: readonly MemberVault[],
       keyPair: UserKeyPair,
       opaquePassword?: Uint8Array,
+      secretKey?: Uint8Array | null,
     ) => {
       secretsStore.unlockAccount(kek, encrypted, nonce);
       openVault(wraps, keyPair);
-      if (opaquePassword) secretsStore.keepOpaquePassword(opaquePassword);
+      if (opaquePassword) secretsStore.keepOpaquePassword(opaquePassword, undefined, secretKey);
     },
   ),
   lock: vi.fn(() => secretsStore.lock()),
@@ -1093,6 +1096,142 @@ describe("unlock: which profile?", () => {
     expect(result.current.unlockError).toBe("wrong_account");
     expect(store.selectProfile).not.toHaveBeenCalled();
     expect(derive).not.toHaveBeenCalled();
+  });
+
+  describe("secret key (ADR 0008 D4, rule 1)", () => {
+    afterEach(() => store.secretKeys.clear());
+
+    it("stores the key a checked login used", async () => {
+      const secretKey = generateSecretKey();
+      const { result } = renderHook(() => useUnlock(), { wrapper });
+      const keys = account();
+      await act(async () => {
+        await result.current.unlock(
+          {
+            email: ALICE.email,
+            userId: ALICE.userId,
+            password: "pw",
+            accountKey: keys.accountKey,
+            recoveryKeys: recoveryWrap,
+            vaultKeys: keys.wraps,
+            userKeyPair: keys.userKeyPair,
+          },
+          secretKey,
+        );
+      });
+
+      expect(store.secretKeys.get(ALICE.profileId)).toEqual(secretKey);
+    });
+
+    it.each([
+      ["a login without a key deletes the stored one", null, false],
+      ["the stored key changes nothing", "stored", true],
+      ["no key named leaves it", undefined, true],
+    ] as const)("%s", async (_, used, kept) => {
+      const stored = generateSecretKey();
+      store.secretKeys.set(ALICE.profileId, stored.slice());
+      const { result } = renderHook(() => useUnlock(), { wrapper });
+      const keys = account();
+      await act(async () => {
+        await result.current.unlock(
+          {
+            email: ALICE.email,
+            userId: ALICE.userId,
+            password: "pw",
+            accountKey: keys.accountKey,
+            recoveryKeys: recoveryWrap,
+            vaultKeys: keys.wraps,
+            userKeyPair: keys.userKeyPair,
+          },
+          used === "stored" ? stored.slice() : used,
+        );
+      });
+
+      expect(store.secretKeys.get(ALICE.profileId)).toEqual(kept ? stored : undefined);
+      if (used !== null) expect(store.saveSecretKey).not.toHaveBeenCalled();
+    });
+
+    it("a refused login changes neither", async () => {
+      const stored = generateSecretKey();
+      store.secretKeys.set(ALICE.profileId, stored.slice());
+      vi.mocked(loginUserCore).mockRejectedValue(new OpaqueLoginFailedError());
+      store.accountKeyMaterial = { ...account().passwordWrap, userKeyPair: keyring().userKeyPair };
+      derive.mockImplementation(async () => genKey());
+      const { result } = renderHook(() => useUnlock(), { wrapper });
+
+      await act(async () => {
+        await result.current.unlockByEmail(ALICE.email, "pw", undefined, generateSecretKey());
+      });
+
+      expect(loginUserCore).toHaveBeenCalled();
+      expect(store.saveSecretKey).not.toHaveBeenCalled();
+      expect(store.secretKeys.get(ALICE.profileId)).toEqual(stored);
+    });
+
+    it("hands the typed key to the server login when the device's wrap doesn't open", async () => {
+      const secretKey = generateSecretKey();
+      let seen: Uint8Array | undefined;
+      vi.mocked(loginUserCore).mockImplementationOnce(async (...args) => {
+        seen = args[5]?.slice();
+        throw new OpaqueLoginFailedError();
+      });
+      store.accountKeyMaterial = { ...account().passwordWrap, userKeyPair: keyring().userKeyPair };
+      derive.mockImplementation(async () => genKey());
+      const { result } = renderHook(() => useUnlock(), { wrapper });
+
+      await act(async () => {
+        await result.current.unlockByEmail(ALICE.email, "pw", undefined, secretKey);
+      });
+
+      expect(seen).toEqual(secretKey);
+    });
+
+    it("keeps a key typed on a known device with the OPAQUE password, for the reconnect", async () => {
+      const keys = account();
+      store.accountKeyMaterial = { ...keys.passwordWrap, userKeyPair: keys.userKeyPair };
+      store.vault.getVaults.mockResolvedValue(keys.wraps);
+      const secretKey = generateSecretKey();
+      const offline = { ...session, networkOffline: true };
+      const { result } = renderHook(() => useUnlock(), {
+        wrapper: ({ children }) => (
+          <SessionContext.Provider value={offline}>{children}</SessionContext.Provider>
+        ),
+      });
+
+      await act(async () => {
+        expect(await result.current.unlockByEmail(ALICE.email, "pw", undefined, secretKey)).toBe(
+          true,
+        );
+      });
+
+      const kept = secretsStore.copyOpaquePassword()!;
+      expect(kept).toEqual(await deriveOpaquePassword("pw", ALICE.email, secretKey));
+      expect(secretsStore.keptSecretKey(kept)).toEqual(secretKey);
+      // Nothing proved it yet: the login that does stores it.
+      expect(store.saveSecretKey).not.toHaveBeenCalled();
+    });
+
+    it("derives the kept OPAQUE password with the stored key when none is typed", async () => {
+      const keys = account();
+      store.accountKeyMaterial = { ...keys.passwordWrap, userKeyPair: keys.userKeyPair };
+      store.vault.getVaults.mockResolvedValue(keys.wraps);
+      const stored = generateSecretKey();
+      store.secretKeys.set(ALICE.profileId, stored.slice());
+      const offline = { ...session, networkOffline: true };
+      const { result } = renderHook(() => useUnlock(), {
+        wrapper: ({ children }) => (
+          <SessionContext.Provider value={offline}>{children}</SessionContext.Provider>
+        ),
+      });
+
+      await act(async () => {
+        expect(await result.current.unlockByEmail(ALICE.email, "pw")).toBe(true);
+      });
+
+      const kept = secretsStore.copyOpaquePassword()!;
+      expect(kept).toEqual(await deriveOpaquePassword("pw", ALICE.email, stored));
+      expect(secretsStore.keptSecretKey(kept)).toEqual(stored);
+    });
   });
 
   it("online: leaves an account new to this device to the server login", async () => {

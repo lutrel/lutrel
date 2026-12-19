@@ -1,3 +1,4 @@
+import { generateSecretKey } from "@repo/crypto";
 import type {
   AccountKeyMaterial,
   EncryptedRecordSchema,
@@ -11,6 +12,7 @@ import {
   ProfileStore,
   profileDatabaseName,
   REGISTRY_DATABASE,
+  type SecretKeyStorage,
 } from "../src/profiles";
 import type { LocalProfile } from "../src/schema/profile-schema";
 import { clearLoginBundle } from "../src/session-persistence";
@@ -270,6 +272,16 @@ describe("ProfileStore removal", () => {
     expect(await again.getAllLatest()).toEqual([]);
   });
 
+  it("deletes the profile's secret key with it", async () => {
+    await add(ALICE);
+    await store.saveSecretKey(ALICE.profileId, generateSecretKey());
+
+    await store.remove(ALICE.profileId);
+    await add(ALICE);
+
+    expect(await store.loadSecretKey(ALICE.profileId)).toBeNull();
+  });
+
   it("removes all profiles", async () => {
     await add(ALICE);
     await add(BOB);
@@ -281,5 +293,49 @@ describe("ProfileStore removal", () => {
     expect(await store.list()).toEqual([]);
     expect(databases.names()).toEqual([REGISTRY_DATABASE]);
     expect(clearLoginBundle).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe("ProfileStore secret key", () => {
+  it("keeps it in the profile database until it is deleted", async () => {
+    const { vault } = await add(ALICE);
+    await add(BOB);
+    const secretKey = generateSecretKey();
+
+    await store.saveSecretKey(ALICE.profileId, secretKey);
+    expect(await vault.getSecretKey()).toEqual(secretKey);
+    await store.close(ALICE.profileId);
+
+    expect(await store.loadSecretKey(ALICE.profileId)).toEqual(secretKey);
+    expect(await store.loadSecretKey(BOB.profileId)).toBeNull();
+    await store.saveSecretKey(ALICE.profileId, null);
+    expect(await store.loadSecretKey(ALICE.profileId)).toBeNull();
+  });
+
+  it("reads a malformed entry as none", async () => {
+    const { vault } = await add(ALICE);
+    await vault.setSecretKey(new TextEncoder().encode("L1-not-a-key"));
+
+    expect(await store.loadSecretKey(ALICE.profileId)).toBeNull();
+  });
+
+  it("uses the platform's store when one is handed over, and clears it on removal", async () => {
+    const kept = new Map<string, Uint8Array>();
+    const secretKeys: SecretKeyStorage = {
+      load: async (profileId) => kept.get(profileId) ?? null,
+      save: async (profileId, secretKey) => void kept.set(profileId, secretKey.slice()),
+      clear: async (profileId) => void kept.delete(profileId),
+    };
+    store = new ProfileStore(databases.open, { secretKeys });
+    const { vault } = await add(ALICE);
+    const secretKey = generateSecretKey();
+
+    await store.saveSecretKey(ALICE.profileId, secretKey);
+    expect(await store.loadSecretKey(ALICE.profileId)).toEqual(secretKey);
+    expect(await vault.getSecretKey()).toBeNull();
+    await expect(store.saveSecretKey("p-unknown", secretKey)).rejects.toThrow();
+
+    await store.remove(ALICE.profileId);
+    expect(kept.size).toBe(0);
   });
 });

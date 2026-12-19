@@ -1,3 +1,4 @@
+import { generateSecretKey } from "@repo/crypto";
 import type { VaultUnlockInfo } from "@repo/schema";
 import type { ProfileEntry } from "@repo/store";
 import { describe, expect, it, vi } from "vitest";
@@ -42,11 +43,54 @@ describe("signInToAccount", () => {
     const onOpening = vi.fn();
     expect(await signInToAccount(s, "bob@example.com", "pw", undefined, onOpening)).toBe(true);
 
-    expect(s.loginUser).toHaveBeenCalledWith("bob@example.com", "pw", undefined);
+    expect(s.loginUser).toHaveBeenCalledWith("bob@example.com", "pw", undefined, undefined);
     expect(onOpening.mock.invocationCallOrder[0]).toBeGreaterThan(
       vi.mocked(s.loginUser).mock.invocationCallOrder[0] ?? Infinity,
     );
-    expect(s.unlock).toHaveBeenCalledWith(info);
+    // Its login used no key: the profile it opens keeps none.
+    expect(s.unlock).toHaveBeenCalledWith(info, null);
+  });
+
+  it("hands the typed secret key to every step, as a copy wiped afterwards", async () => {
+    const secretKey = generateSecretKey();
+    const typed = secretKey.slice();
+    const seen: Uint8Array[] = [];
+    const keep = (key?: Uint8Array | null) => {
+      if (key) seen.push(key);
+    };
+    const s = steps({
+      unlockByEmail: vi.fn(async (_e, _p, _prompt, key) => {
+        keep(key);
+        expect(key).toEqual(typed);
+        return undefined;
+      }),
+      loginUser: vi.fn(async (_e, _p, _prompt, key) => {
+        keep(key);
+        expect(key).toEqual(typed);
+        return info;
+      }),
+      unlock: vi.fn(async (_info, key) => {
+        keep(key);
+        expect(key).toEqual(typed);
+        return true;
+      }),
+    });
+
+    expect(await signInToAccount(s, "bob@example.com", "pw", undefined, undefined, secretKey)).toBe(
+      true,
+    );
+
+    expect(seen).toHaveLength(3);
+    expect(seen.every((key) => key !== secretKey && key.every((b) => b === 0))).toBe(true);
+    expect(secretKey).toEqual(typed);
+  });
+
+  it("passes 'sign in without a secret key' on as null", async () => {
+    const s = steps({ unlockByEmail: vi.fn().mockResolvedValue(true) });
+
+    await signInToAccount(s, "alice@example.com", "pw", undefined, undefined, null);
+
+    expect(s.unlockByEmail).toHaveBeenCalledWith("alice@example.com", "pw", undefined, null);
   });
 
   it("opens nothing when the server login failed", async () => {

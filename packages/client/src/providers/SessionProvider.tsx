@@ -1,3 +1,4 @@
+import type { SecretKey } from "@repo/crypto";
 import { decryptWorkerService } from "@repo/crypto/services/decrypt-worker-service";
 import type { MemberVault, UserKeyPair } from "@repo/schema";
 import { type LoginBundle, type ProfileMode, secretsStore } from "@repo/store";
@@ -53,7 +54,8 @@ type SessionContextValue = {
    * or a vault key or keypair that doesn't open) with nothing left in memory.
    * `opaquePassword` (`deriveOpaquePassword`) is kept only once the vault is
    * open, and then from its first unlocked render on (the biometric enroll
-   * redirect reads it); on a throw it stays the caller's to wipe.
+   * redirect reads it); on a throw it stays the caller's to wipe. `secretKey`: the one it was
+   * derived with (`null`: none), kept with it as a copy (`keepOpaquePassword`).
    */
   unlockVault: (
     profileMode: ProfileMode,
@@ -63,6 +65,7 @@ type SessionContextValue = {
     vaultKeys: readonly MemberVault[],
     userKeyPair: UserKeyPair,
     opaquePassword?: Uint8Array,
+    secretKey?: SecretKey | null,
   ) => void;
   /** Unlock with an already decrypted account key (e.g. from biometrics). */
   unlockWithAccountKey: (
@@ -198,10 +201,11 @@ export default function SessionProvider({ children }: SessionProviderProps) {
       vaultKeys: readonly MemberVault[],
       userKeyPair: UserKeyPair,
       opaquePassword?: Uint8Array,
+      secretKey?: SecretKey | null,
     ) => {
       secretsStore.unlockAccount(passwordKek, encryptedAccountKeyB64, accountKeyEncryptionNonceB64);
       openVault(vaultKeys, userKeyPair);
-      if (opaquePassword) secretsStore.keepOpaquePassword(opaquePassword);
+      if (opaquePassword) secretsStore.keepOpaquePassword(opaquePassword, undefined, secretKey);
       setProfileMode(mode);
     },
     [],

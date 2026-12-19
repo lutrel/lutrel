@@ -1,3 +1,4 @@
+import type { SecretKey } from "@repo/crypto";
 import { desc, eq } from "drizzle-orm";
 import {
   clearAutofillEntries,
@@ -11,6 +12,16 @@ import type { LocalProfile } from "./schema/profile-schema";
 import { profiles } from "./schema/registry-tables";
 import { clearLoginBundle } from "./session-persistence";
 import { Vault } from "./vault";
+
+/**
+ * A platform's own store for the profiles' secret keys (ADR 0008 D4: desktop keychain, mobile
+ * SecureStore). Without one, the key is kept in the profile database (web, extension).
+ */
+export type SecretKeyStorage = {
+  load(profileId: string): Promise<SecretKey | null>;
+  save(profileId: string, secretKey: SecretKey): Promise<void>;
+  clear(profileId: string): Promise<void>;
+};
 
 /** A profile on this device, as the registry lists it (ADR 0001 D2). */
 export type ProfileEntry = typeof profiles.$inferSelect;
@@ -37,12 +48,17 @@ export class ProfileStore {
   private readonly registry: LocalDb;
   private initialized?: Promise<void>;
   private readonly opened = new Map<string, Vault>();
+  private readonly secretKeys?: SecretKeyStorage;
 
   constructor(
     openDatabase: OpenDatabase,
-    { registryName = REGISTRY_DATABASE }: { registryName?: string } = {},
+    {
+      registryName = REGISTRY_DATABASE,
+      secretKeys,
+    }: { registryName?: string; secretKeys?: SecretKeyStorage } = {},
   ) {
     this.openDatabase = openDatabase;
+    this.secretKeys = secretKeys;
     this.registryDriver = openDatabase(registryName);
     this.registry = createLocalDb(this.registryDriver);
   }
@@ -202,10 +218,27 @@ export class ProfileStore {
     }
   }
 
+  /** The profile's stored secret key (ADR 0008 D4); the caller wipes it. */
+  async loadSecretKey(profileId: string): Promise<SecretKey | null> {
+    if (this.secretKeys) return await this.secretKeys.load(profileId);
+    return await this.withVault(profileId, (vault) => vault.getSecretKey());
+  }
+
+  /** Store the key a login proved (ADR 0008 D4, rule 1); `null` deletes the stored one. */
+  async saveSecretKey(profileId: string, secretKey: SecretKey | null): Promise<void> {
+    const storage = this.secretKeys;
+    if (!storage) {
+      await this.withVault(profileId, (vault) => vault.setSecretKey(secretKey));
+      return;
+    }
+    if (!(await this.get(profileId))) throw new Error(`No profile ${profileId} on this device`);
+    await (secretKey ? storage.save(profileId, secretKey) : storage.clear(profileId));
+  }
+
   /**
-   * Remove a profile from this device: its database file, its persisted login, autofill
-   * entries and logins created in autofill not saved yet (mobile) and its registry row. For a
-   * `local` profile that is the only copy of its data: the caller confirms first.
+   * Remove a profile from this device: its database file, its secret key, its persisted login,
+   * autofill entries and logins created in autofill not saved yet (mobile) and its registry row.
+   * For a `local` profile that is the only copy of its data: the caller confirms first.
    */
   async remove(profileId: string): Promise<void> {
     const entry = await this.get(profileId);
@@ -215,6 +248,7 @@ export class ProfileStore {
     this.opened.delete(profileId);
     // Delete through the open connection, if any: a second one could keep the file.
     await (open ? open.deleteDatabase() : this.openDatabase(entry.databaseName).deleteDatabase());
+    await this.secretKeys?.clear(profileId);
     await clearLoginBundle(profileId);
     await clearAutofillEntries(profileId).catch(logAutofillClearError);
     await removePendingAutofillLogins(profileId).catch(logAutofillClearError);

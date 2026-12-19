@@ -6,6 +6,7 @@ import {
   SoleVaultOwnerError,
 } from "@repo/client/src/account/delete-account";
 import { LoginThrottledError } from "@repo/client/src/login";
+import { generateSecretKey } from "@repo/crypto";
 import { type LocalProfile, secretsStore } from "@repo/store";
 import { act, renderHook } from "@testing-library/react";
 import type { ContextType, ReactNode } from "react";
@@ -75,6 +76,7 @@ describe("useDeleteAccount", () => {
       ALICE,
       PASSWORD,
       expect.any(Function),
+      undefined,
     );
     expect(lock).toHaveBeenCalled();
     expect(store.removeProfile).toHaveBeenCalledWith(ALICE.profileId);
@@ -82,6 +84,28 @@ describe("useDeleteAccount", () => {
       store.removeProfile.mock.invocationCallOrder[0]!,
     );
     expect(result.current.deleteError).toBeUndefined();
+  });
+
+  it("signs in with the stored secret key, wiped afterwards", async () => {
+    const secretKey = generateSecretKey();
+    store.secretKeys.set(ALICE.profileId, secretKey);
+    let seen: Uint8Array | undefined;
+    vi.mocked(deleteAccount).mockImplementationOnce(async (...args: unknown[]) => {
+      seen = (args[5] as Uint8Array).slice();
+    });
+    const { result } = renderDelete("online");
+
+    try {
+      await act(async () => {
+        expect(await result.current.deleteAccount(PASSWORD)).toBe(true);
+      });
+    } finally {
+      store.secretKeys.clear();
+    }
+
+    expect(seen).toEqual(secretKey);
+    const passed = (vi.mocked(deleteAccount).mock.calls.at(-1) as unknown[])[5] as Uint8Array;
+    expect(passed.every((b) => b === 0)).toBe(true);
   });
 
   it.each([

@@ -1,3 +1,4 @@
+import type { SecretKey } from "@repo/crypto";
 import type { AppRouter } from "@repo/types";
 import type { TRPCClient, TRPCClientError } from "@trpc/client";
 import { type LoginSessionFn, LoginThrottledError, type SecondFactorPrompt } from "../login";
@@ -44,8 +45,17 @@ export async function deleteAccount(
   account: { email: string; userId: string },
   password: string,
   onSecondFactor?: SecondFactorPrompt,
+  secretKey?: SecretKey,
 ): Promise<void> {
-  await freshLogin(trpc, attach, account, password, AccountDeletionFailedError, onSecondFactor);
+  await freshLogin(
+    trpc,
+    attach,
+    account,
+    password,
+    AccountDeletionFailedError,
+    onSecondFactor,
+    secretKey,
+  );
   try {
     await trpc.user.deleteAccount.mutate();
   } catch (e) {

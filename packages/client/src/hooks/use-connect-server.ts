@@ -1,4 +1,4 @@
-import { deriveOpaquePassword, wipe } from "@repo/crypto";
+import { deriveOpaquePassword, type SecretKey, wipe } from "@repo/crypto";
 import type {
   AccountKeyMaterial,
   MemberVault,
@@ -11,6 +11,7 @@ import { useContext, useRef } from "react";
 import { opensPasswordWrap } from "../account/change-password";
 import { HeldSession } from "../account/held-session";
 import { wrapAccountKeyForPassword } from "../account/rekey-password-keys";
+import { chosenSecretKey, storeProvenSecretKey } from "../account/secret-key";
 import { ServerKeyringMismatchError, verifyReconnect } from "../account/verify-server-keyring";
 import {
   type AccountLogin,
@@ -74,7 +75,15 @@ type AttachTarget = { active: ActiveProfile; profile: LinkedProfile; stored: Acc
  */
 type NewPasswordWrap = (stored: AccountKeyMaterial) => Promise<PasswordKeySchema | undefined>;
 
-type AttachAttempt = { session: HeldSession; epoch: number; newWrap?: NewPasswordWrap };
+/** The secret key the login derived with (`null`: none); undefined while unknown. */
+type UsedSecretKey = () => SecretKey | null | undefined;
+
+type AttachAttempt = {
+  session: HeldSession;
+  epoch: number;
+  newWrap?: NewPasswordWrap;
+  usedKey?: UsedSecretKey;
+};
 
 type CheckedKeys = { cachedVaults: MemberVault[]; newWrap?: PasswordKeySchema };
 
@@ -102,10 +111,18 @@ export function useConnectServer(onSecondFactor?: SecondFactorPrompt) {
    * `credential`: the password as typed, or an OPAQUE password
    * (`deriveOpaquePassword`), which `connect` takes over and wipes. Only the
    * typed password can replace a stored wrap it doesn't open (changed elsewhere).
-   * Never throws.
+   * The typed password is derived with `secretKey` (`null`: none), else the stored key; an
+   * OPAQUE password the kept one is, with the key kept with it (ADR 0008 D4). The login stores
+   * that key (rule 1). Never throws.
    */
-  function connect(credential: string | Uint8Array): Promise<ConnectResult> {
-    const joined = join((epoch) => attachPassword(credential, epoch));
+  function connect(
+    credential: string | Uint8Array,
+    secretKey?: SecretKey | null,
+  ): Promise<ConnectResult> {
+    // A copy: the connect may start after awaits, and the caller wipes its own.
+    const key = secretKey?.slice() ?? secretKey;
+    const joined = join((epoch) => attachPassword(credential, epoch, key));
+    if (!joined.started && key) wipe(key);
     if (!joined.started && credential instanceof Uint8Array) wipe(credential);
     return joined.result;
   }
@@ -137,8 +154,10 @@ export function useConnectServer(onSecondFactor?: SecondFactorPrompt) {
   async function attachPassword(
     credential: string | Uint8Array,
     epoch: number,
+    secretKey: SecretKey | null | undefined,
   ): Promise<ConnectResult> {
     let kept: PasswordKeySchema | undefined;
+    let used: SecretKey | null | undefined;
     const newWrap: NewPasswordWrap = async (stored) => {
       if (kept || typeof credential !== "string") return kept;
       return (await opensPasswordWrap(credential, stored))
@@ -148,10 +167,15 @@ export function useConnectServer(onSecondFactor?: SecondFactorPrompt) {
     try {
       return await attach(
         async (session, email, ask) => {
-          const opaquePassword =
-            typeof credential === "string"
-              ? await deriveOpaquePassword(credential, email)
-              : credential;
+          let opaquePassword: Uint8Array;
+          if (typeof credential === "string") {
+            const profileId = storeRef.current.current()?.entry.profileId;
+            used = profileId ? await chosenSecretKey(storeRef.current, profileId, secretKey) : null;
+            opaquePassword = await deriveOpaquePassword(credential, email, used ?? undefined);
+          } else {
+            used = secretsStore.keptSecretKey(credential);
+            opaquePassword = credential;
+          }
           kept = secretsStore.keptPasswordKeys(opaquePassword);
           try {
             await finishPendingReset(email, opaquePassword);
@@ -162,9 +186,12 @@ export function useConnectServer(onSecondFactor?: SecondFactorPrompt) {
         },
         epoch,
         newWrap,
+        () => used,
       );
     } finally {
       if (credential instanceof Uint8Array) wipe(credential);
+      if (used) wipe(used);
+      if (secretKey) wipe(secretKey);
     }
   }
 
@@ -172,6 +199,7 @@ export function useConnectServer(onSecondFactor?: SecondFactorPrompt) {
     login: ServerLogin,
     epoch: number,
     newWrap?: NewPasswordWrap,
+    usedKey?: UsedSecretKey,
   ): Promise<ConnectResult> {
     if (!stillUnlocked(epoch)) return "cancelled";
     if (secretsStore.hasServerSession) return "online";
@@ -189,7 +217,12 @@ export function useConnectServer(onSecondFactor?: SecondFactorPrompt) {
     // attached is never used, and dies via its TTL.
     const session = new HeldSession();
     try {
-      return await attachHeld({ active, profile, stored }, login, { session, epoch, newWrap });
+      return await attachHeld({ active, profile, stored }, login, {
+        session,
+        epoch,
+        newWrap,
+        usedKey,
+      });
     } finally {
       session.release();
     }
@@ -261,15 +294,17 @@ export function useConnectServer(onSecondFactor?: SecondFactorPrompt) {
     { active, stored }: AttachTarget,
     info: AccountLogin,
     { cachedVaults, newWrap }: CheckedKeys,
-    { session, epoch }: AttachAttempt,
+    attempt: AttachAttempt,
   ): Promise<ConnectResult> {
+    const { session, epoch } = attempt;
     const { profileId } = active.entry;
-    // As of now: a floor rekey may have stored another wrap during the login.
-    const latest = storeRef.current.current()?.accountKeyMaterial ?? stored;
-    const material = { ...latest, ...newWrap, userKeyPair: info.userKeyPair };
+    if (!(await keepProvenKey(profileId, attempt))) return "cancelled";
     try {
       // First: cut off in between, the next connect finds the old wrap and does both again.
       if (newWrap) await dropQuickUnlock(profileId);
+      // Read with no await before the save: a floor rekey may store another wrap meanwhile.
+      const latest = storeRef.current.current()?.accountKeyMaterial ?? stored;
+      const material = { ...latest, ...newWrap, userKeyPair: info.userKeyPair };
       await storeRef.current.saveAccount(profileId, material, info.vaultKeys, {
         recoveryWrap: info.recoveryKeys,
       });
@@ -284,6 +319,14 @@ export function useConnectServer(onSecondFactor?: SecondFactorPrompt) {
 
     await persistSession(profileId);
     return "online";
+  }
+
+  /** Store the key this login proved (ADR 0008 D4, rule 1); false once the vault was locked meanwhile. */
+  async function keepProvenKey(profileId: string, { usedKey, epoch }: AttachAttempt) {
+    // A device login derives no key, so it stores none.
+    const used = usedKey?.();
+    if (used !== undefined) await storeProvenSecretKey(storeRef.current, profileId, used);
+    return stillUnlocked(epoch);
   }
 
   function checkServerKeys(info: AccountLogin) {

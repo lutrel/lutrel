@@ -15,6 +15,7 @@ import {
   recordCipherContext,
   recordStateOf,
   rotateVaultKey,
+  type SecretKey,
   sealVaultKey,
   signHmac,
   unwrapAccountKey,
@@ -116,6 +117,8 @@ class SecretsStore {
   // output, for reconnecting (and getting online for a biometric enrollment).
   private opaquePassword?: Uint8Array;
   private opaquePasswordKeys?: PasswordKeySchema;
+  // The secret key `opaquePassword` was derived with (null: none), so its login stores that one.
+  private opaqueSecretKey: SecretKey | null = null;
 
   // Bumped on every lock: work started before a lock (a background server
   // connect) compares it to tell that its unlock is gone.
@@ -314,13 +317,29 @@ class SecretsStore {
   /**
    * Takes over the buffer. `passwordKeys`: the password wrap this device made
    * for the same password (a change the server didn't confirm), to be stored
-   * once a login with it works (ADR 0007 D3).
+   * once a login with it works (ADR 0007 D3). `secretKey`: the one it was derived
+   * with (ADR 0008 D4), kept as a copy.
    */
-  keepOpaquePassword(opaquePassword: Uint8Array, passwordKeys?: PasswordKeySchema) {
+  keepOpaquePassword(
+    opaquePassword: Uint8Array,
+    passwordKeys?: PasswordKeySchema,
+    secretKey: SecretKey | null = null,
+  ) {
     if (opaquePassword === this.opaquePassword) return;
     this.clearOpaquePassword();
     this.opaquePassword = opaquePassword;
     this.opaquePasswordKeys = passwordKeys;
+    this.opaqueSecretKey = secretKey?.slice() ?? null;
+  }
+
+  /**
+   * A copy of the secret key kept with `opaquePassword` (null: derived without one), the caller
+   * wipes it; undefined when another one is kept.
+   */
+  keptSecretKey(opaquePassword: Uint8Array): SecretKey | null | undefined {
+    const kept = this.opaquePassword;
+    if (!kept || !equalBytes(kept, opaquePassword)) return undefined;
+    return this.opaqueSecretKey?.slice() ?? null;
   }
 
   /** The wrap kept with `opaquePassword`; none when another one is kept: it would be another password's. */
@@ -340,8 +359,10 @@ class SecretsStore {
 
   clearOpaquePassword() {
     if (this.opaquePassword) wipe(this.opaquePassword);
+    if (this.opaqueSecretKey) wipe(this.opaqueSecretKey);
     this.opaquePassword = undefined;
     this.opaquePasswordKeys = undefined;
+    this.opaqueSecretKey = null;
   }
 
   /** The serialized `PendingRecovery` (the caller wipes it). Throws while locked or when it doesn't open. */

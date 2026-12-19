@@ -109,7 +109,8 @@ Design decisions ("ADR 0001 Dn"): `docs/adr/0001-offline-first-local-vaults.md`;
 ### Key Hierarchy
 
 ```
-password ──OPAQUE (+ server's OPRF seed)──► export_key ──HKDF──► serverKEK ──wrap──► accountKey   (server only)
+password (+ secret key) ──OPAQUE (+ server's OPRF seed)──► export_key ──HKDF──► serverKEK ──wrap──► accountKey
+                                     (server only; the secret key is optional, kept per profile: ADR 0008)
 password ──Argon2id──► passwordKEK ──wrap──► accountKey   (each device its own, never uploaded; ADR 0007)
 recoveryKey ──HKDF──► recoveryKEK ──wrap──► accountKey (backup)
 recoveryKey ──HKDF──► recoveryAuthKey ──SHA-256──► recoveryVerifier (server, recovery proof)

@@ -4,6 +4,7 @@ import {
   decryptRecordData,
   encryptRecordData,
   encryptVaultMeta,
+  generateSecretKey,
   genKey,
   hkdf,
   openSealedVaultKey,
@@ -16,6 +17,7 @@ import {
   unwrapUserPrivateKey,
   unwrapVaultKey,
   verifyHmac,
+  wipe,
   wrapAccountKey,
   wrapPreviousVaultKey,
   wrapVaultKey,
@@ -707,6 +709,24 @@ describe("OPAQUE password", () => {
     expect(secretsStore.keptPasswordKeys(new Uint8Array([1, 2, 4]))).toBeUndefined();
     secretsStore.clearOpaquePassword();
     expect(secretsStore.keptPasswordKeys(new Uint8Array([1, 2, 3]))).toBeUndefined();
+  });
+
+  it("keeps a copy of the secret key it was derived with, for that password only", () => {
+    const secretKey = generateSecretKey();
+    const saved = secretKey.slice();
+    secretsStore.keepOpaquePassword(new Uint8Array([1, 2, 3]), undefined, secretKey);
+    wipe(secretKey);
+
+    const kept = secretsStore.keptSecretKey(new Uint8Array([1, 2, 3]));
+    expect(kept).toEqual(saved);
+    kept?.fill(0);
+    expect(secretsStore.keptSecretKey(new Uint8Array([1, 2, 3]))).toEqual(saved);
+    expect(secretsStore.keptSecretKey(new Uint8Array([1, 2, 4]))).toBeUndefined();
+
+    secretsStore.keepOpaquePassword(new Uint8Array([5]));
+    expect(secretsStore.keptSecretKey(new Uint8Array([5]))).toBeNull();
+    secretsStore.clearOpaquePassword();
+    expect(secretsStore.keptSecretKey(new Uint8Array([5]))).toBeUndefined();
   });
 
   it("lock() wipes it", () => {
