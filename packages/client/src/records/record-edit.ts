@@ -1,7 +1,7 @@
 import { sshPublicKeyFromPrivateKey } from "@repo/crypto";
 import {
+  type DecryptedRecord,
   normalizeTags,
-  passkeyRecordSchema,
   type RecordData,
   type RecordFormValues,
   type RecordOfType,
@@ -10,6 +10,7 @@ import {
   recordFormSchemas,
 } from "@repo/schema";
 import { normalizeWebsite } from "@repo/util";
+import { recordDataOf } from "../util/decrypt-record";
 import { normalizeCardNumber } from "./card";
 
 /**
@@ -51,19 +52,12 @@ function normalizeFormValues<T extends RecordType>(
   }
 }
 
-/** A passkey's fields its form doesn't hold: the credential, extra fields, favourite. */
-const PASSKEY_KEPT_FIELDS = Object.keys(passkeyRecordSchema.shape).filter(
-  (key) => key !== "type" && !(key in recordFormSchemas.passkey.shape),
-);
-
-/** What a passkey's form doesn't hold, kept as it is; never where the record is stored. */
+/** What a passkey's form doesn't hold, unknown fields too; never where the record is stored. */
 function fieldsBesideForm(current: RecordData | undefined): Partial<RecordData> {
   if (current?.type !== "passkey") return {};
+  const content = recordDataOf(current as DecryptedRecord);
   return Object.fromEntries(
-    PASSKEY_KEPT_FIELDS.filter((key) => key in current).map((key) => [
-      key,
-      current[key as keyof typeof current],
-    ]),
+    Object.entries(content).filter(([key]) => !(key in recordFormSchemas.passkey.shape)),
   );
 }
 

@@ -209,8 +209,26 @@ describe("form helpers", () => {
     });
   });
 
+  it("keeps a passkey's field this version doesn't know through an edit", () => {
+    const current = { ...passkey, backupState: { eligible: true } } as RecordData;
+
+    expect(recordFromForm("passkey", { title: "GitHub work" }, current)).toEqual({
+      ...current,
+      title: "GitHub work",
+    });
+  });
+
   it("keeps where a passkey is stored out of its saved content", () => {
-    const stored = { ...passkey, schemaVersion: 1, recordId: "r1", vaultId: "v1", version: 3 };
+    const stored = {
+      ...passkey,
+      schemaVersion: 1,
+      recordId: "r1",
+      vaultId: "v1",
+      version: 3,
+      clientUpdatedAt: "2026-12-01T00:00:00.000Z",
+      created_at: null,
+      firstCreatedAt: null,
+    };
 
     expect(recordFromForm("passkey", { title: "x" }, stored as RecordData)).toEqual({
       ...passkey,

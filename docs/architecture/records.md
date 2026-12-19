@@ -126,10 +126,10 @@ import (`importExportData`) restores them. Web and mobile list it with its site 
 matches the site and the username) and show site, username, created and last used; the private key is never shown
 or copied. Its form edits title, note and tags only; `recordFromForm` keeps the credential and extra fields.
 An existing passkey keeps its algorithm: an ES256 one can't become ML-DSA, the user makes a new one on the site.
-Unknown fields (a newer version's) survive decrypt, sync merge, export and import as written; the passkey form keeps
-only the fields its version knows. So a version from before `algorithm` drops it on an edit: the provider then reads
-the algorithm from the key's PKCS8 (`passkeyAlgorithmOf`). A passkey of an algorithm the provider doesn't know is not
-listed and never signed.
+Unknown fields (a newer version's) survive decrypt, sync merge, export, import and a passkey edit as written (the
+other types' forms save only what their schema knows). Older versions kept only the passkey fields they knew, so one
+from before `algorithm` drops it on an edit: the provider then reads the algorithm from the key's PKCS8
+(`passkeyAlgorithmOf`). A passkey of an algorithm the provider doesn't know is not listed and never signed.
 
 ## Duplicate
 
