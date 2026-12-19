@@ -21,14 +21,15 @@ const CSP = [
 const PASSKEY_CSP = `${CSP}; script-src 'unsafe-inline'`;
 
 /**
- * Asks for a discoverable ES256 passkey on a click; `?exclude=<id>` excludes that credential.
- * Signs in with a passkey on the other button; `?allow=<id>` allows only that credential.
+ * Creates a discoverable passkey on a click (`?algs=<alg>,…` COSE preference, default -7; `?exclude=<id>`).
+ * The other button signs in; `?allow=<id>` allows only that credential.
  */
 const PASSKEY_SCRIPT = `<script>
 const out = document.getElementById("result");
 const params = new URLSearchParams(location.search);
 const exclude = params.get("exclude");
 const allow = params.get("allow");
+const algs = (params.get("algs") ?? "-7").split(",").map(Number);
 const bytes = (b64url) => Uint8Array.from(atob(b64url.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
 document.getElementById("create").addEventListener("click", async () => {
   try {
@@ -36,7 +37,7 @@ document.getElementById("create").addEventListener("click", async () => {
       rp: { name: "Fixture shop" },
       user: { id: new TextEncoder().encode("alice-1"), name: "alice", displayName: "Alice" },
       challenge: crypto.getRandomValues(new Uint8Array(32)),
-      pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+      pubKeyCredParams: algs.map((alg) => ({ type: "public-key", alg })),
       authenticatorSelection: { residentKey: "required" },
       excludeCredentials: exclude ? [{ type: "public-key", id: bytes(exclude) }] : [],
     } });

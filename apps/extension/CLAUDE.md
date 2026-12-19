@@ -415,9 +415,9 @@ under `localhost` and `127.0.0.1` for a cross-origin frame). One persistent Chro
 the web app and signed in from the popup (opened as a tab); the specs share its vault and run in order. Covered:
 the save prompt while unlocked and an inline menu fill on a CSP page; a one-click fill and the top page's prompt
 for a same-origin frame (the browser reports `sender.tab.url` without `tabs`); the menu inside a small
-cross-origin frame stays whole; a capture while locked, the badge, and the popup's offer after the unlock; a
-passkey created from the prompt on a fixture page, which a second request excluding it finds in the vault and a
-sign-in on that page then uses.
+cross-origin frame stays whole; a capture while locked, the badge, and the popup's offer after the unlock; an
+ES256 and an ML-DSA-44 passkey, each created from the prompt on a fixture page, which a second request excluding it
+finds in the vault and a sign-in on that page then uses.
 The menu and the prompt count a click only after `MIN_VISIBLE_MS`: `waitUntilClickable` waits that out.
 
 **Firefox is a manual check**: Playwright can't load an extension into Firefox. Run the same flows by hand in
