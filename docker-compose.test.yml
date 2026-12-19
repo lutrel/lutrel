@@ -32,7 +32,7 @@ services:
       dockerfile: Dockerfile.server
     image: lutrel-server:test
     ports:
-      - "127.0.0.1:${SERVER_PORT:-3000}:3000"
+      - "127.0.0.1:${SERVER_PORT:-13000}:3000"
     environment:
       DATABASE_URL: postgres://lutrel_app:${POSTGRES_APP_PASSWORD}@postgres:5432/${POSTGRES_DB:-lutrel}
       REDIS_HOST: redis
