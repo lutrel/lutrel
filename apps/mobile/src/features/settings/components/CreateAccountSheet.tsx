@@ -19,11 +19,12 @@ import {
   FormLock,
   toast,
 } from "@repo/ui-native";
-import { type Ref, useEffect, useImperativeHandle, useRef } from "react";
+import { type Ref, useImperativeHandle, useRef } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { Text, View } from "react-native";
 import { RecoveryKeyDialog } from "@/features/auth/components/RecoveryKeyDialog";
 import { SecretKeyOption } from "@/features/auth/components/SecretKeyOption";
+import { useHideSheetForKit } from "./use-hide-sheet-for-kit";
 
 const DEFAULTS: LinkAccountFormValues = { email: "", password: "", invite: "", secretKey: true };
 
@@ -50,8 +51,7 @@ export function CreateAccountSheet({ ref }: { ref: Ref<BottomSheetRef> }) {
   const { registrationEnabled } = useAppConfig();
   const link = useLinkAccount();
   const { linkError, clearLinkError, linking, kit } = link;
-  // Hidden for the kit, not dismissed: the typed values stay for the link going on.
-  const hiddenForKit = useRef(false);
+  const forKit = useHideSheetForKit(sheetRef, kit);
 
   const { handleSubmit, control, reset } = useForm<LinkAccountFormValues>({
     resolver: zodResolver(linkAccountFormSchema),
@@ -66,16 +66,8 @@ export function CreateAccountSheet({ ref }: { ref: Ref<BottomSheetRef> }) {
     },
   }));
 
-  useEffect(() => {
-    if (!kit) return;
-    hiddenForKit.current = true;
-    sheetRef.current?.triggerShowHide(false);
-  }, [kit]);
-
   const onKitSaved = () => {
-    // Back from the kit: errors show here.
-    sheetRef.current?.triggerShowHide(true);
-    hiddenForKit.current = false;
+    forKit.show();
     link.onKitSaved();
   };
 
@@ -95,7 +87,7 @@ export function CreateAccountSheet({ ref }: { ref: Ref<BottomSheetRef> }) {
         snapPoints={["full"]}
         // The typed password doesn't outlive the sheet.
         onDismiss={() => {
-          if (!hiddenForKit.current) reset();
+          if (!forKit.hidden.current) reset();
         }}
         className="gap-6 px-6 pt-7 pb-6"
         footer={

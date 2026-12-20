@@ -58,6 +58,42 @@ export function secretKeyChangeMessage(
   }
 }
 
+export const SECRET_KEY_ACTION_COPY: Record<
+  SecretKeyAction,
+  { title: string; description: string; submit: string; done: string }
+> = {
+  on: {
+    title: "Turn on the secret key?",
+    description:
+      "You get a new emergency kit with a secret key and a new recovery key. Signing in on a new device then needs the secret key with your password. Your other devices are signed out.",
+    submit: "Continue",
+    done: "Secret key turned on. Sign in on your other devices with the new emergency kit.",
+  },
+  rotate: {
+    title: "Get a new secret key?",
+    description:
+      "You get a new emergency kit with a new secret key and a new recovery key, and the old ones stop working. Your other devices are signed out.",
+    submit: "Continue",
+    done: "New secret key in place. Sign in on your other devices with the new emergency kit.",
+  },
+  off: {
+    title: "Turn off the secret key?",
+    description:
+      "Signing in on a new device needs only your password again. Your recovery key stays the same. Your other devices are signed out.",
+    submit: "Turn off",
+    done: "Secret key turned off. Sign in on your other devices with your password alone.",
+  },
+};
+
+/** The setting's explanation; `enabled` is undefined while the stored key is read. */
+export function secretKeySettingsHint(blocked: boolean, enabled: boolean | undefined): string {
+  if (blocked) return "Changing the secret key needs a connection to the server.";
+  if (enabled === undefined) return "Checking this device…";
+  return enabled
+    ? "Signing in on a new device needs it with your password. It's in your emergency kit."
+    : "Protects your account even if the server's data leaks. Signing in on a new device then needs it with your password.";
+}
+
 /** What the kit dialog says before the change commits its keys (ADR 0008 rule 2). */
 export const SECRET_KEY_KIT_DESCRIPTION =
   "Save these keys before the change. Once it goes through they replace your current emergency kit: you need the secret key with your password to sign in on a new device, and your other devices are signed out. Neither key is ever sent to the server.";

@@ -7,6 +7,12 @@ import { Screen } from "@repo/ui-native";
 import { useRef } from "react";
 import { ScrollView } from "react-native";
 import { AutofillSection } from "@/features/settings/components/AutofillSection";
+import { SecretKeySection } from "@/features/settings/components/SecretKeySection";
+import {
+  SecretKeySheet,
+  type SecretKeySheetRef,
+  useSecretKeyChange,
+} from "@/features/settings/components/SecretKeySheet";
 import { SettingsChoice } from "@/features/settings/components/SettingsChoice";
 import { TwoFactorSection } from "@/features/settings/components/TwoFactorSection";
 import {
@@ -16,6 +22,8 @@ import {
 
 export default function SecuritySettingsScreen() {
   const twoFactorRef = useRef<TwoFactorSheetRef>(null);
+  const secretKeyRef = useRef<SecretKeySheetRef>(null);
+  const secretKeyChange = useSecretKeyChange();
 
   return (
     <Screen>
@@ -45,8 +53,11 @@ export default function SecuritySettingsScreen() {
           description="Applies to passwords and hidden custom fields after you reveal them."
           preference={REVEAL_TIMEOUT_PREFERENCE}
         />
+
+        <SecretKeySection change={secretKeyChange} sheetRef={secretKeyRef} />
       </ScrollView>
       <TwoFactorSheet ref={twoFactorRef} />
+      <SecretKeySheet ref={secretKeyRef} change={secretKeyChange} />
     </Screen>
   );
 }

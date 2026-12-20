@@ -276,22 +276,22 @@ detached before the login with the new password, which persists its new session.
 
 ### Secret key in settings
 
-Settings → Security → Secret key (ADR 0008 D6; `useChangeSecretKey`, web `SecretKeySettings`; `linked` and `online`
-only): "On" when the profile stores a key. Turning it on, rotating it ("New secret key") and turning it off are each a
-password change with the same password (`changeAccountSecretKey`): the password is checked against the device's wrap
-first, then on and rotate draw a new secret key and a new recovery key and show the kit (`RecoveryKeyDialog`), and only
-once it is saved (rule 2) does the fresh login run, with the stored key, followed by `startPasswordChange` with the new
-key (or none) and `finishPasswordChange` with the new recovery wrap + verifier (`recoveryKeys`; off sends none and
-keeps the recovery key). The device's password wrap stays. As after a password change, every session is revoked, the
-quick unlocks go, and the login after it uses the new key, which stores it (rule 1) and the key set's recovery wrap;
-unreachable, the OPAQUE password is kept with the new key for `useAutoReconnect`. Refused
-(`PasswordChangeFailedError`, throttled, two-factor; a refused fresh login counts as failed, the password having opened
-the device's wrap): nothing changed, the dialog says the current kit still holds and the one just saved is void.
-Unanswered (`PasswordChangeUnconfirmedError`): `confirmChange` connects with the new key (it went through: the
-quick unlocks go); rejected, it reconnects with the stored one and says the change failed; unreachable, "unconfirmed"
-(the quick unlocks go too: the server may have revoked the device credential they rely on). The new verifier refuses a
-reset made elsewhere with the old recovery key (`finishPendingReset` there is refused). The shared steps after the
-server's answer are `useLinkedChange`.
+Settings → Security → Secret key (ADR 0008 D6; `useChangeSecretKey`, web `SecretKeySettings`, mobile `SecretKeySection`
+and `SecretKeySheet`; `linked` and `online` only): "On" when the profile stores a key. Turning it on, rotating it ("New
+secret key") and turning it off are each a password change with the same password (`changeAccountSecretKey`): the
+password is checked against the device's wrap first, then on and rotate draw a new secret key and a new recovery key and
+show the kit (`RecoveryKeyDialog`), and only once it is saved (rule 2) does the fresh login run, with the stored key,
+followed by `startPasswordChange` with the new key (or none) and `finishPasswordChange` with the new recovery wrap +
+verifier (`recoveryKeys`; off sends none and keeps the recovery key). The device's password wrap stays. As after a
+password change, every session is revoked, the quick unlocks go, and the login after it uses the new key, which stores
+it (rule 1) and the key set's recovery wrap; unreachable, the OPAQUE password is kept with the new key for
+`useAutoReconnect`. Refused (`PasswordChangeFailedError`, throttled, two-factor; a refused fresh login counts as failed,
+the password having opened the device's wrap): nothing changed, the dialog says the current kit still holds and the one
+just saved is void. Unanswered (`PasswordChangeUnconfirmedError`): `confirmChange` connects with the new key (it went
+through: the quick unlocks go); rejected, it reconnects with the stored one and says the change failed; unreachable,
+"unconfirmed" (the quick unlocks go too: the server may have revoked the device credential they rely on). The new
+verifier refuses a reset made elsewhere with the old recovery key (`finishPendingReset` there is refused). The shared
+steps after the server's answer are `useLinkedChange`.
 
 Argon2 floor rekey (`rekeyIfBelowFloor`, after a password unlock): on the device only, for every profile.
 

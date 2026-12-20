@@ -1,7 +1,9 @@
 import {
+  SECRET_KEY_ACTION_COPY,
   SECRET_KEY_KIT_DESCRIPTION,
   type SecretKeyAction,
   secretKeyChangeMessage,
+  secretKeySettingsHint,
   useChangeSecretKey,
 } from "@repo/client";
 import { toast } from "@repo/ui";
@@ -22,43 +24,11 @@ import { SettingsRow, useSettingsButtonSize } from "./SettingsRow";
 
 type ChangeSecretKey = ReturnType<typeof useChangeSecretKey>;
 
-const ACTIONS: Record<
-  SecretKeyAction,
-  { title: string; description: string; submit: string; icon: ReactNode; done: string }
-> = {
-  on: {
-    title: "Turn on the secret key?",
-    description:
-      "You get a new emergency kit with a secret key and a new recovery key. Signing in on a new device then needs the secret key with your password. Your other devices are signed out.",
-    submit: "Continue",
-    icon: <KeyRoundIcon />,
-    done: "Secret key turned on. Sign in on your other devices with the new emergency kit.",
-  },
-  rotate: {
-    title: "Get a new secret key?",
-    description:
-      "You get a new emergency kit with a new secret key and a new recovery key, and the old ones stop working. Your other devices are signed out.",
-    submit: "Continue",
-    icon: <RefreshCwIcon />,
-    done: "New secret key in place. Sign in on your other devices with the new emergency kit.",
-  },
-  off: {
-    title: "Turn off the secret key?",
-    description:
-      "Signing in on a new device needs only your password again. Your recovery key stays the same. Your other devices are signed out.",
-    submit: "Turn off",
-    icon: <ShieldOffIcon />,
-    done: "Secret key turned off. Sign in on your other devices with your password alone.",
-  },
+const ICONS: Record<SecretKeyAction, ReactNode> = {
+  on: <KeyRoundIcon />,
+  rotate: <RefreshCwIcon />,
+  off: <ShieldOffIcon />,
 };
-
-function secretKeyHint(blocked: boolean, enabled: boolean | undefined) {
-  if (blocked) return "Changing the secret key needs a connection to the server.";
-  if (enabled === undefined) return "Checking this device…";
-  return enabled
-    ? "Signing in on a new device needs it with your password. It's in your emergency kit."
-    : "Protects your account even if the server's data leaks. Signing in on a new device then needs it with your password.";
-}
 
 /** The password that starts a change (a fresh login); the kit dialog follows for on and rotate. */
 function SecretKeyChangeDialog({
@@ -72,7 +42,7 @@ function SecretKeyChangeDialog({
   onClose: () => void;
   change: ChangeSecretKey;
 }) {
-  const copy = ACTIONS[action];
+  const copy = SECRET_KEY_ACTION_COPY[action];
 
   return (
     <Dialog
@@ -98,7 +68,7 @@ function SecretKeyChangeDialog({
           pending={change.changing}
           submitLabel={copy.submit}
           destructive={action === "off"}
-          icon={copy.icon}
+          icon={ICONS[action]}
         />
       </DialogContent>
       <RecoveryKeyDialog
@@ -126,7 +96,7 @@ export default function SecretKeySettings() {
   const size = useSettingsButtonSize();
   if (!change.available) return null;
   const { enabled, blocked } = change;
-  const hint = secretKeyHint(blocked, enabled);
+  const hint = secretKeySettingsHint(blocked, enabled);
   const open = (action: SecretKeyAction) => {
     change.clearError();
     setDialog({ action, open: true });
