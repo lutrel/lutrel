@@ -44,14 +44,14 @@ test.describe("forgotten password → recover with recovery key", () => {
     await device.locator('input[name="confirmPassword"]').fill(newPassword);
     await device.locator('form button[type="submit"]').click();
 
-    // The new key is saved before the reset is sent.
-    await expect(device.getByText(/save this new recovery key before/i)).toBeVisible({
-      timeout: 30_000,
-    });
-    const newRecoveryKey = (await device.locator("code").first().textContent())?.trim() ?? "";
+    // Both new keys (a new secret key is preselected) are saved before the reset is sent.
+    await expect(device.getByText(/save these keys before/i)).toBeVisible({ timeout: 30_000 });
+    // The secret key's block comes first, the recovery key's last.
+    const newRecoveryKey = (await device.locator("code").last().textContent())?.trim() ?? "";
     expect(newRecoveryKey).not.toBe("");
     expect(newRecoveryKey).not.toBe(recoveryKey);
-    await device.getByRole("button", { name: /copy to clipboard/i }).click();
+    await device.getByRole("button", { name: /copy secret key/i }).click();
+    await device.getByRole("button", { name: /copy recovery key/i }).click();
     await device.getByRole("button", { name: /i saved it/i }).click();
 
     // The vault opens with the new password, no second entry.
@@ -94,6 +94,7 @@ test.describe("forgotten password, offline → reset on the device, account foll
     await page.locator('form button[type="submit"]').click();
     await page.locator('input[name="password"]').fill(newPassword);
     await page.locator('input[name="confirmPassword"]').fill(newPassword);
+    await page.getByRole("radio", { name: /no secret key/i }).check();
     await page.locator('form button[type="submit"]').click();
 
     await expect(page.getByText(/save this new recovery key before/i)).toBeVisible({
