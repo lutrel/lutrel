@@ -18,6 +18,11 @@ vi.mock("@repo/ui", async (importActual) => ({
   toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }),
 }));
 
+vi.mock("@repo/client/src/hooks/use-setup-code", async (importActual) => ({
+  ...(await importActual<object>()),
+  useSetupCode: () => ({ code: undefined, pending: false, clear: vi.fn() }),
+}));
+
 const PASSWORD = "hunter2hunter2";
 
 function useHook(overrides: Partial<Hook> = {}) {
@@ -57,6 +62,7 @@ describe("SecretKeySettings", () => {
     const change = useHook();
     renderWithProviders(<SecretKeySettings />);
     expect(screen.getByText("· Off")).toBeInTheDocument();
+    expect(screen.queryByText("Add a device")).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Turn on" }));
     expect(screen.getByRole("heading", { name: "Turn on the secret key?" })).toBeInTheDocument();
@@ -72,6 +78,8 @@ describe("SecretKeySettings", () => {
     renderWithProviders(<SecretKeySettings />);
     expect(screen.getByText("· On")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "New secret key" })).toBeEnabled();
+    // A setup code holds the key, so only a device that has one offers it.
+    expect(screen.getByText("Add a device")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Turn off" }));
     await submitPassword(user, "Turn off");

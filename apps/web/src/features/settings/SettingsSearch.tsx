@@ -1,4 +1,4 @@
-import { useStore } from "@repo/client";
+import { useStore, useStoredSecretKey } from "@repo/client";
 import {
   comboboxInputProps,
   Listbox,
@@ -91,6 +91,16 @@ function usePhoneHistoryQuery(phone: boolean): [string, (query: string) => void]
   return [query, setQuery];
 }
 
+function useSettingsResults(query: string, phone: boolean) {
+  const { profile } = useStore();
+  const email = profile?.mode === "linked" ? profile.email : undefined;
+  // Read again as a search starts: the key may have been turned on or off since.
+  const storedKey = useStoredSecretKey(email ?? "", query.trim() ? 1 : 0);
+  const sections = useSettingsGroups({ phone }).flatMap((group) => group.sections);
+  const index = settingsIndexFor(email !== undefined, storedKey === true);
+  return matchSettings(query, sections, index);
+}
+
 /** Settings search: the field (desktop header, phone list) and the results share this. */
 export function SettingsSearchProvider({
   phone,
@@ -102,9 +112,7 @@ export function SettingsSearchProvider({
   const [location, navigate] = useLocation();
   const [query, setQuery] = usePhoneHistoryQuery(phone);
   const [active, setActive] = useState(0);
-  const linked = useStore().profile?.mode === "linked";
-  const sections = useSettingsGroups({ phone }).flatMap((group) => group.sections);
-  const results = matchSettings(query, sections, settingsIndexFor(linked));
+  const results = useSettingsResults(query, phone);
   const listId = useId();
   const cancelReveal = useRef<() => void>(undefined);
 

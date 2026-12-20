@@ -274,6 +274,19 @@ failed, throttled, second factor) persists the attached session again; when atta
 ended one is already detached (`freshLogin`), so the login persists without one. After the change the revoked session is
 detached before the login with the new password, which persists its new session.
 
+### Adding a device
+
+A setup code (ADR 0008 D5, `@repo/client` `setup-code.ts`) is `lutrel-setup:1:<base64url of {email, secretKey}>`, the key
+as shown (`L1-…`). No password, no server. A linked profile that stores a key offers Settings → Security → "Add a
+device" (web `AddDeviceRow`, mobile `AddDeviceSheet`): the master password is checked against the device's wrap
+(`useSetupCode`, offline too), then the QR code and the text show, with a Copy that follows the clipboard auto-clear.
+Held in memory only, never offered as a file, dropped on close and on lock. An account without a key has no code.
+
+Web, desktop and the extension popup take the text pasted into the sign-in form's email or secret key field, which fills
+both; a cut-off code in the key field is named as one. Mobile's `SignInSheet` scans the QR code (`SetupCodeScanner`,
+`expo-camera`) and takes the text pasted into the secret key field. `ReconnectSheet`, whose email is fixed, takes a pasted
+code for that account only. Scanning or pasting only fills the form: the password is still typed.
+
 ### Secret key in settings
 
 Settings → Security → Secret key (ADR 0008 D6; `useChangeSecretKey`, web `SecretKeySettings`, mobile `SecretKeySection`

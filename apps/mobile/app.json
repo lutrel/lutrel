@@ -58,6 +58,14 @@
           "faceIDPermission": "Allow Lutrel to unlock your vault with Face ID."
         }
       ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow Lutrel to use the camera to scan a setup code.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false
+        }
+      ],
       "./plugins/with-android-backup",
       "@bacons/apple-targets",
       "./plugins/with-autofill",

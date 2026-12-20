@@ -84,6 +84,11 @@ nothing reconnecting); and its own reconnect is off, `StoreProvider` owns retry 
 (HTTP 2xx, request done) dispatches no event at all: the server's SSE pings plus
 `sse.client.reconnectAfterInactivityMs` (`apps/server/src/trpc.ts`) make tRPC recreate the stream after silence.
 
+## Camera
+
+Only the sign-in sheet's setup code scanner uses it (`SetupCodeScanner`, `expo-camera`; permission text in
+`app.json`, no microphone). A native module: a dev build needs a rebuild after adding it.
+
 ## Autofill
 
 Mobile autofill (iOS credential provider extension + Android `AutofillService`): `useAutofillSync` (mounted in the

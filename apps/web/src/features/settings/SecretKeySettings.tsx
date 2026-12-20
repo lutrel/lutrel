@@ -18,6 +18,7 @@ import {
 import { KeyRoundIcon, RefreshCwIcon, ShieldOffIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { RecoveryKeyDialog } from "@/features/auth";
+import { AddDeviceRow } from "./AddDeviceRow";
 import PasswordConfirmForm from "./PasswordConfirmForm";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow, useSettingsButtonSize } from "./SettingsRow";
@@ -141,6 +142,7 @@ export default function SecretKeySettings() {
           )
         }
       />
+      {enabled && <AddDeviceRow />}
       <SecretKeyChangeDialog
         action={dialog.action}
         open={dialog.open}

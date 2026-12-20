@@ -1,5 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
+  parseSetupCode,
   type SecretKeyChoice,
   type SignInErrorMessage,
   secretKeyInputError,
@@ -19,7 +20,7 @@ import { FormLock } from "@repo/ui/components/form/FormLock";
 import { SecretKeyField } from "@repo/ui/components/SecretKeyField";
 import { Spinner } from "@repo/ui/components/Spinner";
 import { ArrowRightIcon, LockIcon, MailIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Controller, useWatch } from "react-hook-form";
 import z from "zod";
 import { authPaths } from "@/app/route-paths";
@@ -93,6 +94,19 @@ export default function LoginForm({
   const view = secretKeyView(stored === true, choice, typedKey);
 
   useFormEdit(watch, onEdit);
+
+  // A setup code pasted into either field fills both (ADR 0008 D5).
+  useEffect(() => {
+    const subscription = watch((values, { name, type }) => {
+      if (type !== "change" || (name !== "email" && name !== "secretKey")) return;
+      const code = parseSetupCode(values[name] ?? "");
+      if (!code) return;
+      setValue("email", code.email, { shouldValidate: true });
+      setValue("secretKey", code.secretKey, { shouldValidate: true });
+      setPicked({ email: code.email, choice: "type" });
+    });
+    return () => subscription.unsubscribe();
+  }, [watch, setValue]);
 
   function chooseKey(next: SecretKeyChoice) {
     if (next !== "type") setValue("secretKey", "", { shouldValidate: true });

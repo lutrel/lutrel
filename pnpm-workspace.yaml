@@ -35,6 +35,7 @@ catalog:
   # pin the transitive copies these drag in (catalog only governs direct deps).
   expo: ~57.0.27
   expo-blur: ~57.0.3
+  expo-camera: ~57.0.6
   expo-clipboard: ~57.0.2
   expo-constants: ~57.0.21
   expo-dev-client: ~57.0.19

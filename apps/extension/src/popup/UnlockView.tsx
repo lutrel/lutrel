@@ -1,4 +1,5 @@
 import {
+  parseSetupCode,
   type SecretKeyChoice,
   secretKeyInputError,
   secretKeyView,
@@ -126,6 +127,12 @@ function useSecretKeyEntry(profiles: readonly ProfileSummary[], email: string, s
         setPicked({ address, choice: next });
       },
     },
+    /** A setup code's key, typed for its email whatever that profile stores. */
+    fill: (value: string, forEmail: string) => {
+      setInput(value);
+      setError(undefined);
+      setPicked({ address: normalizeEmail(forEmail), choice: "type" });
+    },
     sent: () => shownSecretKey(view, input, stored),
     /** False for a typed key that can't be one: nothing is sent then. */
     check: () => {
@@ -175,6 +182,14 @@ function OpenForm({
     if (error === "second_factor_invalid") setCode("");
   }
 
+  /** A setup code pasted into either field fills both (ADR 0008 D5). */
+  function paste(value: string, set: (value: string) => void) {
+    const setupCode = parseSetupCode(value);
+    if (!setupCode) return set(value);
+    setEmail(setupCode.email);
+    secretKey.fill(setupCode.secretKey, setupCode.email);
+  }
+
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!profile && !secretKey.check()) return setOwnError(undefined);
@@ -199,7 +214,7 @@ function OpenForm({
           label="Email"
           type="email"
           value={email}
-          onChange={setEmail}
+          onChange={(value) => paste(value, setEmail)}
           autoComplete="email"
         />
       )}
@@ -211,7 +226,12 @@ function OpenForm({
         autoComplete="current-password"
         autoFocus={autoFocus}
       />
-      {!profile && <SecretKeyField {...secretKey.field} />}
+      {!profile && (
+        <SecretKeyField
+          {...secretKey.field}
+          onChange={(value) => paste(value, secretKey.field.onChange)}
+        />
+      )}
       {asksForCode(ownError) && (
         <TextField
           label="Two-factor code"

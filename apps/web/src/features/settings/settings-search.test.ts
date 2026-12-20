@@ -12,10 +12,9 @@ import { SETTINGS_GROUPS } from "./settings-sections";
 const sections = SETTINGS_GROUPS.flatMap((group) => group.sections);
 
 function labels(query: string, linked = true) {
-  return matchSettings(query, sections, settingsIndexFor(linked)).map(({ section, matches }) => [
-    section.label,
-    matches.map((match) => match.label),
-  ]);
+  return matchSettings(query, sections, settingsIndexFor(linked, linked)).map(
+    ({ section, matches }) => [section.label, matches.map((match) => match.label)],
+  );
 }
 
 describe("matchSettings", () => {
@@ -60,6 +59,7 @@ describe("matchSettings", () => {
           "Show website icons",
           "Send error reports",
           "Secret key",
+          "Add a device",
         ],
       ],
     ]);
@@ -77,6 +77,12 @@ describe("matchSettings", () => {
     expect(labels("online account", false)).toEqual([["Account", ["Online account"]]]);
     const phone = sections.filter((section) => !section.desktopOnly);
     expect(matchSettings("hotkeys", phone)).toEqual([]);
+  });
+
+  it("offers 'Add a device' only with a stored secret key", () => {
+    const found = (hasSecretKey: boolean) =>
+      settingsIndexFor(true, hasSecretKey).some((entry) => entry.label === "Add a device");
+    expect([found(true), found(false)]).toEqual([true, false]);
   });
 
   it("indexes only paths of a section", () => {

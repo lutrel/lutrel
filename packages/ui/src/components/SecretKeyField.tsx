@@ -55,7 +55,9 @@ export function SecretKeyField(props: SecretKeyFieldProps) {
       )}
       {view === "stored" && <FieldDescription>Stored secret key</FieldDescription>}
       {view === "type" && !hasStored && (
-        <FieldDescription>Optional: only if your account uses one.</FieldDescription>
+        <FieldDescription>
+          Optional: only if your account uses one. A setup code works too.
+        </FieldDescription>
       )}
       {error && <FieldError>{error}</FieldError>}
       {hasStored && (

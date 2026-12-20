@@ -1,4 +1,9 @@
-import { type SecretKeyChoice, secretKeyInputError } from "@repo/client";
+import {
+  parseSetupCode,
+  type SecretKeyChoice,
+  type SetupCode,
+  secretKeyInputError,
+} from "@repo/client";
 import { Field, FieldDescription, FieldLabel, Input } from "@repo/ui-native";
 import { MASKED_SECRET_KEY } from "@repo/ui-shared";
 import {
@@ -21,6 +26,8 @@ type SecretKeyFieldProps<TFieldValues extends FieldValues> = {
   control: Control<TFieldValues>;
   name: FieldPath<TFieldValues>;
   state: SecretKeyFieldState;
+  /** A setup code pasted into the field (ADR 0008 D5); false leaves its text there. */
+  onSetupCode: (code: SetupCode) => boolean;
 };
 
 /** The optional secret key of a sign-in sheet (ADR 0008 D3, D4), as web's `SecretKeyField`. */
@@ -28,6 +35,7 @@ export function SecretKeyField<TFieldValues extends FieldValues>({
   control,
   name,
   state,
+  onSetupCode,
 }: SecretKeyFieldProps<TFieldValues>) {
   return (
     <Controller
@@ -36,7 +44,15 @@ export function SecretKeyField<TFieldValues extends FieldValues>({
       render={({ field, fieldState }) => (
         <Field>
           <FieldLabel>Secret key</FieldLabel>
-          <SecretKeyValue field={field} error={fieldState.error?.message} state={state} />
+          <SecretKeyValue
+            field={field}
+            error={fieldState.error?.message}
+            state={state}
+            onChangeText={(text) => {
+              const code = parseSetupCode(text);
+              if (!code || !onSetupCode(code)) field.onChange(text);
+            }}
+          />
           <SecretKeyChoices
             state={state}
             onChoose={(next) => {
@@ -55,10 +71,12 @@ function SecretKeyValue<TFieldValues extends FieldValues>({
   field,
   error,
   state: { view, hasStored },
+  onChangeText,
 }: {
   field: ControllerRenderProps<TFieldValues>;
   error?: string;
   state: SecretKeyFieldState;
+  onChangeText: (text: string) => void;
 }) {
   if (view === "none") return <FieldDescription>Signing in without a secret key.</FieldDescription>;
 
@@ -82,7 +100,7 @@ function SecretKeyValue<TFieldValues extends FieldValues>({
       <Input
         accessibilityLabel="Secret key"
         value={value}
-        onChangeText={field.onChange}
+        onChangeText={onChangeText}
         onBlur={field.onBlur}
         error={error}
         // Picking "type" replaces the masked key.

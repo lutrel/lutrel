@@ -29,6 +29,7 @@
     "clsx": "catalog:",
     "expo": "catalog:",
     "expo-blur": "catalog:",
+    "expo-camera": "catalog:",
     "expo-clipboard": "catalog:",
     "expo-constants": "catalog:",
     "expo-dev-client": "catalog:",

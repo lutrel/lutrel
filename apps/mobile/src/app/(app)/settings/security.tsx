@@ -6,6 +6,10 @@ import {
 import { Screen } from "@repo/ui-native";
 import { useRef } from "react";
 import { ScrollView } from "react-native";
+import {
+  AddDeviceSheet,
+  type AddDeviceSheetRef,
+} from "@/features/settings/components/AddDeviceSheet";
 import { AutofillSection } from "@/features/settings/components/AutofillSection";
 import { SecretKeySection } from "@/features/settings/components/SecretKeySection";
 import {
@@ -24,6 +28,7 @@ export default function SecuritySettingsScreen() {
   const twoFactorRef = useRef<TwoFactorSheetRef>(null);
   const secretKeyRef = useRef<SecretKeySheetRef>(null);
   const secretKeyChange = useSecretKeyChange();
+  const addDeviceRef = useRef<AddDeviceSheetRef>(null);
 
   return (
     <Screen>
@@ -54,10 +59,15 @@ export default function SecuritySettingsScreen() {
           preference={REVEAL_TIMEOUT_PREFERENCE}
         />
 
-        <SecretKeySection change={secretKeyChange} sheetRef={secretKeyRef} />
+        <SecretKeySection
+          change={secretKeyChange}
+          sheetRef={secretKeyRef}
+          onAddDevice={() => addDeviceRef.current?.open()}
+        />
       </ScrollView>
       <TwoFactorSheet ref={twoFactorRef} />
       <SecretKeySheet ref={secretKeyRef} change={secretKeyChange} />
+      <AddDeviceSheet ref={addDeviceRef} />
     </Screen>
   );
 }

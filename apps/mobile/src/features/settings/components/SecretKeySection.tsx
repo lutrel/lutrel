@@ -55,9 +55,11 @@ function SecretKeyStatus({ enabled }: { enabled: boolean | undefined }) {
 export function SecretKeySection({
   change,
   sheetRef,
+  onAddDevice,
 }: {
   change: SecretKeyChange;
   sheetRef: RefObject<SecretKeySheetRef | null>;
+  onAddDevice: () => void;
 }) {
   const { available, enabled, blocked, changing } = change;
   if (!available) return null;
@@ -66,6 +68,12 @@ export function SecretKeySection({
     <SettingsSection title="Secret key" description={secretKeySettingsHint(blocked, enabled)}>
       <View className="gap-3">
         <SecretKeyStatus enabled={enabled} />
+        {/* A setup code holds the key, so only a device that has one offers it. It works offline. */}
+        {enabled && (
+          <Button size="lg" variant="glass" systemImage="qrcode" onPress={onAddDevice}>
+            Add a device
+          </Button>
+        )}
         <SecretKeyActions enabled={enabled} disabled={blocked || changing} sheetRef={sheetRef} />
       </View>
     </SettingsSection>

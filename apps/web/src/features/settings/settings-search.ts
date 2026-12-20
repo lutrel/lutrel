@@ -19,6 +19,8 @@ type SettingEntry = SettingTarget & {
   synonyms?: readonly string[];
   /** Only an online account has it, or only a vault without one. */
   account?: "linked" | "local";
+  /** Its row renders only with a stored secret key. */
+  needsSecretKey?: boolean;
 };
 
 const {
@@ -158,6 +160,15 @@ export const SETTINGS_INDEX: readonly SettingEntry[] = [
     account: "linked",
   },
   {
+    path: security,
+    label: "Add a device",
+    group: "Secret key",
+    row: "Add a device",
+    synonyms: ["setup code", "qr code", "new device"],
+    account: "linked",
+    needsSecretKey: true,
+  },
+  {
     path: appearance,
     label: "Theme",
     group: "Theme",
@@ -275,9 +286,11 @@ export function matchSettings(
 }
 
 /** The entries an account of this kind has. */
-export function settingsIndexFor(linked: boolean): SettingEntry[] {
+export function settingsIndexFor(linked: boolean, hasSecretKey = false): SettingEntry[] {
   return SETTINGS_INDEX.filter(
-    (entry) => !entry.account || (entry.account === "linked") === linked,
+    (entry) =>
+      (!entry.account || (entry.account === "linked") === linked) &&
+      (!entry.needsSecretKey || hasSecretKey),
   );
 }
 

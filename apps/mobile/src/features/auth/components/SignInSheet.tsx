@@ -2,6 +2,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import {
   accountProfileEntry,
   profileLabel,
+  type SetupCode,
   signInErrorMessage,
   signInToAccount,
   timed,
@@ -30,6 +31,7 @@ import { type SignInSheetRef, useSecretKeyField } from "../use-secret-key-field"
 import { useSignInHandOff } from "../use-sign-in-hand-off";
 import { SecondFactorStep } from "./SecondFactorStep";
 import { SecretKeyField, secretKeySchema } from "./SecretKeyField";
+import { SetupCodeScanner } from "./SetupCodeScanner";
 
 const credentialsSchema = z.object({
   email: z.email(),
@@ -58,6 +60,35 @@ function signInSchema(unlocking: boolean, localVault: boolean) {
   return unlocking ? linkedUnlockSchema : credentialsSchema;
 }
 
+function SheetFooter({
+  step,
+  submitLabel,
+  loading,
+  onSubmit,
+  onCancelScan,
+}: {
+  step: "form" | "scan" | "secondFactor";
+  submitLabel: string;
+  loading: boolean;
+  onSubmit: () => void;
+  onCancelScan: () => void;
+}) {
+  // The code step has its own buttons.
+  if (step === "secondFactor") return <View />;
+  if (step === "scan") {
+    return (
+      <Button size="lg" variant="ghost" onPress={onCancelScan}>
+        Cancel
+      </Button>
+    );
+  }
+  return (
+    <Button size="lg" loading={loading} onPress={onSubmit}>
+      {submitLabel}
+    </Button>
+  );
+}
+
 type SignInSheetProps = {
   ref: Ref<SignInSheetRef>;
   /** Opens the recovery-key flow. */
@@ -73,6 +104,7 @@ export function SignInSheet({ ref, onForgotPassword }: SignInSheetProps) {
   const { request: secondFactorRequest } = secondFactor;
   const { unlock, unlockLocal, unlockByEmail, unlockError, clearUnlockError } = useUnlock();
   const [loading, setLoading] = useState(false);
+  const [scanning, setScanning] = useState(false);
   const { active, profiles } = useStore();
   // "Use another account" signs in by email (ADR 0001 D2, login semantics). May flip once the profile
   // loads: the resolver is read on every render.
@@ -124,6 +156,18 @@ export function SignInSheet({ ref, onForgotPassword }: SignInSheetProps) {
     return () => subscription.unsubscribe();
   }, [watch, clearLoginError, clearUnlockError]);
 
+  /** A scanned or pasted setup code fills email and key. */
+  const fillSetupCode = (code: SetupCode) => {
+    setScanning(false);
+    setValue("email", code.email);
+    // Validated: an error from the last attempt would stay on the filled field.
+    setValue("secretKey", code.secretKey, { shouldValidate: true });
+    secretKeyField.typedFor(code.email);
+    clearLoginError();
+    clearUnlockError();
+    return true;
+  };
+
   const onSubmit = async ({ email, password }: FormValues) => {
     setLoading(true);
     try {
@@ -164,15 +208,19 @@ export function SignInSheet({ ref, onForgotPassword }: SignInSheetProps) {
     <BottomSheet
       ref={sheetRef}
       className="gap-6 px-6 pt-7 pb-6"
-      onDismiss={secondFactor.cancel}
+      // Also stops the camera: the sheet stays mounted.
+      onDismiss={() => {
+        setScanning(false);
+        secondFactor.cancel();
+      }}
       footer={
-        secondFactorRequest ? (
-          <View />
-        ) : (
-          <Button size="lg" loading={loading} onPress={handleSubmit(onSubmit)}>
-            {unlocking ? "Unlock" : "Sign in"}
-          </Button>
-        )
+        <SheetFooter
+          step={secondFactorRequest ? "secondFactor" : scanning ? "scan" : "form"}
+          submitLabel={unlocking ? "Unlock" : "Sign in"}
+          loading={loading}
+          onSubmit={handleSubmit(onSubmit)}
+          onCancelScan={() => setScanning(false)}
+        />
       }
     >
       {secondFactorRequest && (
@@ -182,8 +230,9 @@ export function SignInSheet({ ref, onForgotPassword }: SignInSheetProps) {
           onCancel={secondFactor.cancel}
         />
       )}
+      {scanning && <SetupCodeScanner onScan={fillSetupCode} />}
       {/* Hidden, not unmounted: the typed credentials stay for the unlock that follows. */}
-      <View className={secondFactorRequest ? "hidden" : "gap-6"}>
+      <View className={secondFactorRequest || scanning ? "hidden" : "gap-6"}>
         <View className="gap-1">
           <Text className="font-display-bold text-[28px] text-foreground tracking-[-0.6px]">
             {unlocking ? "Unlock" : "Sign in"}
@@ -227,7 +276,21 @@ export function SignInSheet({ ref, onForgotPassword }: SignInSheetProps) {
           />
 
           {!unlocking && (
-            <SecretKeyField control={control} name="secretKey" state={secretKeyField} />
+            <>
+              <SecretKeyField
+                control={control}
+                name="secretKey"
+                state={secretKeyField}
+                onSetupCode={fillSetupCode}
+              />
+              <Button
+                variant="glass"
+                systemImage="qrcode.viewfinder"
+                onPress={() => setScanning(true)}
+              >
+                Scan setup code
+              </Button>
+            </>
           )}
         </FormLock>
 

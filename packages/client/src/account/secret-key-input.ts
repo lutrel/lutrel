@@ -1,4 +1,5 @@
 import { parseSecretKey, type SecretKey } from "@repo/crypto";
+import { isSetupCode, parseSetupCode } from "./setup-code";
 
 /** The "Secret key" field of a sign-in form (ADR 0008 D3, D4). */
 export type SecretKeyChoice = "stored" | "type" | "none";
@@ -44,6 +45,12 @@ export function submittedSecretKey(shown: string | null | undefined): SecretKey 
 /** Why a typed key can't be used, checked before anything is sent; none for an empty field. */
 export function secretKeyInputError(input: string): string | undefined {
   if (!input.trim()) return undefined;
+  if (isSetupCode(input)) {
+    // Forms split a whole code; only one for another account than the form's is left as typed.
+    return parseSetupCode(input)
+      ? "That setup code is for another account."
+      : "That's not a complete setup code. Copy all of it.";
+  }
   const parsed = parseSecretKey(input);
   if (parsed.ok) {
     parsed.secretKey.fill(0);

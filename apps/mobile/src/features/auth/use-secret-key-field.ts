@@ -82,6 +82,9 @@ export function useSecretKeyField(
     view,
     hasStored: stored === true,
     choose: (next: SecretKeyChoice) => setPicked({ for: pickedFor, choice: next }),
+    /** A scanned setup code: its key is the one typed for `forEmail`, whatever that profile stores. */
+    typedFor: (forEmail: string) =>
+      setPicked({ for: `${revision}:${normalizeEmail(forEmail)}`, choice: "type" }),
     /** Whether the last sign-in sent a key (`signInErrorMessage`). */
     sent,
     submit,

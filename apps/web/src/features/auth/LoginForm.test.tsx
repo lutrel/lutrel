@@ -1,8 +1,9 @@
+import { encodeSetupCode } from "@repo/client/src/account/setup-code";
 import { formatSecretKey, generateSecretKey } from "@repo/crypto";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { authPaths } from "@/app/route-paths";
-import { renderWithProviders, screen } from "@/test/render";
+import { fill, renderWithProviders, screen } from "@/test/render";
 import LoginForm from "./LoginForm";
 
 const credentialsError = { title: "That didn't work.", detail: "Check your email and password." };
@@ -34,6 +35,30 @@ async function submitted(fill: () => Promise<void> = async () => {}) {
 }
 
 const keyInput = () => screen.getByLabelText("Secret key") as HTMLInputElement;
+
+describe("LoginForm and a setup code (ADR 0008 D5)", () => {
+  const secretKey = generateSecretKey();
+  const code = encodeSetupCode("alice@example.com", secretKey);
+
+  it.each(["Secret key", "Email"])(
+    "fills email and key from a code pasted into %s",
+    async (name) => {
+      const onSubmit = vi.fn(async (values: { email: string; secretKey?: Uint8Array | null }) => {
+        expect(values.email).toBe("alice@example.com");
+        expect(values.secretKey && Array.from(values.secretKey)).toEqual(Array.from(secretKey));
+      });
+      renderWithProviders(<LoginForm onSubmit={onSubmit} loading={false} />);
+
+      await fill(screen.getByLabelText(name), code);
+
+      expect(screen.getByLabelText("Email")).toHaveValue("alice@example.com");
+      expect(keyInput().value).toBe(formatSecretKey(secretKey));
+      await userEvent.type(screen.getByLabelText("Password"), "hunter2hunter2");
+      await userEvent.click(screen.getByRole("button", { name: /^log in$/i }));
+      expect(onSubmit).toHaveBeenCalledOnce();
+    },
+  );
+});
 
 describe("LoginForm after a recovery (ADR 0008 D7)", () => {
   it("opens with the email and the key the recovery handed over", async () => {

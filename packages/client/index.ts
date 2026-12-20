@@ -3,6 +3,7 @@ export { DEMO_VAULT_NAME } from "./src/account/demo-vault";
 export * from "./src/account/emergency-kit";
 export { chosenSecretKey } from "./src/account/secret-key";
 export * from "./src/account/secret-key-input";
+export * from "./src/account/setup-code";
 
 export * from "./src/errors";
 
@@ -58,6 +59,7 @@ export * from "./src/hooks/use-search-options";
 export * from "./src/hooks/use-second-factor-request";
 export * from "./src/hooks/use-session-restore";
 export * from "./src/hooks/use-sessions";
+export * from "./src/hooks/use-setup-code";
 export * from "./src/hooks/use-shortcut";
 export * from "./src/hooks/use-sign-out";
 export * from "./src/hooks/use-stored-secret-key";

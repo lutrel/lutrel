@@ -1,11 +1,13 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
   type ConnectResult,
+  type SetupCode,
   signInRefusedDetail,
   useConnectServer,
   useSecondFactorRequest,
   useStore,
 } from "@repo/client";
+import { normalizeEmail } from "@repo/crypto";
 import { passwordSchema } from "@repo/schema";
 import {
   BottomSheet,
@@ -105,7 +107,7 @@ export function ReconnectSheet({ ref }: ReconnectSheetProps) {
 
   const openings = useSheetOpenings(ref, sheetRef);
 
-  const { handleSubmit, control, watch, reset } = useForm<FormValues>({
+  const { handleSubmit, control, watch, reset, setValue } = useForm<FormValues>({
     resolver: zodResolver(reconnectSchema),
     defaultValues: { password: "", secretKey: "" },
   });
@@ -114,6 +116,14 @@ export function ReconnectSheet({ ref }: ReconnectSheetProps) {
   const secretKeyField = useSecretKeyField(email, typedKey, openings);
 
   useOnEdit(watch, clearFailure);
+
+  // The email is fixed here, so only the key of a code for this account is taken.
+  const fillSetupCode = (code: SetupCode) => {
+    if (normalizeEmail(code.email) !== normalizeEmail(email)) return false;
+    setValue("secretKey", code.secretKey, { shouldValidate: true });
+    clearFailure();
+    return true;
+  };
 
   const onSubmit = async ({ password }: FormValues) => {
     setLoading(true);
@@ -170,7 +180,12 @@ export function ReconnectSheet({ ref }: ReconnectSheetProps) {
             label="Password"
             textContentType="password"
           />
-          <SecretKeyField control={control} name="secretKey" state={secretKeyField} />
+          <SecretKeyField
+            control={control}
+            name="secretKey"
+            state={secretKeyField}
+            onSetupCode={fillSetupCode}
+          />
         </FormLock>
 
         <ReconnectFailure failure={failure} sentNoKey={secretKeyField.sent === "empty"} />

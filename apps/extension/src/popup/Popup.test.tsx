@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
+import { encodeSetupCode } from "@repo/client";
 import {
   createPrfCredential,
+  formatSecretKey,
   generatePassphrase,
+  generateSecretKey,
   getPrfOutput,
   PASSPHRASE_DEFAULTS,
   PASSWORD_DEFAULTS,
@@ -1078,6 +1081,19 @@ describe("sign-in with a secret key", () => {
     expect(alert()).toBe(
       "Email, password or secret key is wrong. If your account uses a secret key, enter it.",
     );
+  });
+
+  it("fills email and key from a pasted setup code", async () => {
+    await openSignIn("");
+    const secretKey = generateSecretKey();
+    type("Secret key", encodeSetupCode("alice@example.com", secretKey));
+    await submit();
+    expect(signIns()).toEqual([
+      expect.objectContaining({
+        email: "alice@example.com",
+        secretKey: formatSecretKey(secretKey),
+      }),
+    ]);
   });
 
   it("sends nothing for a typo", async () => {
