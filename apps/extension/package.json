@@ -14,13 +14,13 @@
     "e2e": "playwright test"
   },
   "devDependencies": {
-    "@noble/ciphers": "^2.2.0",
-    "@noble/curves": "^2.4.0",
-    "@noble/hashes": "^2.2.0",
-    "@playwright/test": "^1.61.1",
+    "@noble/ciphers": "^2.5.0",
+    "@noble/curves": "^2.5.0",
+    "@noble/hashes": "^2.5.0",
+    "@playwright/test": "^1.66.0",
     "@repo/typescript-config": "workspace:*",
     "@tailwindcss/vite": "catalog:",
-    "@types/chrome": "^0.3.7",
+    "@types/chrome": "^0.3.10",
     "@types/jsdom": "^30.0.0",
     "@types/node": "catalog:",
     "@types/react": "catalog:",
@@ -31,7 +31,7 @@
     "typescript": "catalog:",
     "vite": "catalog:",
     "vitest": "catalog:",
-    "web-ext": "^10.8.0"
+    "web-ext": "^10.10.0"
   },
   "dependencies": {
     "@repo/client": "workspace:*",
