@@ -2,9 +2,8 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import {
   accountProfileEntry,
   RECOVERY_OFFLINE_NOTE,
+  recoveryKitDescription,
   SessionContext,
-  useRecovery,
-  useRecoveryKeyFirst,
   useStore,
 } from "@repo/client";
 import { localRecoverFormSchema, type RecoverFormValues, recoverFormSchema } from "@repo/schema";
@@ -18,17 +17,20 @@ import {
   FieldError,
   FormLock,
 } from "@repo/ui-native";
-import { type Ref, useContext, useImperativeHandle, useRef, useState } from "react";
+import { type Ref, useContext, useRef } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { Text, View } from "react-native";
+import { useRecoverReset } from "../use-recover-reset";
+import { type SignInHandOff, useSheetOpenings } from "../use-secret-key-field";
 import { RecoveryKeyDialog } from "./RecoveryKeyDialog";
+import { SecretKeyChoiceField } from "./SecretKeyChoiceField";
 
 type RecoverSheetProps = {
   ref: Ref<BottomSheetRef>;
   /** Recover the active local vault on the device (ADR 0001 D10): no email, no server. */
   local?: boolean;
-  /** Called after the user saves the new recovery key, to open the sign-in sheet. */
-  onSwitchToSignIn: () => void;
+  /** Called after the reset, to open the sign-in sheet; `handOff` for an account's. */
+  onSwitchToSignIn: (handOff?: SignInHandOff) => void;
 };
 
 /**
@@ -44,62 +46,37 @@ export function RecoverSheet({
   const { profile, profiles } = useStore();
   const { networkOffline } = useContext(SessionContext);
   const local = localRequested && profile?.mode === "local";
-  const { recover, recoverLocal, recoveryErrorMessage } = useRecovery();
-  const [loading, setLoading] = useState(false);
-  const keyFirst = useRecoveryKeyFirst();
-
-  useImperativeHandle(ref, () => ({
-    triggerShowHide: (show: boolean) => sheetRef.current?.triggerShowHide(show),
-  }));
+  const openings = useSheetOpenings(ref, sheetRef);
 
   const { handleSubmit, control, reset } = useForm<RecoverFormValues>({
     resolver: zodResolver(local ? localRecoverFormSchema : recoverFormSchema),
     defaultValues: { email: "", recoveryKey: "", password: "", confirmPassword: "" },
   });
-  const email = useWatch({ control, name: "email" });
-  const offline = networkOffline && !local && !!accountProfileEntry(profiles, email ?? "");
+  const email = useWatch({ control, name: "email" }) ?? "";
+  const offline = networkOffline && !local && !!accountProfileEntry(profiles, email);
 
-  const resetPassword = async (
-    { email, recoveryKey, password }: RecoverFormValues,
-    newKey: Uint8Array,
-  ) => {
-    // Back from the key dialog: errors show here.
-    sheetRef.current?.triggerShowHide(true);
-    setLoading(true);
-    let done = false;
-    try {
-      done = local
-        ? await recoverLocal(recoveryKey, password, newKey)
-        : await recover(email, recoveryKey, password, newKey);
-    } finally {
-      setLoading(false);
-    }
-    if (!done) return;
-    keyFirst.discard();
-    dismissThenPresent(sheetRef, () => {
-      reset();
-      onSwitchToSignIn();
-    });
-  };
-
-  // The new key is saved before anything commits it (ADR 0008 rule 2).
-  const onSubmit = (values: RecoverFormValues) => {
-    const owner = local ? "" : values.email;
-    const show = keyFirst.withSavedKey(owner, (newKey) => void resetPassword(values, newKey));
-    if (show) sheetRef.current?.triggerShowHide(false);
-  };
+  const recovery = useRecoverReset({
+    sheetRef,
+    openings,
+    local,
+    email,
+    onReset: (handOff) =>
+      dismissThenPresent(sheetRef, () => {
+        reset();
+        recovery.secretKey.reset();
+        onSwitchToSignIn(handOff);
+      }),
+  });
+  const { secretKey, loading, errorMessage } = recovery;
 
   return (
     <>
       <RecoveryKeyDialog
-        recoveryKey={keyFirst.shown}
+        recoveryKey={recovery.newRecoveryKey}
         email={local ? undefined : email}
-        description={
-          local
-            ? "Save this new recovery key before your password is reset. It replaces your old one once the reset goes through, so keep the old one until then. It never leaves this device."
-            : "Save this new recovery key before your password is reset. It replaces your old one once the reset goes through, so keep the old one until then. It is never sent to the server."
-        }
-        onDone={keyFirst.onSaved}
+        secretKey={local ? undefined : recovery.kitSecretKey}
+        description={recoveryKitDescription(local, !!recovery.kitSecretKey)}
+        onDone={recovery.onKeyStored}
       />
 
       <BottomSheet
@@ -107,7 +84,7 @@ export function RecoverSheet({
         snapPoints={["full"]}
         className="gap-6 px-6 pt-7 pb-6"
         footer={
-          <Button size="lg" loading={loading} onPress={handleSubmit(onSubmit)}>
+          <Button size="lg" loading={loading} onPress={handleSubmit(recovery.submit)}>
             Reset password
           </Button>
         }
@@ -133,6 +110,7 @@ export function RecoverSheet({
               autoComplete="username"
               keyboardType="email-address"
               textContentType="emailAddress"
+              editable={!secretKey.accountLocked}
             />
           )}
           <ControlledInput
@@ -156,10 +134,11 @@ export function RecoverSheet({
             label="Confirm new password"
             textContentType="newPassword"
           />
+          {!local && <SecretKeyChoiceField {...secretKey} />}
         </FormLock>
 
-        {recoveryErrorMessage ? (
-          <FieldError variant="box" errors={[{ message: recoveryErrorMessage }]} />
+        {errorMessage ? (
+          <FieldError variant="box" errors={[{ message: errorMessage }]} />
         ) : (
           offline && (
             <Text className="text-muted-foreground text-sm">

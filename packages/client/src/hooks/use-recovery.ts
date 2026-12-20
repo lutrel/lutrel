@@ -133,6 +133,12 @@ export function useRecovery() {
   /** Whether a reset for `email` may have committed its saved keys; no later answer undoes it. */
   const savedKeysMayHold = (email: string) => mayHoldFor === normalizeEmail(email);
 
+  // A screen that stays mounted (mobile's sheet) starts the next reset clean.
+  function settleSavedKeys() {
+    mayHold.current = undefined;
+    setMayHoldFor(undefined);
+  }
+
   const recoveryError = failure?.error;
   const recoveryErrorMessage =
     failure &&
@@ -217,7 +223,9 @@ export function useRecovery() {
         ? await chosenSecretKey(store, entry.profileId, secretKey)
         : (secretKey?.slice() ?? null);
       try {
-        return await resetAccount(email, recoveryKey, newPassword, key, chosen ?? undefined);
+        const done = await resetAccount(email, recoveryKey, newPassword, key, chosen ?? undefined);
+        if (done) settleSavedKeys();
+        return done;
       } finally {
         if (chosen) wipe(chosen);
       }

@@ -218,7 +218,10 @@ rest of the screen, a later answer (throttled, refused) included, and every retr
 new OPAQUE password with
 it. The email and key then go, in memory, to the sign-in that follows: `signInToAccount` in `RecoverPage`'s
 `openVault`, or `AccountLoginPage` it falls back to (`sign-in-handoff.ts`, never the URL or history state), whose
-form opens with them filled in. That login stores the key (ADR 0008 D4, rule 1).
+form opens with them filled in. Mobile's `RecoverSheet` offers the same choices (`useRecoverySecretKeyChoice`), checks
+the recovery key against the device's wrap before showing the kit, and fills `SignInSheet` (`prefill`), which signs in by
+email even when the account's profile is here: an unlock sends no typed key. That login stores the key (ADR 0008 D4,
+rule 1).
 
 1. Client: parses the recovery key, derives `recoveryAuthKey = HKDF(recoveryKey, "recovery-auth")`, `registerInit` (OPAQUE password of the new one) → `recovery.startRecovery`
 2. Server: checks `SHA-256(recoveryAuthKey)` against `keys.recoveryVerifier` (constant time; unknown email / wrong key both give the same `UNAUTHORIZED`), `registerInit` → returns `registrationResponse`, the recovery-wrapped account key and an `attemptId` (`recovery:<attemptId>`, 5 min, single-use, bound to the active `keySetId`)

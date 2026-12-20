@@ -191,6 +191,22 @@ describe("useRecovery — a finish without an answer", () => {
     expect(result.current.savedKeysMayHold(BOB.email)).toBe(false);
   });
 
+  it("lets the keys go once a later reset goes through", async () => {
+    recoverAccount
+      .mockRejectedValueOnce(new RecoveryUnconfirmedError())
+      .mockResolvedValueOnce(undefined);
+    const { result } = renderHook(() => useRecovery());
+    const attempt = () =>
+      act(async () => {
+        await result.current.recover(ALICE.email, "recovery-key", "new password", NEW_KEY);
+      });
+
+    await attempt();
+    await attempt();
+
+    expect(result.current.savedKeysMayHold(ALICE.email)).toBe(false);
+  });
+
   it("says the old key holds when another email's reset is refused", async () => {
     recoverAccount
       .mockRejectedValueOnce(new RecoveryUnconfirmedError())

@@ -20,6 +20,7 @@ import { ProfileList } from "@/features/auth/components/ProfileList";
 import { RecoverSheet } from "@/features/auth/components/RecoverSheet";
 import { SignInSheet } from "@/features/auth/components/SignInSheet";
 import { SignUpSheet } from "@/features/auth/components/SignUpSheet";
+import type { SignInSheetRef } from "@/features/auth/use-secret-key-field";
 
 const HERO_SIZE = 40;
 const HERO_LEADING = 38;
@@ -43,7 +44,7 @@ function HeroLine({ children }: { children: string }) {
 export default function LoginScreen() {
   const insets = useSafeAreaInsets();
   const muted = useCSSVariable("--color-muted-foreground") as string;
-  const signInRef = useRef<BottomSheetRef>(null);
+  const signInRef = useRef<SignInSheetRef>(null);
   const signUpRef = useRef<BottomSheetRef>(null);
   const recoverRef = useRef<BottomSheetRef>(null);
   const localVaultRef = useRef<BottomSheetRef>(null);
@@ -70,6 +71,7 @@ export default function LoginScreen() {
       Alert.alert("That vault couldn't be opened", "Please try again.");
       return;
     }
+    signInRef.current?.showUnlock();
     signInRef.current?.triggerShowHide(true);
   }
 
@@ -170,7 +172,10 @@ export default function LoginScreen() {
       <RecoverSheet
         ref={recoverRef}
         local={recoverLocal}
-        onSwitchToSignIn={() => signInRef.current?.triggerShowHide(true)}
+        onSwitchToSignIn={(handOff) => {
+          if (handOff) signInRef.current?.prefill(handOff);
+          signInRef.current?.triggerShowHide(true);
+        }}
       />
       <SignUpSheet
         ref={signUpRef}

@@ -1,23 +1,25 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
   accountProfileEntry,
-  defaultRecoverySecretKeyChoice,
   profileHue,
   RECOVERY_OFFLINE_NOTE,
-  type RecoverySecretKeyChoice,
+  RECOVERY_SECRET_KEY_LOCKED_NOTE,
+  recoveryKitDescription,
   SessionContext,
+  STORED_SECRET_KEY_UNREADABLE,
   signInToAccount,
   useLogin,
   useRecovery,
   useRecoveryKeyFirst,
   useRecoverySecretKey,
+  useRecoverySecretKeyChoice,
   useSecondFactorRequest,
   useServerHost,
   useStore,
   useStoredSecretKey,
   useUnlock,
 } from "@repo/client";
-import { normalizeEmail, type SecretKey } from "@repo/crypto";
+import type { SecretKey } from "@repo/crypto";
 import { localRecoverFormSchema, type RecoverFormValues, recoverFormSchema } from "@repo/schema";
 import { Controller, toast, useForm } from "@repo/ui";
 import { Button } from "@repo/ui/components/Button";
@@ -68,32 +70,12 @@ const COPY = {
   local: {
     keyStep: "Your recovery key opens this vault again. Then you choose a new password for it.",
     passwordStep: "It replaces the old one for this vault. Your records stay as they are.",
-    newKey:
-      "Save this new recovery key before your password is reset. It replaces your old one once the reset goes through, so keep the old one until then. It never leaves this device.",
   },
   account: {
     keyStep: "Your recovery key opens your vault again. Then you choose a new password for it.",
     passwordStep: "It replaces your old one on every device. Your records stay as they are.",
-    newKey:
-      "Save this new recovery key before your password is reset. It replaces your old one once the reset goes through, so keep the old one until then. It is never sent to the server.",
-    newKeys:
-      "Save these keys before your password is reset. The recovery key replaces your old one once the reset goes through, so keep the old one until then. Neither is ever sent to the server.",
   },
 };
-
-const SECRET_KEY_CHOICES: { value: RecoverySecretKeyChoice; label: string; hint: string }[] = [
-  {
-    value: "keep",
-    label: "Keep this device's secret key",
-    hint: "Your account goes on using the key this device has.",
-  },
-  {
-    value: "new",
-    label: "New secret key",
-    hint: "Needed with your password to sign in on a new device.",
-  },
-  { value: "none", label: "No secret key", hint: "Your password alone signs you in." },
-];
 
 /** Reset a forgotten password with the recovery key, per vault kind: see docs/architecture/auth.md (recovery). */
 export default function RecoverPage() {
@@ -168,8 +150,7 @@ function useRecoverSteps(
   const { checkRecoveryKey, recover, recoverLocal, clearRecoveryError, savedKeysMayHold } =
     recovery;
   // An attempt that may have committed its kit keeps it: the account and choice are locked.
-  const { held, setAttempt } = useHeldChoice(savedKeysMayHold);
-  const secretKey = useSecretKeyChoice(local, form.control, held);
+  const secretKey = useFormSecretKeyChoice(local, form.control, savedKeysMayHold);
   // The account's key from the reset on, handed to the sign-in after it (ADR 0008 D7).
   const [kitSecretKey, setKitSecretKey] = useState<SecretKey | null>(null);
   const signInKey = useRef<SecretKey | null>(null);
@@ -265,12 +246,12 @@ function useRecoverSteps(
       chosen = await secretKeys.take(values.email, secretKey.choice);
     } catch (err) {
       logError("Reading the stored secret key failed", err);
-      toast.error("This device's secret key couldn't be read. Choose another option.");
+      toast.error(STORED_SECRET_KEY_UNREADABLE);
       return;
     }
     // A kit without this key would be incomplete: draw a new one.
     if (chosen.changed) keyFirst.discard();
-    setAttempt({ account: normalizeEmail(values.email), choice: secretKey.choice });
+    secretKey.markAttempted(values.email);
     setKitSecretKey(chosen.key);
     keyFirst.withSavedKey(values.email, (newKey) => void resetPassword(values, newKey, chosen.key));
   };
@@ -281,8 +262,8 @@ function useRecoverSteps(
     loading,
     newRecoveryKey: keyFirst.shown,
     kitSecretKey,
-    secretKey,
-    accountLocked: !!held,
+    secretKey: { ...secretKey, offered: !local },
+    accountLocked: secretKey.accountLocked,
     onContinue,
     onReset,
     onKeyStored: () => {
@@ -295,60 +276,18 @@ function useRecoverSteps(
 
 type Steps = ReturnType<typeof useRecoverSteps>;
 
-function kitDescription(local: boolean, secretKey: SecretKey | null) {
-  if (local) return COPY.local.newKey;
-  return secretKey ? COPY.account.newKeys : COPY.account.newKey;
-}
+type SecretKeyChoiceProps = Steps["secretKey"];
 
-type HeldChoice = { account: string; choice: RecoverySecretKeyChoice };
-
-/** The last attempt's choice, held once that attempt may have committed its kit. */
-function useHeldChoice(savedKeysMayHold: (email: string) => boolean) {
-  const [attempt, setAttempt] = useState<HeldChoice>();
-  const held = attempt && savedKeysMayHold(attempt.account) ? attempt : undefined;
-  return { held, setAttempt };
-}
-
-/** The held choice, else the one picked for this account while it's offered, else the default. */
-function currentChoice(
-  account: string,
-  stored: boolean,
-  picked: HeldChoice | undefined,
-  held: HeldChoice | undefined,
-): RecoverySecretKeyChoice {
-  if (held?.account === account) return held.choice;
-  if (picked?.account === account && (stored || picked.choice !== "keep")) return picked.choice;
-  return defaultRecoverySecretKeyChoice(stored);
-}
-
-/**
- * The secret key choice of an account's reset; none for a local vault (ADR 0008 D7, D8).
- * `held`: an earlier attempt's, locked since that attempt may have committed it.
- */
-function useSecretKeyChoice(
+/** `useRecoverySecretKeyChoice` for the form's email; a local vault reads no stored key. */
+function useFormSecretKeyChoice(
   local: boolean,
   control: Control<RecoverFormValues>,
-  held: HeldChoice | undefined,
+  savedKeysMayHold: (email: string) => boolean,
 ) {
   const email = useWatch({ control, name: "email" }) ?? "";
   const stored = useStoredSecretKey(local ? "" : email) === true;
-  // Picked for one account: another email starts from its default again.
-  const [picked, setPicked] = useState<HeldChoice>();
-  const account = normalizeEmail(email);
-  const locked = held?.account === account;
-  const choice = currentChoice(account, stored, picked, held);
-  return {
-    offered: !local,
-    stored: stored || choice === "keep",
-    choice,
-    locked,
-    choose: (next: RecoverySecretKeyChoice) => {
-      if (!locked) setPicked({ account, choice: next });
-    },
-  };
+  return useRecoverySecretKeyChoice(email, stored, savedKeysMayHold);
 }
-
-type SecretKeyChoiceProps = ReturnType<typeof useSecretKeyChoice>;
 
 function RecoverFlow() {
   const [, navigate] = useLocation();
@@ -370,7 +309,7 @@ function RecoverFlow() {
         email={local ? undefined : form.getValues("email")}
         name={local ? origin.name : undefined}
         secretKey={local ? undefined : steps.kitSecretKey}
-        description={kitDescription(local, steps.kitSecretKey)}
+        description={recoveryKitDescription(local, !!steps.kitSecretKey)}
         onDone={steps.onKeyStored}
       />
 
@@ -659,9 +598,8 @@ function PasswordStep({
 }
 
 /** Recovery is a new registration, so it offers registration's secret key step (ADR 0008 D7). */
-function SecretKeyChoiceField({ stored, choice, locked, choose }: SecretKeyChoiceProps) {
+function SecretKeyChoiceField({ options, choice, locked, choose }: SecretKeyChoiceProps) {
   const name = useId();
-  const options = SECRET_KEY_CHOICES.filter((option) => stored || option.value !== "keep");
   return (
     <fieldset className="flex flex-col gap-2">
       <legend className="mb-2 font-medium text-sm">Secret key</legend>
@@ -685,11 +623,7 @@ function SecretKeyChoiceField({ stored, choice, locked, choose }: SecretKeyChoic
           </span>
         </label>
       ))}
-      {locked && (
-        <p className="text-muted-foreground text-xs">
-          Kept from your last attempt, which may have gone through with the keys you saved.
-        </p>
-      )}
+      {locked && <p className="text-muted-foreground text-xs">{RECOVERY_SECRET_KEY_LOCKED_NOTE}</p>}
     </fieldset>
   );
 }

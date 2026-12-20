@@ -47,9 +47,14 @@ vi.mock("@repo/client", async () => {
   const { useRecoveryKeyFirst } = await vi.importActual<
     typeof import("@repo/client/src/hooks/use-recovery-key-first")
   >("@repo/client/src/hooks/use-recovery-key-first");
-  const { defaultRecoverySecretKeyChoice } = await vi.importActual<
-    typeof import("@repo/client/src/hooks/use-recovery-secret-key")
-  >("@repo/client/src/hooks/use-recovery-secret-key");
+  const {
+    useRecoverySecretKeyChoice,
+    recoveryKitDescription,
+    RECOVERY_SECRET_KEY_LOCKED_NOTE,
+    STORED_SECRET_KEY_UNREADABLE,
+  } = await vi.importActual<typeof import("@repo/client/src/hooks/use-recovery-secret-key-choice")>(
+    "@repo/client/src/hooks/use-recovery-secret-key-choice",
+  );
   const { SessionContext } = await vi.importActual<
     typeof import("@repo/client/src/providers/SessionProvider")
   >("@repo/client/src/providers/SessionProvider");
@@ -68,7 +73,10 @@ vi.mock("@repo/client", async () => {
     signInToAccount: (...args: unknown[]) => signInToAccount(...args),
     useSecondFactorRequest,
     useRecoveryKeyFirst,
-    defaultRecoverySecretKeyChoice,
+    useRecoverySecretKeyChoice,
+    recoveryKitDescription,
+    RECOVERY_SECRET_KEY_LOCKED_NOTE,
+    STORED_SECRET_KEY_UNREADABLE,
     useRecoverySecretKey: () => ({ take: takeSecretKey, discard: vi.fn() }),
     useStoredSecretKey: () => mockStoredKey,
     useServerHost: () => "lutrel.example",

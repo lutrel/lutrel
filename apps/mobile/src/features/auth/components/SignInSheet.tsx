@@ -1,5 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
+  accountProfileEntry,
   profileLabel,
   signInErrorMessage,
   signInToAccount,
@@ -25,7 +26,8 @@ import { type Ref, useEffect, useRef, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { Pressable, Text, View } from "react-native";
 import z from "zod";
-import { useSecretKeyField, useSheetOpenings } from "../use-secret-key-field";
+import { type SignInSheetRef, useSecretKeyField } from "../use-secret-key-field";
+import { useSignInHandOff } from "../use-sign-in-hand-off";
 import { SecondFactorStep } from "./SecondFactorStep";
 import { SecretKeyField, secretKeySchema } from "./SecretKeyField";
 
@@ -57,7 +59,7 @@ function signInSchema(unlocking: boolean, localVault: boolean) {
 }
 
 type SignInSheetProps = {
-  ref: Ref<BottomSheetRef>;
+  ref: Ref<SignInSheetRef>;
   /** Opens the recovery-key flow. */
   /** `local`: the active profile is a vault on this device only (recovered there). */
   onForgotPassword: (local: boolean) => void;
@@ -81,14 +83,6 @@ export function SignInSheet({ ref, onForgotPassword }: SignInSheetProps) {
   const storedEmail = unlocking && unlockable.mode === "linked" ? unlockable.email : undefined;
   const activeLabel = active ? profileLabel(active.entry) : undefined;
 
-  // Picking another profile on the welcome screen opens its unlock.
-  const activeProfileId = active?.entry.profileId;
-  useEffect(() => {
-    setOtherAccount(false);
-  }, [activeProfileId]);
-
-  const openings = useSheetOpenings(ref, sheetRef);
-
   // The sheet may be dismissed already (sheet-first unlock): bring it back for the code.
   useEffect(() => {
     if (secondFactorRequest) sheetRef.current?.triggerShowHide(true);
@@ -98,16 +92,26 @@ export function SignInSheet({ ref, onForgotPassword }: SignInSheetProps) {
     resolver: zodResolver(signInSchema(unlocking, localVault)),
     defaultValues: { email: "", password: "", secretKey: "" },
   });
+  // Not an effect on the active profile: a recovery can change that in the hand-off's own render.
+  const showUnlock = () => setOtherAccount(false);
+  const handOff = useSignInHandOff(ref, sheetRef, showUnlock, (next) => {
+    setOtherAccount(true);
+    setValue("email", next.email);
+    setValue("password", "");
+    setValue("secretKey", next.secretKey ?? "");
+    clearLoginErrors();
+    clearUnlockError();
+  });
   const [email, typedKey] = useWatch({ control, name: ["email", "secretKey"] });
-  const secretKeyField = useSecretKeyField(email, typedKey, openings);
+  const secretKeyField = useSecretKeyField(email, typedKey, handOff.openings, handOff.noKeyFor);
   // Unlocking has no key field.
   const keySent = unlocking ? undefined : secretKeyField.sent;
   const error = signInErrorMessage(loginError, unlockError, localVault, keySent);
 
   // The hidden email field carries the stored account while unlocking.
   useEffect(() => {
-    setValue("email", unlocking ? (storedEmail ?? "") : "");
-  }, [unlocking, storedEmail, setValue]);
+    setValue("email", unlocking ? (storedEmail ?? "") : handOff.email);
+  }, [unlocking, storedEmail, handOff.email, setValue]);
 
   // Editing the credentials makes a shown error stale. The throttle warning stays:
   // an edit alone does not lift the server's lock.
@@ -137,16 +141,20 @@ export function SignInSheet({ ref, onForgotPassword }: SignInSheetProps) {
       // Close the sheet before a vault opens: `unlock()` flips `loggedIn`, which makes the
       // root `!loggedIn` guard swap to `(app)`; dismissing the native sheet first keeps
       // its window-level gesture recogniser from lingering over the new screen.
-      await secretKeyField.submit((secretKey) =>
-        signInToAccount(
+      const known = accountProfileEntry(profiles, email);
+      await secretKeyField.submit(async (secretKey) => {
+        const result = await signInToAccount(
           { profiles, unlockByEmail, loginUser, unlock },
           email,
           password,
           secondFactor.prompt,
           (vaultOpening) => sheetRef.current?.triggerShowHide(!vaultOpening),
           secretKey,
-        ),
-      );
+        );
+        // Signed in by another profile's email: what is left open is that profile's unlock.
+        if (known && known.profileId !== active?.entry.profileId) showUnlock();
+        return result;
+      });
     } finally {
       setLoading(false);
     }
