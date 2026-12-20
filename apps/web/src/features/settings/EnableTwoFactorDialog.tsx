@@ -34,7 +34,7 @@ import { useMemo, useState } from "react";
 import { QrCode } from "@/components/QrCode";
 import { useCopySecret } from "@/lib/clipboard";
 import BackupCodes from "./BackupCodes";
-import TwoFactorPasswordForm from "./TwoFactorPasswordForm";
+import PasswordConfirmForm from "./PasswordConfirmForm";
 
 type Step =
   | { kind: "password" }
@@ -190,9 +190,10 @@ export default function EnableTwoFactorDialog({
         </DialogHeader>
 
         {step.kind === "password" && (
-          <TwoFactorPasswordForm
+          <PasswordConfirmForm
             onSubmit={onPassword}
             error={error}
+            message={(e) => TWO_FACTOR_ERROR_MESSAGES[e]}
             pending={pending}
             submitLabel="Continue"
             icon={<ArrowRightIcon />}

@@ -1,5 +1,5 @@
 import { normalizeEmail, type SecretKey, wipe } from "@repo/crypto";
-import type { AccountKeyMaterial, ServerKeyWrap } from "@repo/schema";
+import type { AccountKeyMaterial, RecoveryKeySchema, ServerKeyWrap } from "@repo/schema";
 import { secretsStore } from "@repo/store";
 import type { AppRouter } from "@repo/types";
 import type { TRPCClient } from "@trpc/client";
@@ -15,6 +15,7 @@ import {
   type SecondFactorPrompt,
 } from "../login";
 import { opaqueInputFor, registerOpaque } from "../opaque";
+import { wrapRecovery } from "../recover";
 import { unwrapAccountKeyWithPassword } from "../util/derive-password-kek";
 import { endServerSession } from "../util/end-server-session";
 import { isServerAnswer, isThrottled } from "../util/trpc-errors";
@@ -46,13 +47,13 @@ export class PasswordChangeFailedError extends Error {
 
 /**
  * The change was sent, but no answer came back (network): the server may have
- * taken it. Only a login can tell; `material` is what to store if it did.
+ * taken it. Only a login can tell; `material` is what to store if it did (none: the password stayed).
  */
 export class PasswordChangeUnconfirmedError extends Error {
   override message = "PasswordChangeUnconfirmedError";
-  readonly material: AccountKeyMaterial;
+  readonly material: AccountKeyMaterial | undefined;
 
-  constructor(material: AccountKeyMaterial) {
+  constructor(material?: AccountKeyMaterial) {
     super();
     this.material = material;
   }
@@ -115,8 +116,81 @@ export async function changeAccountPassword(
   beforeLogin: () => Promise<void> = async () => {},
   secretKey?: SecretKey,
 ): Promise<AccountKeyMaterial> {
-  // A copy: it is used after awaits, and a caller unmounting wipes its own.
-  const key = secretKey?.slice();
+  const changed = await changeOnServer(
+    trpc,
+    attach,
+    account,
+    currentPassword,
+    {
+      newPassword,
+      currentKey: secretKey ?? null,
+      newKey: secretKey ?? null,
+      deviceWrap: async () => ({
+        ...(await wrapAccountKeyForPassword(newPassword)),
+        userKeyPair: material.userKeyPair,
+      }),
+    },
+    onSecondFactor,
+    beforeLogin,
+  );
+  return changed as AccountKeyMaterial;
+}
+
+/** Turning the secret key on, rotating it or turning it off (ADR 0008 D6). */
+export type SecretKeyChange = {
+  /** The key the account has now (`null`: none): the fresh login's. */
+  currentKey: SecretKey | null;
+  /** The key the account gets (`null`: none). */
+  newKey: SecretKey | null;
+  /** On and rotate: a new recovery key, whose wrap and verifier replace the account's. */
+  recoveryKey?: Uint8Array;
+};
+
+/**
+ * A password change with the same password: a new OPAQUE record derived with `change.newKey`, the
+ * server's wrap and, with `change.recoveryKey`, a new recovery wrap + verifier. The device's password
+ * wrap stays. The caller has the user save the kit first (ADR 0008 rule 2). Throws as
+ * `changeAccountPassword`; `PasswordChangeUnconfirmedError` carries no material.
+ */
+export async function changeAccountSecretKey(
+  trpc: PasswordChangeTRPCClient,
+  attach: LoginSessionFn,
+  account: { email: string; userId: string },
+  password: string,
+  change: SecretKeyChange,
+  onSecondFactor?: SecondFactorPrompt,
+  beforeLogin: () => Promise<void> = async () => {},
+): Promise<void> {
+  await changeOnServer(
+    trpc,
+    attach,
+    account,
+    password,
+    { ...change, newPassword: password },
+    onSecondFactor,
+    beforeLogin,
+  );
+}
+
+type ServerChange = SecretKeyChange & {
+  newPassword: string;
+  /** The device's new password wrap, made before `finishPasswordChange`; none when the password stays. */
+  deviceWrap?: () => Promise<AccountKeyMaterial>;
+};
+
+async function changeOnServer(
+  trpc: PasswordChangeTRPCClient,
+  attach: LoginSessionFn,
+  account: { email: string; userId: string },
+  currentPassword: string,
+  { newPassword, currentKey, newKey, recoveryKey, deviceWrap }: ServerChange,
+  onSecondFactor: SecondFactorPrompt | undefined,
+  beforeLogin: () => Promise<void>,
+): Promise<AccountKeyMaterial | undefined> {
+  // Copies: they are used after awaits, and a caller unmounting wipes its own.
+  const oldKey = currentKey?.slice();
+  const nextKey = newKey?.slice();
+  const nextRecoveryKey = recoveryKey?.slice();
   try {
     const email = normalizeEmail(account.email);
     await beforeLogin();
@@ -127,7 +201,7 @@ export async function changeAccountPassword(
       currentPassword,
       PasswordChangeFailedError,
       onSecondFactor,
-      key,
+      oldKey,
     );
 
     const {
@@ -135,7 +209,7 @@ export async function changeAccountPassword(
       registrationRecord,
       exportKey,
     } = await registerOpaque(
-      await opaqueInputFor(newPassword, email, key),
+      await opaqueInputFor(newPassword, email, nextKey),
       email,
       (registrationRequest) =>
         callServer(() => trpc.user.startPasswordChange.mutate({ email, registrationRequest })),
@@ -148,13 +222,14 @@ export async function changeAccountPassword(
     } finally {
       wipe(exportKey);
     }
-    const passwordWrap = await wrapAccountKeyForPassword(newPassword);
-    const changed = { ...passwordWrap, userKeyPair: material.userKeyPair };
+    const recoveryKeys = nextRecoveryKey ? await newRecoveryKeys(nextRecoveryKey) : undefined;
+    const changed = await deviceWrap?.();
     try {
       await trpc.user.finishPasswordChange.mutate({
         attemptId,
         registrationRecord,
         serverKeyWrap,
+        ...(recoveryKeys && { recoveryKeys }),
       });
     } catch (e) {
       if (isThrottled(e)) throw new LoginThrottledError();
@@ -164,7 +239,16 @@ export async function changeAccountPassword(
 
     return changed;
   } finally {
-    if (key) wipe(key);
+    for (const key of [oldKey, nextKey, nextRecoveryKey]) if (key) wipe(key);
+  }
+}
+
+async function newRecoveryKeys(recoveryKey: Uint8Array): Promise<RecoveryKeySchema> {
+  const accountKey = secretsStore.exportAccountKey();
+  try {
+    return await wrapRecovery(accountKey, recoveryKey);
+  } finally {
+    wipe(accountKey);
   }
 }
 

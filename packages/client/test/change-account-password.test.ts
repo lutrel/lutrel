@@ -1,11 +1,13 @@
-import { unwrapServerAccountKey } from "@repo/crypto";
+import { unwrapAccountKeyWithRecoveryKey, unwrapServerAccountKey } from "@repo/crypto";
 import type { AccountKeyMaterial } from "@repo/schema";
 import { secretsStore } from "@repo/store";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   changeAccountPassword,
+  changeAccountSecretKey,
   PasswordChangeFailedError,
   type PasswordChangeTRPCClient,
+  PasswordChangeUnconfirmedError,
 } from "../src/account/change-password";
 import type { LoginSessionFn } from "../src/login";
 
@@ -29,9 +31,10 @@ vi.mock("../src/opaque", () => ({
     send: (request: string) => Promise<{ attemptId: string }>,
   ) => ({ reply: await send("request"), registrationRecord: "record", exportKey }),
 }));
-vi.mock("../src/account/rekey-password-keys", () => ({
-  wrapAccountKeyForPassword: async () => ({ passwordKekSalt: "device-only" }),
-}));
+const wrapAccountKeyForPassword = vi.hoisted(() =>
+  vi.fn(async () => ({ passwordKekSalt: "device-only" })),
+);
+vi.mock("../src/account/rekey-password-keys", () => ({ wrapAccountKeyForPassword }));
 
 const ALICE = { email: "alice@example.com", userId: "u-alice" };
 const material = { userKeyPair: { publicKey: "pk" } } as unknown as AccountKeyMaterial;
@@ -45,6 +48,7 @@ beforeEach(() => {
   secretsStore.unlockWithAccountKey(new Uint8Array(32).fill(9));
   exportKey.fill(7);
   finish.mockReset();
+  wrapAccountKeyForPassword.mockClear();
   calls = [];
   keysSeen.length = 0;
   loginUser.mockImplementation(async (_trpc, hold: LoginSessionFn, ...rest: unknown[]) => {
@@ -179,5 +183,82 @@ describe("changeAccountPassword", () => {
 
     expect(calls).toEqual(["login", "logout"]);
     expect(secretsStore.hasServerSession).toBe(false);
+  });
+});
+
+describe("changeAccountSecretKey", () => {
+  const oldKey = () => new Uint8Array(28).fill(65);
+  const newKey = () => new Uint8Array(28).fill(66);
+
+  it("logs in with the current key and registers the same password with the new one", async () => {
+    await changeAccountSecretKey(trpc, async () => {}, ALICE, "the password", {
+      currentKey: oldKey(),
+      newKey: newKey(),
+      recoveryKey: new Uint8Array(32).fill(5),
+    });
+
+    expect(keysSeen).toEqual([
+      ["login", oldKey()],
+      ["register", newKey()],
+    ]);
+    expect(calls).toEqual(["login", "startPasswordChange", "finishPasswordChange"]);
+    // The password stays, and with it the device's password wrap.
+    expect(wrapAccountKeyForPassword).not.toHaveBeenCalled();
+  });
+
+  it("sends a new recovery wrap and verifier that open with the new recovery key", async () => {
+    const recoveryKey = new Uint8Array(32).fill(5);
+
+    const change = changeAccountSecretKey(trpc, async () => {}, ALICE, "the password", {
+      currentKey: null,
+      newKey: newKey(),
+      recoveryKey,
+    });
+    // Copied up front: the caller may wipe its own meanwhile.
+    recoveryKey.fill(0);
+    await change;
+
+    const [input] = finish.mock.calls[0]!;
+    expect(Object.keys(input).sort()).toEqual([
+      "attemptId",
+      "recoveryKeys",
+      "registrationRecord",
+      "serverKeyWrap",
+    ]);
+    expect(input.recoveryKeys.recoveryVerifier).toEqual(expect.any(String));
+    const accountKey = await unwrapAccountKeyWithRecoveryKey(
+      new Uint8Array(32).fill(5),
+      input.recoveryKeys,
+    );
+    expect(accountKey).toEqual(new Uint8Array(32).fill(9));
+  });
+
+  it("turning it off registers without a key and carries the recovery wrap over", async () => {
+    await changeAccountSecretKey(trpc, async () => {}, ALICE, "the password", {
+      currentKey: oldKey(),
+      newKey: null,
+    });
+
+    expect(keysSeen).toEqual([
+      ["login", oldKey()],
+      ["register", undefined],
+    ]);
+    const [input] = finish.mock.calls[0]!;
+    expect(input).not.toHaveProperty("recoveryKeys");
+  });
+
+  it("is unconfirmed, with no material to store, when the last request gets no answer", async () => {
+    trpc.user.finishPasswordChange.mutate = (async () => {
+      throw new TypeError("Failed to fetch");
+    }) as never;
+
+    const error = await changeAccountSecretKey(trpc, async () => {}, ALICE, "the password", {
+      currentKey: null,
+      newKey: newKey(),
+      recoveryKey: new Uint8Array(32).fill(5),
+    }).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(PasswordChangeUnconfirmedError);
+    expect((error as PasswordChangeUnconfirmedError).material).toBeUndefined();
   });
 });

@@ -1,4 +1,4 @@
-import { useStore, useTwoFactor } from "@repo/client";
+import { TWO_FACTOR_ERROR_MESSAGES, useStore, useTwoFactor } from "@repo/client";
 import { Button } from "@repo/ui/components/Button";
 import {
   Dialog,
@@ -13,8 +13,8 @@ import { RefreshCwIcon, ShieldOffIcon } from "lucide-react";
 import { type ReactElement, useState } from "react";
 import BackupCodes from "./BackupCodes";
 import EnableTwoFactorDialog from "./EnableTwoFactorDialog";
+import PasswordConfirmForm from "./PasswordConfirmForm";
 import { SettingsRow, useSettingsButtonSize } from "./SettingsRow";
-import TwoFactorPasswordForm from "./TwoFactorPasswordForm";
 
 /** Turn two-factor off again: the master password, and the code (asked by the fresh login). */
 function DisableTwoFactorDialog({ children }: { children: ReactElement }) {
@@ -39,11 +39,12 @@ function DisableTwoFactorDialog({ children }: { children: ReactElement }) {
             working.
           </DialogDescription>
         </DialogHeader>
-        <TwoFactorPasswordForm
+        <PasswordConfirmForm
           onSubmit={async (password) => {
             if (await disable(password)) setOpen(false);
           }}
           error={error}
+          message={(e) => TWO_FACTOR_ERROR_MESSAGES[e]}
           pending={pending}
           submitLabel="Turn off"
           destructive
@@ -95,9 +96,10 @@ function RegenerateBackupCodesDialog({ children }: { children: ReactElement }) {
             </DialogFooter>
           </>
         ) : (
-          <TwoFactorPasswordForm
+          <PasswordConfirmForm
             onSubmit={async (password) => setCodes(await regenerateBackupCodes(password))}
             error={error}
+            message={(e) => TWO_FACTOR_ERROR_MESSAGES[e]}
             pending={pending}
             submitLabel="Get new codes"
             icon={<RefreshCwIcon />}

@@ -1,9 +1,18 @@
-import { SESSION_SIGNED_OUT, unwrapVaultKey, wrapAccountKeyForServer } from "@repo/crypto";
+import {
+  deriveRecoveryAuthKey,
+  generateSecretKey,
+  SESSION_SIGNED_OUT,
+  unwrapAccountKeyWithRecoveryKey,
+  unwrapVaultKey,
+  wrapAccountKeyForServer,
+} from "@repo/crypto";
 import { db, deviceCredentialsTable, keysTable, usersTable, vaultMembersTable } from "@repo/db";
+import { toBase64 } from "@repo/util";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   changeAccountPassword,
+  changeAccountSecretKey,
   PasswordChangeFailedError,
   type PasswordChangeTRPCClient,
   WrongPasswordError,
@@ -95,14 +104,14 @@ function passwordChangeClient(captured: CapturedCall[] = []) {
 
 /** Register Alice and unlock her account key in memory, as an unlocked vault would. */
 async function registerAndUnlock() {
-  const { accountKey } = await register(email, password);
+  const { accountKey, recoveryKey } = await register(email, password);
   secretsStore.unlockWithAccountKey(accountKey.slice());
   const [user] = await db.select({ userId: usersTable.userId }).from(usersTable);
   if (!user) throw new Error("no user");
   const { userKeyPair } = await loginAndGetAuthKey(email, password);
   const passwordWrap = await wrapGivenAccountKeyForPassword(password, accountKey);
   const material = { ...passwordWrap, userKeyPair };
-  return { accountKey, account: { email, userId: user.userId }, material };
+  return { accountKey, recoveryKey, account: { email, userId: user.userId }, material };
 }
 
 beforeEach(async () => {
@@ -197,6 +206,75 @@ describe("password change (real Postgres + Redis)", () => {
     expect(ownError).toMatchObject({ code: "UNAUTHORIZED" });
     expect(ownError).not.toMatchObject({ message: SESSION_SIGNED_OUT });
   });
+
+  it("turns the secret key on, rotates it and turns it off, signing the other devices out", async () => {
+    const { accountKey, account, recoveryKey: firstRecoveryKey } = await registerAndUnlock();
+    const otherDevice = await loginAndGetAuthKey(email, password);
+    const before = await activeKeySet();
+    const firstKey = generateSecretKey();
+    const newRecoveryKey = new Uint8Array(32).fill(5);
+
+    const on = passwordChangeClient();
+    await changeAccountSecretKey(on.trpc, on.attach, account, password, {
+      currentKey: null,
+      newKey: firstKey,
+      recoveryKey: newRecoveryKey,
+    });
+
+    // The password alone no longer logs in; the new recovery key replaced the old one.
+    await expect(loginAndGetAuthKey(email, password)).rejects.toThrow();
+    const afterOn = await activeKeySet();
+    expect(afterOn.recoveryVerifier).not.toBe(before.recoveryVerifier);
+    expect(await unwrapAccountKeyWithRecoveryKey(newRecoveryKey, afterOn)).toEqual(accountKey);
+    await expect(recoveryStart(firstRecoveryKey)).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    const cc = await callSigned(
+      otherDevice.sessionId,
+      otherDevice.authKey,
+      "query",
+      "user.heartbeat",
+      undefined,
+    );
+    await expect(cc.user.heartbeat()).rejects.toMatchObject({ message: SESSION_SIGNED_OUT });
+
+    // Rotating logs in with the first key, which then stops working.
+    const secondKey = generateSecretKey();
+    const rotate = passwordChangeClient();
+    await changeAccountSecretKey(rotate.trpc, rotate.attach, account, password, {
+      currentKey: firstKey,
+      newKey: secondKey,
+      recoveryKey: new Uint8Array(32).fill(6),
+    });
+    const stale = passwordChangeClient();
+    await expect(
+      changeAccountSecretKey(stale.trpc, stale.attach, account, password, {
+        currentKey: firstKey,
+        newKey: null,
+      }),
+    ).rejects.toBeInstanceOf(WrongPasswordError);
+
+    // Turning it off keeps the rotation's recovery key; the password alone logs in again.
+    const afterRotate = await activeKeySet();
+    const off = passwordChangeClient();
+    await changeAccountSecretKey(off.trpc, off.attach, account, password, {
+      currentKey: secondKey,
+      newKey: null,
+    });
+    const afterOff = await activeKeySet();
+    expect(afterOff).toMatchObject({
+      recoveryKekSalt: afterRotate.recoveryKekSalt,
+      encryptedAccountKeyRecovery: afterRotate.encryptedAccountKeyRecovery,
+      recoveryVerifier: afterRotate.recoveryVerifier,
+    });
+    expect(await accountKeyViaLogin(email, password)).toEqual(accountKey);
+  });
+
+  /** `startRecovery` with the proof of `recoveryKey`: refused once its verifier is replaced. */
+  async function recoveryStart(recoveryKey: Uint8Array) {
+    const caller = createCaller(buildTestContext(undefined));
+    const { registrationRequest } = await clientStartRegistration(newPassword, email);
+    const recoveryAuthKey = toBase64(await deriveRecoveryAuthKey(recoveryKey));
+    return await caller.recovery.startRecovery({ email, recoveryAuthKey, registrationRequest });
+  }
 
   it("refuses a wrong current password without touching the account", async () => {
     const { account, material } = await registerAndUnlock();

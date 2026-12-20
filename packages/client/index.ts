@@ -16,6 +16,7 @@ export * from "./src/hooks/use-autofill";
 export * from "./src/hooks/use-backup-reminder";
 export * from "./src/hooks/use-breach-check";
 export * from "./src/hooks/use-change-password";
+export * from "./src/hooks/use-change-secret-key";
 export * from "./src/hooks/use-clipboard-clear";
 export * from "./src/hooks/use-connect-server";
 export * from "./src/hooks/use-create-local-vault";

@@ -261,7 +261,7 @@ Password change (ADR 0001 D10, `useChangePassword`, one hook for both modes): `l
 (current password checked against the stored wrap, account key rewrapped on the device). `linked` → only `online`,
 blocked otherwise: `changeAccountPassword` does a fresh OPAQUE login with the current password (for `freshAuthProcedure`),
 `user.startPasswordChange` (new OPAQUE registration; the email must be the session user's) and `finishPasswordChange`
-(attempt `passwordchange:<attemptId>` bound to the active `keySetId`; new key set: the server's wrap from the new registration's `export_key`, the recovery wrap carried over;
+(attempt `passwordchange:<attemptId>` bound to the active `keySetId`; new key set: the server's wrap from the new registration's `export_key`, the recovery wrap carried over unless it sends a new one (`recoveryKeys`, Secret key in settings below);
 new `registrationRecord`, `revokeUserSessions`; `replaceKeySet`), the device stores its own new password wrap, then the client logs in again with the new password (`useConnectServer`).
 The fresh login, the new registration and the login after it use the profile's stored secret key (ADR 0008 D6): a
 password change keeps the key.
@@ -273,6 +273,25 @@ there on restores the vault `offline` instead of signing it out (`signedOut`); a
 failed, throttled, second factor) persists the attached session again; when attaching the fresh session fails, the
 ended one is already detached (`freshLogin`), so the login persists without one. After the change the revoked session is
 detached before the login with the new password, which persists its new session.
+
+### Secret key in settings
+
+Settings → Security → Secret key (ADR 0008 D6; `useChangeSecretKey`, web `SecretKeySettings`; `linked` and `online`
+only): "On" when the profile stores a key. Turning it on, rotating it ("New secret key") and turning it off are each a
+password change with the same password (`changeAccountSecretKey`): the password is checked against the device's wrap
+first, then on and rotate draw a new secret key and a new recovery key and show the kit (`RecoveryKeyDialog`), and only
+once it is saved (rule 2) does the fresh login run, with the stored key, followed by `startPasswordChange` with the new
+key (or none) and `finishPasswordChange` with the new recovery wrap + verifier (`recoveryKeys`; off sends none and
+keeps the recovery key). The device's password wrap stays. As after a password change, every session is revoked, the
+quick unlocks go, and the login after it uses the new key, which stores it (rule 1) and the key set's recovery wrap;
+unreachable, the OPAQUE password is kept with the new key for `useAutoReconnect`. Refused
+(`PasswordChangeFailedError`, throttled, two-factor; a refused fresh login counts as failed, the password having opened
+the device's wrap): nothing changed, the dialog says the current kit still holds and the one just saved is void.
+Unanswered (`PasswordChangeUnconfirmedError`): `confirmChange` connects with the new key (it went through: the
+quick unlocks go); rejected, it reconnects with the stored one and says the change failed; unreachable, "unconfirmed"
+(the quick unlocks go too: the server may have revoked the device credential they rely on). The new verifier refuses a
+reset made elsewhere with the old recovery key (`finishPendingReset` there is refused). The shared steps after the
+server's answer are `useLinkedChange`.
 
 Argon2 floor rekey (`rekeyIfBelowFloor`, after a password unlock): on the device only, for every profile.
 
@@ -376,7 +395,7 @@ master password and the recovery key (`recoveryKeyChunks`, the groups both dialo
 (`secretKey`, ADR 0008: recovery, D7, and linking with a key, D4), the PDF and the dialogs hold both keys, each with one line on what it
 is for (`SECRET_KEY_PURPOSE`, `RECOVERY_KEY_PURPOSE`), and "I saved it" needs both copied or the kit; the dialog wipes
 only the recovery key, the secret key belongs to its caller. Built on the device only, and
-only where a recovery key is issued (`RecoveryKeyDialog`: register, local vault, restore, recovery, linking with a secret key): it can't be made
+only where a recovery key is issued (`RecoveryKeyDialog`: register, local vault, restore, recovery, linking with a secret key, turning the secret key on or rotating it): it can't be made
 later, the key isn't kept (so Settings → Account has no Emergency kit row). Web downloads it (counts as saved once handed over); mobile opens the print sheet (`expo-print`, data URI, the
 dialog hidden meanwhile on iOS; the sheet also saves or shares the PDF), which counts only on iOS, where a cancelled print rejects (copying the key counts on both). The server is printed
 as a full URL (web may be configured with a path, `/trpc`).

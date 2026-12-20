@@ -150,6 +150,14 @@ export const SETTINGS_INDEX: readonly SettingEntry[] = [
     synonyms: ["crash", "diagnostics", "telemetry", "privacy"],
   },
   {
+    path: security,
+    label: "Secret key",
+    group: "Secret key",
+    row: "Secret key",
+    synonyms: ["emergency kit", "recovery key", "rotate"],
+    account: "linked",
+  },
+  {
     path: appearance,
     label: "Theme",
     group: "Theme",

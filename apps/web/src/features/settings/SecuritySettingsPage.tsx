@@ -12,6 +12,7 @@ import { settingsPaths } from "@/app/route-paths";
 import { websiteIconsHint } from "@/lib/website-icons";
 import { BrowserExtensionsSetting } from "./BrowserExtensionsSetting";
 import { ErrorReportsSettings } from "./ErrorReportsSettings";
+import SecretKeySettings from "./SecretKeySettings";
 import { SettingsChoiceRow } from "./SettingsChoiceRow";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsPage } from "./SettingsPage";
@@ -112,6 +113,7 @@ export default function SecuritySettingsPage() {
         />
       </SettingsGroup>
       <ErrorReportsSettings />
+      <SecretKeySettings />
       <AccountHint />
     </SettingsPage>
   );

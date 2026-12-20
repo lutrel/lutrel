@@ -1,6 +1,6 @@
 import z from "zod";
 import { emailSchema } from "./email-schema";
-import { serverKeyWrapSchema } from "./key-schema";
+import { recoveryKeySchema, serverKeyWrapSchema } from "./key-schema";
 import { opaqueMessageSchema } from "./opaque-schema";
 import { passwordSchema } from "./password-schema";
 
@@ -21,12 +21,15 @@ export const startPasswordChangeOutputSchema = z.object({
 
 /**
  * Finish a password change: replace the OPAQUE record and the server's wrap of
- * the account key, together (ADR 0007 D2). The recovery wrap and the vault keys are untouched.
+ * the account key, together (ADR 0007 D2). The vault keys are untouched, and so is the recovery
+ * wrap + verifier unless `recoveryKeys` replaces them: turning the secret key on or rotating it
+ * issues a new recovery key (ADR 0008 D6).
  */
 export const finishPasswordChangeInputSchema = z.object({
   attemptId: z.uuid(),
   registrationRecord: opaqueMessageSchema,
   serverKeyWrap: serverKeyWrapSchema,
+  recoveryKeys: recoveryKeySchema.optional(),
 });
 
 /** Change password form (web + mobile). */

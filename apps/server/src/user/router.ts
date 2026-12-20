@@ -242,7 +242,7 @@ export const userRouter = router({
   finishPasswordChange: freshAuthProcedure
     .input(finishPasswordChangeInputSchema)
     .mutation(async ({ ctx, input }) => {
-      const { attemptId, registrationRecord, serverKeyWrap } = input;
+      const { attemptId, registrationRecord, serverKeyWrap, recoveryKeys: newRecoveryKeys } = input;
       const attempt = await passwordChangeAttempts.take(attemptId);
       if (attempt?.userId !== ctx.userId) {
         throw new TRPCError({ code: "NOT_FOUND", message: "no password change attempt" });
@@ -256,8 +256,9 @@ export const userRouter = router({
           throw new TRPCError({ code: "CONFLICT", message: "key set changed" });
         }
 
-        // The recovery wrap + verifier carry over unchanged.
-        const recoveryKeys = {
+        // Carried over unless a new recovery key replaces them (ADR 0008 D6): its new verifier
+        // then refuses a reset made with the old one.
+        const recoveryKeys = newRecoveryKeys ?? {
           recoveryKekSalt: active.recoveryKekSalt,
           encryptedAccountKeyRecovery: active.encryptedAccountKeyRecovery,
           accountKeyEncryptionNonceRecovery: active.accountKeyEncryptionNonceRecovery,

@@ -59,6 +59,7 @@ describe("matchSettings", () => {
           "Hide revealed values",
           "Show website icons",
           "Send error reports",
+          "Secret key",
         ],
       ],
     ]);

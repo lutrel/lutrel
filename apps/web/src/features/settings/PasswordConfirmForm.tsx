@@ -1,5 +1,4 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { TWO_FACTOR_ERROR_MESSAGES, type TwoFactorError } from "@repo/client";
 import { type TwoFactorPasswordFormValues, twoFactorPasswordFormSchema } from "@repo/schema";
 import { useForm } from "@repo/ui";
 import { Button } from "@repo/ui/components/Button";
@@ -11,17 +10,20 @@ import { Spinner } from "@repo/ui/components/Spinner";
 import { LockIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
-/** The master password a two-factor change starts with (a fresh login), inside a dialog. */
-export default function TwoFactorPasswordForm({
+/** The master password an account change starts with (a fresh login), inside a dialog. */
+export default function PasswordConfirmForm<E extends string>({
   onSubmit,
   error,
+  message,
   pending,
   submitLabel,
   destructive = false,
   icon,
 }: {
   onSubmit: (password: string) => Promise<void>;
-  error?: TwoFactorError;
+  error?: E;
+  /** What `error` says. */
+  message: (error: E) => string;
   pending: boolean;
   submitLabel: string;
   destructive?: boolean;
@@ -43,7 +45,7 @@ export default function TwoFactorPasswordForm({
             autoComplete="current-password"
             leadingIcon={<LockIcon />}
           />
-          {error && <FieldError variant="box">{TWO_FACTOR_ERROR_MESSAGES[error]}</FieldError>}
+          {error && <FieldError variant="box">{message(error)}</FieldError>}
         </FieldGroup>
         <DialogFooter>
           <DialogClose

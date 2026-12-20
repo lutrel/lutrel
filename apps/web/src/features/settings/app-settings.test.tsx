@@ -13,6 +13,11 @@ vi.mock("@repo/ui/hooks/use-is-mobile", () => ({
   isMobile: () => viewport.mobile,
 }));
 
+// Needs the store and the session; secret-key-settings.test.tsx covers it.
+vi.mock("./SecretKeySettings", () => ({
+  default: () => <div data-testid="secret-key-settings" />,
+}));
+
 beforeEach(() => {
   viewport.mobile = false;
   localStorage.clear();
@@ -27,6 +32,7 @@ describe("Security page", () => {
     expect(screen.getByRole("combobox", { name: "Lock when idle" })).toBeTruthy();
     expect(screen.getByRole("switch", { name: "Show website icons" })).not.toBeChecked();
     expect(screen.getByRole("button", { name: "Go to Account" })).toBeTruthy();
+    expect(screen.getByTestId("secret-key-settings")).toBeTruthy();
   });
 
   it("turns website icons on", async () => {
