@@ -179,7 +179,10 @@ export default function LoginScreen() {
       />
       <SignUpSheet
         ref={signUpRef}
-        onSwitchToSignIn={() => signInRef.current?.triggerShowHide(true)}
+        onSwitchToSignIn={(handOff) => {
+          signInRef.current?.prefill(handOff);
+          signInRef.current?.triggerShowHide(true);
+        }}
       />
       <CreateLocalVaultSheet ref={localVaultRef} />
     </Screen>

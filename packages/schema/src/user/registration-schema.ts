@@ -36,3 +36,13 @@ export const finishRegistrationInputSchema = z.object({
 });
 
 export type FinishRegistrationInput = z.infer<typeof finishRegistrationInputSchema>;
+
+/** Creating an account from a local vault (web + mobile; ADR 0001 D9, the secret key ADR 0008 D6). */
+export const linkAccountFormSchema = z.object({
+  email: z.email(),
+  password: z.string().min(1),
+  invite: z.string().max(128),
+  secretKey: z.boolean(),
+});
+
+export type LinkAccountFormValues = z.infer<typeof linkAccountFormSchema>;

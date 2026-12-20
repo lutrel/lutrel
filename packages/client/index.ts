@@ -51,6 +51,7 @@ export * from "./src/hooks/use-recovery-key-first";
 export * from "./src/hooks/use-recovery-secret-key";
 export * from "./src/hooks/use-recovery-secret-key-choice";
 export * from "./src/hooks/use-register";
+export * from "./src/hooks/use-registration-kit";
 export * from "./src/hooks/use-restore-backup";
 export * from "./src/hooks/use-search-options";
 export * from "./src/hooks/use-second-factor-request";

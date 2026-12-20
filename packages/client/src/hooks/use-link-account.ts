@@ -75,11 +75,30 @@ export function linkAccountErrorMessage(error: LinkAccountError, newKit: boolean
     : LINK_ACCOUNT_ERROR_MESSAGES[error];
 }
 
+/**
+ * What a failed link says in its form: with a pending link (`pendingLink`) it adds which kit holds,
+ * unless the message says it already.
+ */
+export function linkFailureMessage(
+  error: LinkAccountError,
+  newKit: boolean,
+  pendingLink: boolean,
+): string {
+  const message = linkAccountErrorMessage(error, newKit);
+  const saysWhichKitHolds =
+    error === "wrong_password" || (error === "registration_unconfirmed" && newKit);
+  return pendingLink && !saysWhichKitHolds ? `${message} ${PENDING_LINK_FAILED_NOTE}` : message;
+}
+
 /** The secret key option of a link (ADR 0008 D6: preselected, one line on what it protects and costs). */
 export const LINK_SECRET_KEY_OPTION = {
   label: "Protect the account with a secret key",
   hint: "Even the server's data can't be used to guess your password. You'll need the key with your password to sign in on a new device.",
 };
+
+/** The link form's intro: a secret key comes with a new kit, which voids the earlier one. */
+export const LINK_ACCOUNT_INTRO =
+  "Your vault keeps its password. With a secret key you get a new emergency kit that replaces the one you saved; without, your recovery key stays the same. Once the account exists, everything in the vault syncs, end-to-end encrypted.";
 
 /** What the kit dialog of a link says before the account is created (ADR 0008 rule 2). */
 export const LINK_KIT_DESCRIPTION =

@@ -1,10 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import {
-  REGISTRATION_ERROR_MESSAGES,
-  usePasswordStrength,
-  useRecoveryKeyFirst,
-  useRegistration,
-} from "@repo/client";
+import { usePasswordStrength } from "@repo/client";
 import { passwordSchema } from "@repo/schema";
 import {
   BottomSheet,
@@ -12,7 +7,6 @@ import {
   Button,
   ControlledInput,
   ControlledPasswordInput,
-  dismissThenPresent,
   FieldError,
   FormLock,
   StrengthMeter,
@@ -22,7 +16,10 @@ import { useForm, useWatch } from "react-hook-form";
 import { Text, View } from "react-native";
 import z from "zod";
 import { TermsRow } from "@/components/TermsRow";
+import type { SignInHandOff } from "../use-secret-key-field";
+import { useSignUp } from "../use-sign-up";
 import { RecoveryKeyDialog } from "./RecoveryKeyDialog";
+import { SecretKeyOption } from "./SecretKeyOption";
 
 const credentialsSchema = z
   .object({
@@ -39,16 +36,13 @@ type FormValues = z.infer<typeof credentialsSchema>;
 
 type SignUpSheetProps = {
   ref: Ref<BottomSheetRef>;
-  /** Called once the account is registered, to open the sign-in sheet. */
-  onSwitchToSignIn: () => void;
+  /** Called once the account is registered, to open the sign-in sheet with its email and key. */
+  onSwitchToSignIn: (handOff: SignInHandOff) => void;
 };
 
 export function SignUpSheet({ ref, onSwitchToSignIn }: SignUpSheetProps) {
   const sheetRef = useRef<BottomSheetRef>(null);
-  const { registerNewUser, registrationError } = useRegistration();
-  const [loading, setLoading] = useState(false);
   const [agreed, setAgreed] = useState(false);
-  const keyFirst = useRecoveryKeyFirst();
 
   useImperativeHandle(ref, () => ({
     triggerShowHide: (show: boolean) => sheetRef.current?.triggerShowHide(show),
@@ -62,43 +56,19 @@ export function SignUpSheet({ ref, onSwitchToSignIn }: SignUpSheetProps) {
   const [email, password] = useWatch({ control, name: ["email", "password"] });
   const strengthInputs = useMemo(() => (email ? [email] : undefined), [email]);
   const strength = usePasswordStrength(password, strengthInputs);
-
-  const register = async ({ email, password }: FormValues, recoveryKey: Uint8Array) => {
-    // Back from the key dialog: errors show here.
-    sheetRef.current?.triggerShowHide(true);
-    setLoading(true);
-    let done = false;
-    try {
-      done = await registerNewUser(email, password, recoveryKey);
-    } finally {
-      setLoading(false);
-    }
-    if (!done) return;
-    keyFirst.discard();
-    dismissThenPresent(sheetRef, onSwitchToSignIn);
-  };
-
-  // The recovery key is saved before the account is created (ADR 0008 rule 2).
-  const onSubmit = (values: FormValues) => {
-    const show = keyFirst.withSavedKey(values.email, (key) => void register(values, key));
-    if (show) sheetRef.current?.triggerShowHide(false);
-  };
+  const signUp = useSignUp(sheetRef, email, onSwitchToSignIn);
+  const { loading, errorMessage, submit } = signUp;
 
   return (
     <>
-      <RecoveryKeyDialog
-        recoveryKey={keyFirst.shown}
-        email={email}
-        description="Save this recovery key before your account is created. It is the only way to recover your vault if you forget your password. It is never sent to the server."
-        onDone={keyFirst.onSaved}
-      />
+      <RecoveryKeyDialog {...signUp.dialog} email={email} />
 
       <BottomSheet
         ref={sheetRef}
         snapPoints={["full"]}
         className="gap-6 px-6 pt-7 pb-6"
         footer={
-          <Button size="lg" disabled={!agreed} loading={loading} onPress={handleSubmit(onSubmit)}>
+          <Button size="lg" disabled={!agreed} loading={loading} onPress={handleSubmit(submit)}>
             Create account
           </Button>
         }
@@ -142,15 +112,12 @@ export function SignUpSheet({ ref, onSwitchToSignIn }: SignUpSheetProps) {
             textContentType="newPassword"
           />
 
+          <SecretKeyOption {...signUp.option} />
+
           <TermsRow checked={agreed} onChange={setAgreed} />
         </FormLock>
 
-        {registrationError && (
-          <FieldError
-            variant="box"
-            errors={[{ message: REGISTRATION_ERROR_MESSAGES[registrationError] }]}
-          />
-        )}
+        {errorMessage && <FieldError variant="box" errors={[{ message: errorMessage }]} />}
       </BottomSheet>
     </>
   );

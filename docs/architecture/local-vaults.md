@@ -78,7 +78,7 @@ Web "Create a vault" with an account shows the new vault's recovery key **before
 ADR 0008 rule 2), so a lost reply can't leave an account whose key was never seen. A failed link says what the key opens.
 
 **With a secret key** (ADR 0008 D4 Linking, D6): the link step offers one, preselected (`SecretKeyOption`, web
-`CreateAccountDialog` and "Create a vault"'s email step; one click skips it). `linkAccount(…, "new")` checks the
+`CreateAccountDialog` and "Create a vault"'s email step, mobile `CreateAccountSheet`; one click skips it). `linkAccount(…, "new")` checks the
 password, then draws the key and a **new recovery key** and shows their kit (`kit` / `onKitSaved`) before anything
 else. "Create a vault" puts the key in the vault's own kit instead (`linkAccount(…, key)`, the creation's recovery
 key, never shown before). Then one transaction writes the **pending link** (`Vault.setPendingLink`, local profiles only:
@@ -90,6 +90,6 @@ desktop and mobile), replace the recovery wrap with the server's and drop the pe
 exists, the link step offers no choice and uses it (`pendingLink`), so a retry after a refusal or an unanswered
 registration never draws other keys. Refused, the creation's recovery wrap still opens with the earlier key
 (`PENDING_LINK_FAILED_NOTE`; while it holds a new recovery key, `pendingNewKit`, a failure says the earlier key opens
-only this vault, `linkAccountErrorMessage`); linked with a new recovery key, the dialog and "Create a vault" say the
+only this vault, `linkAccountErrorMessage`; `linkFailureMessage` adds the note); linked with a new recovery key, the dialog and "Create a vault" say the
 earlier kit is void (`replacedKit`). A local recovery (`setLocalKeyMaterial`) drops the pending link in its transaction. Linking without
-a key writes no pending link. Mobile `CreateAccountSheet` links without a key for now.
+a key writes no pending link.

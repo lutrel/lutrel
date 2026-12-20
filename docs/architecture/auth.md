@@ -130,9 +130,14 @@ Registration:
 
 Registration stores nothing on the device: the login that follows makes the device's password wrap.
 
-The recovery key is drawn and saved by the user **before** `registerNewUser` (`useRecoveryKeyFirst`, see Recovery).
-No answer to the finish (`RegistrationUnconfirmedError`: the account may exist) says to try signing in; a refusal says
-the saved key isn't in use. A retry for the same email on the same screen reuses the saved key.
+The kit is drawn and saved by the user **before** `registerNewUser` (`useRegistrationKit` on `useRecoveryKeyFirst`,
+see Recovery): a new recovery key and, unless the user skips the preselected option (ADR 0008 D6, mobile
+`SignUpSheet`), a new secret key the registration derives with. No answer to the finish (`RegistrationUnconfirmedError`:
+the account may exist) says to try signing in; a refusal says the saved keys aren't in use
+(`registrationErrorMessage`). A retry for the same email on the same screen reuses the saved kit; a changed choice
+draws a new one, except after an unanswered attempt, which keeps its kit and choice (`mayHaveCreated`). The secret key
+then goes with the email to `SignInSheet` (`prefill`), which opens with it filled in; its login stores it (ADR 0008
+D4 rule 1).
 
 Login:
 

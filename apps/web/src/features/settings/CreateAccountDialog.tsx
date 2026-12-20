@@ -1,12 +1,13 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
+  LINK_ACCOUNT_INTRO,
   LINK_REPLACED_KIT_NOTE,
   type LinkAccountError,
-  linkAccountErrorMessage,
-  PENDING_LINK_FAILED_NOTE,
+  linkFailureMessage,
   useAppConfig,
   useLinkAccount,
 } from "@repo/client";
+import { type LinkAccountFormValues, linkAccountFormSchema } from "@repo/schema";
 import { Controller, toast, useForm } from "@repo/ui";
 import { Button } from "@repo/ui/components/Button";
 import {
@@ -27,17 +28,7 @@ import { Spinner } from "@repo/ui/components/Spinner";
 import { CloudUploadIcon, LockIcon, MailIcon, TicketIcon } from "lucide-react";
 import { type ReactElement, useState } from "react";
 import type { Control } from "react-hook-form";
-import z from "zod";
 import { LinkKitDialog, SecretKeyOption } from "@/features/auth";
-
-const schema = z.object({
-  email: z.email(),
-  password: z.string().min(1),
-  invite: z.string().max(128),
-  secretKey: z.boolean(),
-});
-
-type FormValues = z.infer<typeof schema>;
 
 /**
  * Create an online account from this local vault (ADR 0001 D9): same master
@@ -56,12 +47,12 @@ export default function CreateAccountDialog({
   const setOpen = onOpenChange ?? setUncontrolledOpen;
   const link = useLinkAccount();
   const { linking } = link;
-  const { handleSubmit, control, reset } = useForm<FormValues>({
-    resolver: zodResolver(schema),
+  const { handleSubmit, control, reset } = useForm<LinkAccountFormValues>({
+    resolver: zodResolver(linkAccountFormSchema),
     defaultValues: { email: "", password: "", invite: "", secretKey: true },
   });
 
-  const onSubmit = async ({ email, password, invite, secretKey }: FormValues) => {
+  const onSubmit = async ({ email, password, invite, secretKey }: LinkAccountFormValues) => {
     if (!(await link.linkAccount(email, password, invite, secretKey ? "new" : undefined))) return;
     reset();
     setOpen(false);
@@ -84,10 +75,7 @@ export default function CreateAccountDialog({
           <FormLock locked={linking}>
             <DialogHeader>
               <DialogTitle>Create online account</DialogTitle>
-              <DialogDescription>
-                Your vault keeps its password and recovery key. Once the account exists, everything
-                in it syncs, end-to-end encrypted.
-              </DialogDescription>
+              <DialogDescription>{LINK_ACCOUNT_INTRO}</DialogDescription>
             </DialogHeader>
 
             <LinkFields
@@ -124,7 +112,7 @@ function LinkFields({
   newKit,
   linkError,
 }: {
-  control: Control<FormValues>;
+  control: Control<LinkAccountFormValues>;
   pendingLink: boolean;
   newKit: boolean;
   linkError?: LinkAccountError;
@@ -168,16 +156,8 @@ function LinkFields({
         )}
       />
       {linkError && (
-        <FieldError variant="box">
-          {linkAccountErrorMessage(linkError, newKit)}
-          {pendingLink && !saysWhichKitHolds(linkError, newKit) && ` ${PENDING_LINK_FAILED_NOTE}`}
-        </FieldError>
+        <FieldError variant="box">{linkFailureMessage(linkError, newKit, pendingLink)}</FieldError>
       )}
     </FieldGroup>
   );
-}
-
-/** A wrong password says nothing about the kits; an unanswered one with a new kit says it itself. */
-function saysWhichKitHolds(error: LinkAccountError, newKit: boolean): boolean {
-  return error === "wrong_password" || (error === "registration_unconfirmed" && newKit);
 }
