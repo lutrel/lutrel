@@ -3,6 +3,7 @@ import type {
   EncryptedVaultMeta,
   RecoveryKeySchema,
   RecoveryWrapSchema,
+  SealedPendingLink,
   SealedPendingRecovery,
   ServerKeyWrap,
   VaultKeyLink,
@@ -34,6 +35,7 @@ import { encryptVaultMeta } from "./vault-data";
 
 const ACCOUNT_KEY_AAD = fromString("lutrel/account-key/v1");
 const PENDING_RECOVERY_AAD = fromString("lutrel/pending-recovery/v1");
+const PENDING_LINK_AAD = fromString("lutrel/pending-link/v1");
 
 function vaultKeyAad(vaultId: string, keyVersion: number): Uint8Array {
   return fromString(`lutrel/vault-key/v1/${vaultId}/${keyVersion}`);
@@ -277,4 +279,15 @@ export function openPendingRecovery(
   sealed: SealedPendingRecovery,
 ): Uint8Array {
   return decryptXChaChaWithAAD(accountKey, sealed.ciphertext, sealed.nonce, PENDING_RECOVERY_AAD);
+}
+
+/** Encrypt a pending link (`PendingLink`, serialized) under the account key (ADR 0008 D4, Linking). */
+export function sealPendingLink(accountKey: Uint8Array, plaintext: Uint8Array): SealedPendingLink {
+  const [ciphertext, nonce] = encryptXChaChaWithAAD(accountKey, plaintext, PENDING_LINK_AAD);
+  return { ciphertext, nonce };
+}
+
+/** Throws when the account key doesn't open it, or it is a pending recovery's seal. */
+export function openPendingLink(accountKey: Uint8Array, sealed: SealedPendingLink): Uint8Array {
+  return decryptXChaChaWithAAD(accountKey, sealed.ciphertext, sealed.nonce, PENDING_LINK_AAD);
 }

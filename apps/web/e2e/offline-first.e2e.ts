@@ -56,6 +56,8 @@ test.describe("offline-first", () => {
     const dialog = page.getByRole("dialog");
     await dialog.locator('input[name="email"]').fill(email);
     await dialog.locator('input[name="password"]').fill(password);
+    // The second device signs in with the password alone.
+    await dialog.getByRole("checkbox", { name: /secret key/i }).uncheck();
     await dialog.getByRole("button", { name: "Create account" }).click();
     await expect(page.getByRole("dialog", { name: "Create online account" })).toHaveCount(0, {
       timeout: 30_000,

@@ -1,12 +1,14 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
-  LINK_ACCOUNT_ERROR_MESSAGES,
+  LINK_REPLACED_KIT_NOTE,
   type LinkAccountError,
+  linkAccountErrorMessage,
   type NewRecoveryKey,
+  PENDING_LINK_FAILED_NOTE,
   useAppConfig,
   useCreateVault,
 } from "@repo/client";
-import { useForm } from "@repo/ui";
+import { Controller, toast, useForm } from "@repo/ui";
 import { Button } from "@repo/ui/components/Button";
 import { Card, CardContent } from "@repo/ui/components/Card";
 import { FieldError, FieldGroup } from "@repo/ui/components/Field";
@@ -34,6 +36,7 @@ import { useWarnBeforeUnload } from "@/hooks/use-warn-before-unload";
 import AuthCardHeader from "./AuthCardHeader";
 import { useAuthHome } from "./auth-home";
 import CreateErrorBox from "./CreateErrorBox";
+import LinkKitDialog from "./LinkKitDialog";
 import NewVaultFields, {
   NEW_VAULT_DEFAULTS,
   type NewVaultValues,
@@ -42,11 +45,12 @@ import NewVaultFields, {
 import PasswordNote from "./PasswordNote";
 import PrivateWindowNote from "./PrivateWindowNote";
 import RecoveryKeyDialog from "./RecoveryKeyDialog";
+import SecretKeyOption from "./SecretKeyOption";
 import StepBar from "./StepBar";
 import { useHoldUnlockRedirect } from "./unlock-redirect";
 import { useFormEdit } from "./use-form-edit";
 
-const emailSchema = z.object({ email: z.email() });
+const emailSchema = z.object({ email: z.email(), secretKey: z.boolean() });
 type EmailValues = z.infer<typeof emailSchema>;
 
 type Step = "vault" | "sync" | "email";
@@ -86,6 +90,11 @@ function useCreateVaultFlow() {
     }
   }
 
+  const linked = () => {
+    holdRedirect(false);
+    if (vaultCreation.replacedKit()) toast.success(LINK_REPLACED_KIT_NOTE);
+  };
+
   const keepLocal = () => {
     if (!vault) return;
     // Open, its key saved, linking failed: nothing left to do but leave.
@@ -93,12 +102,12 @@ function useCreateVaultFlow() {
     else void run(() => keepLocalVault(vault.password, vault.name));
   };
 
-  const createAccount = ({ email }: EmailValues) =>
+  const createAccount = ({ email, secretKey }: EmailValues) =>
     run(async () => {
       if (!vault) return;
-      const next = await createAccountVault(vault.password, vault.name, email, invite);
+      const next = await createAccountVault(vault.password, vault.name, email, invite, secretKey);
       if (next !== "linked") return next;
-      holdRedirect(false);
+      linked();
     });
 
   const onVaultSubmit = (values: NewVaultValues) => {
@@ -120,7 +129,7 @@ function useCreateVaultFlow() {
     setLoading(true);
     try {
       // A failed link stays here, to try again or keep the vault local.
-      if (await vaultCreation.recoveryKeySaved(shown)) holdRedirect(false);
+      if (await vaultCreation.recoveryKeySaved(shown)) linked();
     } finally {
       setLoading(false);
     }
@@ -195,6 +204,8 @@ export default function CreateVaultPage() {
               loading={flow.loading}
               linkError={flow.linkError}
               keySaved={flow.keySaved}
+              pendingLink={flow.pendingLink}
+              newKit={flow.pendingNewKit}
               onEdit={flow.clearLinkError}
               error={createFailure}
             />
@@ -206,13 +217,19 @@ export default function CreateVaultPage() {
 }
 
 function CreatedKeyDialog({ flow }: { flow: CreateFlow }) {
+  const { shown } = flow;
+  const name = flow.vault?.name || undefined;
   return (
-    <RecoveryKeyDialog
-      recoveryKey={flow.shown?.recoveryKey ?? null}
-      email={flow.shown?.email}
-      name={flow.vault?.name || undefined}
-      onDone={() => void flow.onKeyStored()}
-    />
+    <>
+      <RecoveryKeyDialog
+        recoveryKey={shown?.recoveryKey ?? null}
+        email={shown?.email}
+        secretKey={shown?.secretKey}
+        name={name}
+        onDone={() => void flow.onKeyStored()}
+      />
+      <LinkKitDialog kit={flow.linkKit} name={name} onDone={flow.onLinkKitSaved} />
+    </>
   );
 }
 
@@ -363,11 +380,16 @@ function EmailStep({
   loading,
   linkError,
   keySaved,
+  pendingLink,
+  newKit,
   onEdit,
   error,
 }: {
   /** The recovery key was saved before the account could be created. */
   keySaved: boolean;
+  pendingLink: boolean;
+  /** The pending link holds a new recovery key: the saved one is this vault's only. */
+  newKit: boolean;
   /** Hidden, not unmounted, on Back: the typed email stays. */
   visible: boolean;
   password: string;
@@ -380,7 +402,7 @@ function EmailStep({
 }) {
   const { handleSubmit, control, watch, setFocus } = useForm<EmailValues>({
     resolver: zodResolver(emailSchema),
-    defaultValues: { email: "" },
+    defaultValues: { email: "", secretKey: true },
   });
 
   useEffect(() => {
@@ -419,12 +441,20 @@ function EmailStep({
                   !linkError && <p className="text-muted-foreground text-xs">Stored encrypted.</p>
                 }
               />
-              {linkError && <LinkErrorBox error={linkError} />}
+              <Controller
+                control={control}
+                name="secretKey"
+                render={({ field }) => (
+                  <SecretKeyOption
+                    checked={field.value}
+                    onCheckedChange={field.onChange}
+                    pendingLink={pendingLink}
+                  />
+                )}
+              />
+              {linkError && <LinkErrorBox error={linkError} newKit={newKit} />}
               {linkError && linkError !== "registration_unconfirmed" && keySaved && (
-                <p className="text-muted-foreground text-xs">
-                  The recovery key you saved still opens the vault on this device; it also works for
-                  the account once one is created.
-                </p>
+                <SavedKeyNote newKit={newKit} />
               )}
               {error}
               <div className="flex flex-col gap-3">
@@ -452,7 +482,18 @@ function EmailStep({
   );
 }
 
-function LinkErrorBox({ error }: { error: LinkAccountError }) {
+/** What the saved recovery key opens after a failed link. */
+function SavedKeyNote({ newKit }: { newKit: boolean }) {
+  return (
+    <p className="text-muted-foreground text-xs">
+      {newKit
+        ? PENDING_LINK_FAILED_NOTE
+        : "The recovery key you saved still opens the vault on this device; it also works for the account once one is created."}
+    </p>
+  );
+}
+
+function LinkErrorBox({ error, newKit }: { error: LinkAccountError; newKit: boolean }) {
   return (
     <FieldError variant="box">
       {error === "unreachable" ? (
@@ -461,7 +502,7 @@ function LinkErrorBox({ error }: { error: LinkAccountError }) {
           keep the vault on this device for now.
         </span>
       ) : (
-        LINK_ACCOUNT_ERROR_MESSAGES[error]
+        linkAccountErrorMessage(error, newKit)
       )}
     </FieldError>
   );

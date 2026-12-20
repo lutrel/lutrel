@@ -1,3 +1,4 @@
+import { toast } from "@repo/ui";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Router } from "wouter";
@@ -16,15 +17,34 @@ let mockRegistrationEnabled = true;
 let mockCreateError: string | undefined;
 let mockLinkError: string | undefined;
 let mockPersistent: boolean | null = true;
+let mockNewKit = false;
+let mockReplacedKit = false;
 
 // The real `useCreateVault` over its two steps.
 vi.mock("@repo/client/src/hooks/use-create-local-vault", () => ({
   useCreateLocalVault: () => ({ createLocalVault, finishLocalVault, createError: mockCreateError }),
 }));
-vi.mock("@repo/client/src/hooks/use-link-account", () => ({
-  useLinkAccount: () => ({ linkAccount, linkError: mockLinkError, clearLinkError: vi.fn() }),
-  LINK_ACCOUNT_ERROR_MESSAGES: { rejected: "This email belongs to another account." },
-}));
+vi.mock("@repo/client/src/hooks/use-link-account", async (importActual) => {
+  const actual = await importActual<typeof import("@repo/client/src/hooks/use-link-account")>();
+  return {
+    useLinkAccount: () => ({
+      linkAccount,
+      linkError: mockLinkError,
+      clearLinkError: vi.fn(),
+      kit: null,
+      onKitSaved: vi.fn(),
+      pendingLink: false,
+      pendingNewKit: mockNewKit,
+      replacedKit: () => mockReplacedKit,
+    }),
+    linkAccountErrorMessage: actual.linkAccountErrorMessage,
+    LINK_REPLACED_KIT_NOTE: actual.LINK_REPLACED_KIT_NOTE,
+    PENDING_LINK_FAILED_NOTE: actual.PENDING_LINK_FAILED_NOTE,
+    LINK_KIT_DESCRIPTION: actual.LINK_KIT_DESCRIPTION,
+    LINK_SECRET_KEY_OPTION: actual.LINK_SECRET_KEY_OPTION,
+    PENDING_LINK_NOTE: actual.PENDING_LINK_NOTE,
+  };
+});
 vi.mock("@repo/client", async () => ({
   ...(await (await import("@/test/emergency-kit-mock")).emergencyKitMocks()),
   ...(await (await import("@/test/password-generator-mock")).passwordGeneratorMocks()),
@@ -33,6 +53,11 @@ vi.mock("@repo/client", async () => ({
   usePasswordStrength: () => null,
   useAppConfig: () => ({ registrationEnabled: mockRegistrationEnabled, isLoading: false }),
   useStore: () => ({ profiles: [] }),
+}));
+
+vi.mock("@repo/ui", async (importActual) => ({
+  ...(await importActual<object>()),
+  toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }),
 }));
 
 vi.mock("@/hooks/use-storage-persistent", () => ({ useStoragePersistent: () => mockPersistent }));
@@ -69,11 +94,15 @@ async function saveRecoveryKey() {
   await userEvent.click(screen.getByRole("button", { name: /i saved it/i }));
 }
 
-async function toEmailStep(name = "") {
+/** `secretKey`: keep the preselected secret key (ADR 0008 D6); the other tests skip it. */
+async function toEmailStep(name = "", { secretKey = false } = {}) {
   await fillVault({ name });
   await userEvent.click(screen.getByRole("button", { name: /^continue$/i }));
   await userEvent.click(screen.getByRole("button", { name: /yes, sync this vault/i }));
   await fill(screen.getByLabelText("Email"), "new@example.com");
+  const option = screen.getByRole("checkbox", { name: /secret key/i });
+  expect(option).toBeChecked();
+  if (!secretKey) await userEvent.click(option);
 }
 
 describe("CreateVaultPage", () => {
@@ -82,6 +111,9 @@ describe("CreateVaultPage", () => {
     mockCreateError = undefined;
     mockLinkError = undefined;
     mockPersistent = true;
+    mockNewKit = false;
+    mockReplacedKit = false;
+    vi.mocked(toast.success).mockClear();
     createLocalVault.mockImplementation(async () => new Uint8Array([1, 2, 3]));
     finishLocalVault.mockResolvedValue(true);
     linkAccount.mockResolvedValue(true);
@@ -123,12 +155,31 @@ describe("CreateVaultPage", () => {
     expect(linkAccount).not.toHaveBeenCalled();
 
     await saveRecoveryKey();
-    expect(linkAccount).toHaveBeenCalledWith("new@example.com", PASSWORD, undefined);
+    expect(linkAccount).toHaveBeenCalledWith("new@example.com", PASSWORD, undefined, undefined);
     expect(finishLocalVault.mock.invocationCallOrder[0]).toBeLessThan(
       linkAccount.mock.invocationCallOrder[0]!,
     );
     // Held until the account is linked.
     await waitFor(() => expect(holdRedirect.mock.calls).toEqual([[true], [false]]));
+  });
+
+  it("with a secret key: one kit holds it and the vault's recovery key, then it links with it", async () => {
+    renderPage();
+    await toEmailStep("Travel", { secretKey: true });
+    await userEvent.click(screen.getByRole("button", { name: /create account/i }));
+
+    await screen.findByText(/save your keys/i);
+    const shown = screen.getByText(/^L1-/).textContent;
+    expect(linkAccount).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: /copy secret key/i }));
+    await userEvent.click(screen.getByRole("button", { name: /copy recovery key/i }));
+    await userEvent.click(screen.getByRole("button", { name: /i saved it/i }));
+
+    await waitFor(() => expect(linkAccount).toHaveBeenCalledOnce());
+    const [, , , secretKey] = linkAccount.mock.calls[0]!;
+    expect(secretKey).toBeInstanceOf(Uint8Array);
+    // The canonical form is the shown one without its dashes and check character.
+    expect(shown?.replaceAll("-", "").slice(0, -1)).toBe(new TextDecoder().decode(secretKey));
   });
 
   it("passes the invite along to the account", async () => {
@@ -139,7 +190,7 @@ describe("CreateVaultPage", () => {
     await saveRecoveryKey();
 
     await waitFor(() =>
-      expect(linkAccount).toHaveBeenCalledWith("new@example.com", PASSWORD, "abc123"),
+      expect(linkAccount).toHaveBeenCalledWith("new@example.com", PASSWORD, "abc123", undefined),
     );
   });
 
@@ -185,6 +236,45 @@ describe("CreateVaultPage", () => {
     expect(screen.queryByText(/save your recovery key/i)).not.toBeInTheDocument();
   });
 
+  it("a failed retry with a new kit: the saved key opens only this vault", async () => {
+    linkAccount.mockImplementation(async () => {
+      mockLinkError = "unreachable";
+      mockNewKit = true;
+      return false;
+    });
+    renderPage();
+    await toEmailStep();
+    await userEvent.click(screen.getByRole("button", { name: /create account/i }));
+    await saveRecoveryKey();
+
+    await screen.findByText(/couldn.t reach the server/i);
+    expect(screen.getByText(/earlier recovery key still opens this vault/i)).toBeInTheDocument();
+    expect(screen.queryByText(/also works for the account/i)).not.toBeInTheDocument();
+  });
+
+  it("linked with a new recovery key: says the earlier kit is void", async () => {
+    linkAccount.mockImplementationOnce(async () => {
+      mockLinkError = "unreachable";
+      return false;
+    });
+    renderPage();
+    await toEmailStep();
+    await userEvent.click(screen.getByRole("button", { name: /create account/i }));
+    await saveRecoveryKey();
+    await screen.findByText(/couldn.t reach the server/i);
+    expect(toast.success).not.toHaveBeenCalled();
+
+    linkAccount.mockImplementationOnce(async () => {
+      mockReplacedKit = true;
+      return true;
+    });
+    await userEvent.click(screen.getByRole("button", { name: /try again/i }));
+    await waitFor(() => expect(holdRedirect).toHaveBeenLastCalledWith(false));
+    expect(toast.success).toHaveBeenCalledWith(
+      expect.stringMatching(/earlier emergency kit is void/i),
+    );
+  });
+
   it("an email taken: the account's message at the email field", async () => {
     mockLinkError = "rejected";
     renderPage();
@@ -207,6 +297,7 @@ describe("CreateVaultPage", () => {
     await userEvent.click(screen.getByRole("button", { name: /^continue$/i }));
     await userEvent.click(screen.getByRole("button", { name: /yes, sync this vault/i }));
     await userEvent.type(screen.getByLabelText("Email"), "new@example.com");
+    await userEvent.click(screen.getByRole("checkbox", { name: /secret key/i }));
     await userEvent.click(screen.getByRole("button", { name: /create account/i }));
     await saveRecoveryKey();
     await screen.findByText(/couldn.t reach the server/i);

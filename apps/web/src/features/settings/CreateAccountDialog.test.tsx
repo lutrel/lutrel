@@ -1,0 +1,104 @@
+import type { LinkKit } from "@repo/client";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fill, renderWithProviders, screen, waitFor } from "@/test/render";
+import CreateAccountDialog from "./CreateAccountDialog";
+
+const linkAccount = vi.fn();
+const onKitSaved = vi.fn();
+let mockKit: LinkKit | null = null;
+let mockPendingLink = false;
+let mockLinkError: string | undefined;
+let mockNewKit = false;
+
+vi.mock("@repo/client", async (importActual) => ({
+  ...(await importActual<object>()),
+  useAppConfig: () => ({ registrationEnabled: true, isLoading: false }),
+  useLinkAccount: () => ({
+    linkAccount,
+    linkError: mockLinkError,
+    clearLinkError: vi.fn(),
+    linking: false,
+    kit: mockKit,
+    onKitSaved,
+    pendingLink: mockPendingLink,
+    pendingNewKit: mockNewKit,
+    replacedKit: () => false,
+  }),
+}));
+
+const PASSWORD = "hunter2hunter2";
+
+async function submit() {
+  await fill(screen.getByLabelText("Email"), "alice@example.com");
+  await fill(screen.getByLabelText("Password"), PASSWORD);
+  await userEvent.click(screen.getByRole("button", { name: "Create account" }));
+}
+
+describe("CreateAccountDialog (ADR 0008 D4, D6)", () => {
+  beforeEach(() => {
+    mockKit = null;
+    mockPendingLink = false;
+    mockLinkError = undefined;
+    mockNewKit = false;
+    linkAccount.mockResolvedValue(true);
+  });
+
+  it("offers a secret key, preselected, and links with a new one", async () => {
+    renderWithProviders(<CreateAccountDialog open onOpenChange={vi.fn()} />);
+
+    const option = screen.getByRole("checkbox", { name: /secret key/i });
+    expect(option).toBeChecked();
+    expect(screen.getByText(/need the key with your password/i)).toBeInTheDocument();
+    await submit();
+
+    await waitFor(() =>
+      expect(linkAccount).toHaveBeenCalledWith("alice@example.com", PASSWORD, "", "new"),
+    );
+  });
+
+  it("skips it with one click", async () => {
+    renderWithProviders(<CreateAccountDialog open onOpenChange={vi.fn()} />);
+
+    await userEvent.click(screen.getByRole("checkbox", { name: /secret key/i }));
+    await submit();
+
+    await waitFor(() =>
+      expect(linkAccount).toHaveBeenCalledWith("alice@example.com", PASSWORD, "", undefined),
+    );
+  });
+
+  it("shows the link's kit with both keys", async () => {
+    mockKit = {
+      recoveryKey: new Uint8Array(32).fill(1),
+      secretKey: new TextEncoder().encode("L1ABCDEFGHJKMNPQRSTVWXYZ0123"),
+      email: "alice@example.com",
+    };
+    renderWithProviders(<CreateAccountDialog open onOpenChange={vi.fn()} />);
+
+    expect(await screen.findByText(/save your keys/i)).toBeInTheDocument();
+    expect(screen.getByText(/save these keys before the account is created/i)).toBeInTheDocument();
+    expect(screen.getByText(/^L1-/)).toBeInTheDocument();
+  });
+
+  it("with a pending link: no choice, and a failure says which kit holds", async () => {
+    mockPendingLink = true;
+    mockLinkError = "registration_failed";
+    renderWithProviders(<CreateAccountDialog open onOpenChange={vi.fn()} />);
+
+    expect(screen.queryByRole("checkbox", { name: /secret key/i })).not.toBeInTheDocument();
+    expect(screen.getByText(/from the emergency kit you saved for it/i)).toBeInTheDocument();
+    expect(screen.getByText(/earlier recovery key still opens this vault/i)).toBeInTheDocument();
+  });
+
+  it("unanswered with a new kit: the earlier key opens only this vault, the kit's is the account's", () => {
+    mockPendingLink = true;
+    mockNewKit = true;
+    mockLinkError = "registration_unconfirmed";
+    renderWithProviders(<CreateAccountDialog open onOpenChange={vi.fn()} />);
+
+    expect(screen.getByText(/earlier recovery key opens only this vault/i)).toBeInTheDocument();
+    expect(screen.queryByText(/still opens this vault/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/account's key too/i)).not.toBeInTheDocument();
+  });
+});

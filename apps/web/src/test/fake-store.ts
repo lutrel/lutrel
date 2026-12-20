@@ -18,6 +18,8 @@ type FakeVault = {
   getRecoveryKeyMaterial: Mock;
   getRecoveryWrap: Mock;
   getPendingRecovery: Mock;
+  getPendingLink: Mock;
+  setPendingLink: Mock;
   countPendingChanges: Mock<() => Promise<number>>;
   setBiometricKeyMaterial: Mock;
   clearBiometricKeyMaterial: Mock;
@@ -31,6 +33,8 @@ function fakeVault(): FakeVault {
     getRecoveryKeyMaterial: vi.fn(async () => null),
     getRecoveryWrap: vi.fn(async () => null),
     getPendingRecovery: vi.fn(async () => null),
+    getPendingLink: vi.fn(async () => null),
+    setPendingLink: vi.fn(async () => undefined),
     countPendingChanges: vi.fn(async () => 0),
     setBiometricKeyMaterial: vi.fn(),
     clearBiometricKeyMaterial: vi.fn(),
@@ -152,7 +156,11 @@ export function createFakeStore() {
         profileId: string,
         material: AccountKeyMaterial,
         _vaults: readonly MemberVault[],
-        _options?: { profile?: LocalProfile; recoveryWrap?: RecoveryWrapSchema },
+        _options?: {
+          profile?: LocalProfile;
+          recoveryWrap?: RecoveryWrapSchema;
+          secretKey?: Uint8Array | null;
+        },
       ) => {
         if (store.profile?.profileId === profileId) store.accountKeyMaterial = material;
       },

@@ -338,4 +338,50 @@ describe("ProfileStore secret key", () => {
     await store.remove(ALICE.profileId);
     expect(kept.size).toBe(0);
   });
+
+  it("stores a linked account's proven key with its key material (ADR 0008 D4, Linking)", async () => {
+    const { vault } = await add(LOCAL);
+    const linked: LocalProfile = { ...LOCAL, mode: "linked", email: "a@b.c", userId: "u-1" };
+    const secretKey = generateSecretKey();
+
+    await store.setAccountKeyMaterial(LOCAL.profileId, material, [personal], {
+      profile: linked,
+      recoveryWrap,
+      secretKey,
+    });
+
+    expect(await vault.getSecretKey()).toEqual(secretKey);
+    expect(await vault.getProfile()).toEqual(linked);
+  });
+
+  it("puts that key in the platform's store first, never in the profile database", async () => {
+    const kept = new Map<string, Uint8Array>();
+    const order: string[] = [];
+    const secretKeys: SecretKeyStorage = {
+      load: async (profileId) => kept.get(profileId) ?? null,
+      save: async (profileId, secretKey) => {
+        order.push("key");
+        kept.set(profileId, secretKey.slice());
+      },
+      clear: async (profileId) => void kept.delete(profileId),
+    };
+    store = new ProfileStore(databases.open, { secretKeys });
+    const { vault } = await add(LOCAL);
+    const write = vault.setAccountKeyMaterial.bind(vault);
+    vi.spyOn(vault, "setAccountKeyMaterial").mockImplementation(async (...args) => {
+      order.push("material");
+      await write(...args);
+    });
+    const secretKey = generateSecretKey();
+
+    await store.setAccountKeyMaterial(LOCAL.profileId, material, [personal], {
+      profile: { ...LOCAL, mode: "linked", email: "a@b.c", userId: "u-1" },
+      recoveryWrap,
+      secretKey,
+    });
+
+    expect(order).toEqual(["key", "material"]);
+    expect(kept.get(LOCAL.profileId)).toEqual(secretKey);
+    expect(await vault.getSecretKey()).toBeNull();
+  });
 });

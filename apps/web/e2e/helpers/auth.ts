@@ -46,6 +46,8 @@ export async function registerUser(page: Page, email: string, password: string):
   await startCreateVault(page, password);
   await page.getByRole("button", { name: /yes, sync this vault/i }).click();
   await page.locator('input[name="email"]').fill(email);
+  // Its suites sign in with email and password only (ADR 0008: the key is optional).
+  await page.getByRole("checkbox", { name: /secret key/i }).uncheck();
   await page.getByRole("button", { name: /create account/i }).click();
   const recoveryKey = await saveRecoveryKey(page);
   // The account is created once the key is saved.

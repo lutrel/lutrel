@@ -1,4 +1,5 @@
 import type { SecretKey } from "@repo/crypto";
+import type { AccountKeyMaterial, MemberVault } from "@repo/schema";
 import { desc, eq } from "drizzle-orm";
 import {
   clearAutofillEntries,
@@ -216,6 +217,28 @@ export class ProfileStore {
     } finally {
       await vault.destroy();
     }
+  }
+
+  /**
+   * `Vault.setAccountKeyMaterial` on the profile, with a proven `secretKey` (ADR 0008 D4, Linking
+   * 3): in the same transaction where the profile database keeps it, else in the platform's store
+   * first, which can't join it.
+   */
+  async setAccountKeyMaterial(
+    profileId: string,
+    material: AccountKeyMaterial,
+    vaults: readonly MemberVault[] | null,
+    { secretKey, ...options }: Parameters<Vault["setAccountKeyMaterial"]>[2] = {},
+  ): Promise<void> {
+    const inProfile = !this.secretKeys;
+    if (secretKey !== undefined && !inProfile) await this.saveSecretKey(profileId, secretKey);
+    await this.withVault(profileId, (vault) =>
+      vault.setAccountKeyMaterial(
+        material,
+        vaults,
+        inProfile ? { ...options, secretKey } : options,
+      ),
+    );
   }
 
   /** The profile's stored secret key (ADR 0008 D4); the caller wipes it. */

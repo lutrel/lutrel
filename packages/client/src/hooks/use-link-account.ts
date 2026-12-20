@@ -1,20 +1,23 @@
-import { normalizeEmail, wipe } from "@repo/crypto";
-import type { AccountKeyMaterial } from "@repo/schema";
+import { generateSecretKey, genKey, normalizeEmail, type SecretKey, wipe } from "@repo/crypto";
+import type { AccountKeyMaterial, RecoveryKeySchema } from "@repo/schema";
 import { type LocalProfile, secretsStore } from "@repo/store";
 import { logError } from "@repo/util";
-import { useCallback, useContext, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { opensPasswordWrap } from "../account/change-password";
 import { HeldSession } from "../account/held-session";
 import {
   LinkAccountMismatchError,
   type LinkedAccount,
   LinkRejectedError,
+  type LocalVaultKeyring,
   localVaultKeyring,
   registerLocalVault,
 } from "../account/link-local-vault";
+import { type LinkKeys, openLinkKeys, sealLinkKeys } from "../account/pending-link";
 import { LoginThrottledError } from "../login";
 import { SessionContext } from "../providers/SessionProvider";
 import { type ActiveProfile, useStore } from "../providers/StoreProvider";
+import { wrapRecovery } from "../recover";
 import {
   RegistrationFinishFailedError,
   RegistrationStartFailedError,
@@ -61,6 +64,57 @@ export const LINK_ACCOUNT_ERROR_MESSAGES: Record<LinkAccountError, string> = {
   failed: "Creating the account failed. Try again.",
 };
 
+/** `registration_unconfirmed` while the pending link holds a new recovery key (`pendingNewKit`). */
+const REGISTRATION_UNCONFIRMED_NEW_KIT =
+  "We couldn't tell whether the account was created. Try again: if it was, that finishes connecting it. Your earlier recovery key opens only this vault; the account's is the one in the emergency kit you saved for it.";
+
+/** What a failed link says; `newKit`: the hook's `pendingNewKit`. */
+export function linkAccountErrorMessage(error: LinkAccountError, newKit: boolean): string {
+  return error === "registration_unconfirmed" && newKit
+    ? REGISTRATION_UNCONFIRMED_NEW_KIT
+    : LINK_ACCOUNT_ERROR_MESSAGES[error];
+}
+
+/** The secret key option of a link (ADR 0008 D6: preselected, one line on what it protects and costs). */
+export const LINK_SECRET_KEY_OPTION = {
+  label: "Protect the account with a secret key",
+  hint: "Even the server's data can't be used to guess your password. You'll need the key with your password to sign in on a new device.",
+};
+
+/** What the kit dialog of a link says before the account is created (ADR 0008 rule 2). */
+export const LINK_KIT_DESCRIPTION =
+  "Save these keys before the account is created. The new recovery key replaces this vault's current one once the account exists, so keep the old one until then. Neither is ever sent to the server.";
+
+/** A pending link offers no choice: it holds the keys of the kit saved before (ADR 0008 D4). */
+export const PENDING_LINK_NOTE =
+  "This account gets the secret key and recovery key from the emergency kit you saved for it.";
+
+/** A failed link after its kit was saved. */
+export const PENDING_LINK_FAILED_NOTE =
+  "Your earlier recovery key still opens this vault. The emergency kit you saved for the account holds once the account is created.";
+
+/** Linked with the keys of a new kit. */
+export const LINK_REPLACED_KIT_NOTE =
+  "Account created. Your earlier emergency kit is void: keep the new one.";
+
+/**
+ * How a link uses a secret key (ADR 0008 D4, Linking):
+ * - `"new"`: draw a key and a new recovery key; the kit with both (`kit`) is saved first
+ * - a key: saved in a kit with the vault's own recovery key already (web "Create a vault")
+ */
+export type LinkSecretKey = "new" | SecretKey;
+
+/** A link's kit to show and save before its first request; the dialog wipes `recoveryKey`. */
+export type LinkKit = { recoveryKey: Uint8Array; secretKey: SecretKey; email: string };
+
+type HeldKit = {
+  profileId: string;
+  secretKey: SecretKey;
+  recoveryKey: Uint8Array;
+  saved: boolean;
+  onSaved?: () => void;
+};
+
 /**
  * Create an online account from the unlocked local vault (ADR 0001 D9), with
  * the same password and the vault's own keys: nothing is re-encrypted and the
@@ -69,23 +123,57 @@ export const LINK_ACCOUNT_ERROR_MESSAGES: Record<LinkAccountError, string> = {
  * holds all of it), and an interrupted upload resumes with the next sync.
  */
 export function useLinkAccount() {
-  const [linkError, setLinkError] = useState<LinkAccountError>();
+  const [failure, setFailure] = useState<LinkFailure>();
   const [linking, setLinking] = useState(false);
   const { linkServer } = useContext(SessionContext);
   const store = useStore();
   const trpc = useTRPCClient();
   // An unanswered attempt may have created the account: a later failure can't deny it.
   const unanswered = useRef<string>(undefined);
+  const [kit, setKit] = useState<LinkKit | null>(null);
+  const heldKit = useRef<HeldKit>(undefined);
+  const replacedKit = useRef(false);
+  const linkReplacedKit = useCallback(() => replacedKit.current, []);
+  const pendingLink = usePendingLinkFlag(linking);
 
-  /** `invite`: needed when the server has registration disabled. Resolves whether it worked. */
-  async function linkAccount(email: string, password: string, invite?: string): Promise<boolean> {
-    setLinkError(undefined);
+  const discardKit = useCallback(() => {
+    const held = heldKit.current;
+    if (held) {
+      wipe(held.secretKey);
+      wipe(held.recoveryKey);
+    }
+    heldKit.current = undefined;
+  }, []);
+  useEffect(() => discardKit, [discardKit]);
+
+  /**
+   * `invite`: needed when the server has registration disabled. `secretKey`: see `LinkSecretKey`;
+   * a pending link of the profile wins over it. Resolves whether it worked.
+   */
+  async function linkAccount(
+    email: string,
+    password: string,
+    invite?: string,
+    secretKey?: LinkSecretKey,
+  ): Promise<boolean> {
+    // Copied before any await: the caller may wipe its buffer meanwhile (e.g. on unmount).
+    const wanted = ownKey(secretKey);
+    const attempt = { newKit: false };
+    setFailure(undefined);
+    replacedKit.current = false;
     setLinking(true);
     try {
-      const error = await link(normalizeEmail(email), password, invite || undefined);
-      setLinkError(error);
+      const error = await link(
+        normalizeEmail(email),
+        password,
+        invite || undefined,
+        wanted,
+        attempt,
+      );
+      setFailure(linkFailureOf(error, attempt.newKit));
       return error === undefined;
     } finally {
+      wipeOwnKey(wanted);
       setLinking(false);
     }
   }
@@ -94,39 +182,188 @@ export function useLinkAccount() {
     email: string,
     password: string,
     invite: string | undefined,
+    wanted: LinkSecretKey | undefined,
+    attempt: { newKit: boolean },
   ): Promise<LinkAccountError | undefined> {
     const epoch = secretsStore.lockEpoch;
+    const checked = await checkedVault(password);
+    if (typeof checked === "string") return checked;
+    const { active, material, keyring } = checked;
+
+    const keys = await linkKeys(active, epoch, email, keyring.recovery, wanted);
+    if (keys === "failed") return "failed";
+    attempt.newKit = holdsNewKit(keys, keyring.recovery);
+    try {
+      // Locked during the password check or the kit: there is no key to upload.
+      if (secretsStore.lockEpoch !== epoch) return "failed";
+      const accountKey = secretsStore.exportAccountKey();
+      try {
+        return await registerAndAdopt(
+          {
+            profileId: active.entry.profileId,
+            epoch,
+            email,
+            material,
+            creationRecovery: keyring.recovery,
+          },
+          { password, invite, accountKey },
+          { ...keyring, recovery: keys?.recovery ?? keyring.recovery },
+          keys,
+        );
+      } finally {
+        wipe(accountKey);
+      }
+    } finally {
+      if (keys) wipe(keys.secretKey);
+    }
+  }
+
+  /** The unlocked local vault with its keyring, once the password opens it (ADR 0001 D9: locally first). */
+  async function checkedVault(password: string) {
     const target = linkTarget(store.current());
     if (typeof target === "string") return target;
     const { active, material } = target;
-
-    // ADR 0001 D9: the password is verified locally first.
-    if (!(await opensPasswordWrap(password, material))) return "wrong_password";
+    if (!(await opensPasswordWrap(password, material))) return "wrong_password" as const;
     const keyring = await readKeyring(active, material);
-    if (!keyring) return "failed";
+    return keyring ? { active, material, keyring } : ("failed" as const);
+  }
 
-    // Locked during the password check: there is no key to upload.
+  /**
+   * The keys the link registers: the pending link's, else the `wanted` ones, written as a pending
+   * link first; `null` without a key. The caller wipes `secretKey`.
+   */
+  async function linkKeys(
+    active: ActiveProfile,
+    epoch: number,
+    email: string,
+    creationRecovery: RecoveryKeySchema,
+    wanted: LinkSecretKey | undefined,
+  ): Promise<LinkKeys | null | "failed"> {
+    const pending = await readPendingLink(active, epoch);
+    if (pending !== null || wanted === undefined) return pending;
+    // ADR 0008 rule 2: the kit with both new keys is saved before the first request.
+    const source = wanted === "new" ? await savedKit(active, email) : wanted;
     if (secretsStore.lockEpoch !== epoch) return "failed";
     const accountKey = secretsStore.exportAccountKey();
+    try {
+      return await writePendingLink(active, accountKey, creationRecovery, source);
+    } finally {
+      wipe(accountKey);
+    }
+  }
+
+  async function registerAndAdopt(
+    target: AdoptTarget,
+    { password, invite, accountKey }: { password: string; invite?: string; accountKey: Uint8Array },
+    keyring: LocalVaultKeyring,
+    keys: LinkKeys | null,
+  ): Promise<LinkAccountError | undefined> {
+    const { email } = target;
     let linked: LinkedAccount;
     try {
-      linked = await registerLocalVault(trpc, email, password, keyring, accountKey, invite);
+      linked = await registerLocalVault(
+        trpc,
+        email,
+        password,
+        keyring,
+        accountKey,
+        invite,
+        keys?.secretKey,
+      );
     } catch (e) {
       if (e instanceof LinkAccountMismatchError) await endForeignSession(e.session);
       return attemptFailure(email, e);
-    } finally {
-      wipe(accountKey);
     }
 
     const session = HeldSession.of(linked.session);
     try {
-      return await adoptAccount(
-        { profileId: active.entry.profileId, epoch, email, material },
-        linked.info,
-        session,
-      );
+      const error = await adoptAccount(target, linked.info, session, keys?.secretKey);
+      if (!error && keys)
+        replacedKit.current = !sameRecovery(keys.recovery, target.creationRecovery);
+      return error;
     } finally {
       session.release();
+    }
+  }
+
+  /** The profile's pending link, opened; `null` without one. */
+  async function readPendingLink(
+    active: ActiveProfile,
+    epoch: number,
+  ): Promise<LinkKeys | null | "failed"> {
+    try {
+      const sealed = await active.vault.getPendingLink();
+      if (!sealed) return null;
+      if (secretsStore.lockEpoch !== epoch) return "failed";
+      const accountKey = secretsStore.exportAccountKey();
+      try {
+        return openLinkKeys(accountKey, sealed);
+      } finally {
+        wipe(accountKey);
+      }
+    } catch (e) {
+      logError("Reading the pending link failed", e);
+      return "failed";
+    }
+  }
+
+  /** Shows a kit with a new secret key and recovery key, and resolves them once it is saved. */
+  async function savedKit(active: ActiveProfile, email: string): Promise<HeldKit> {
+    const { profileId } = active.entry;
+    const held = heldKit.current;
+    // Saved for this vault already: a retry whose pending link wasn't written keeps that kit.
+    if (held?.saved && held.profileId === profileId) return held;
+    discardKit();
+    const next: HeldKit = {
+      profileId,
+      secretKey: generateSecretKey(),
+      recoveryKey: genKey(),
+      saved: false,
+    };
+    heldKit.current = next;
+    await new Promise<void>((resolve) => {
+      next.onSaved = resolve;
+      setKit({ recoveryKey: next.recoveryKey.slice(), secretKey: next.secretKey, email });
+    });
+    return next;
+  }
+
+  /** The user saved the kit (`kit`): the link goes on. */
+  const onKitSaved = useCallback(() => {
+    setKit(null);
+    const held = heldKit.current;
+    if (!held) return;
+    held.saved = true;
+    held.onSaved?.();
+  }, []);
+
+  /** Writes the link's keys (ADR 0008 D4, Linking 1) and resolves them, a copy the caller wipes. */
+  async function writePendingLink(
+    active: ActiveProfile,
+    accountKey: Uint8Array,
+    creationRecovery: RecoveryKeySchema,
+    source: HeldKit | SecretKey,
+  ): Promise<LinkKeys | "failed"> {
+    const drawn = ArrayBuffer.isView(source) ? undefined : (source as HeldKit);
+    try {
+      const keys: LinkKeys = drawn
+        ? {
+            secretKey: drawn.secretKey.slice(),
+            recovery: await wrapRecovery(accountKey, drawn.recoveryKey),
+          }
+        : { secretKey: (source as SecretKey).slice(), recovery: creationRecovery };
+      try {
+        await active.vault.setPendingLink(sealLinkKeys(accountKey, keys));
+      } catch (e) {
+        wipe(keys.secretKey);
+        throw e;
+      }
+      // The pending link holds them from here on.
+      if (drawn) discardKit();
+      return keys;
+    } catch (e) {
+      logError("Writing the pending link failed", e);
+      return "failed";
     }
   }
 
@@ -148,16 +385,15 @@ export function useLinkAccount() {
     }
   }
 
-  /** Makes the profile the new account's, unless the vault was locked or switched meanwhile. */
+  /**
+   * Makes the profile the new account's, unless the vault was locked or switched meanwhile. The
+   * checked login proved `secretKey`: it is stored with the account (ADR 0008 D4 rule 1, Linking 3).
+   */
   async function adoptAccount(
-    {
-      profileId,
-      epoch,
-      email,
-      material,
-    }: { profileId: string; epoch: number; email: string; material: AccountKeyMaterial },
+    { profileId, epoch, email, material }: AdoptTarget,
     info: LinkedAccount["info"],
     session: HeldSession,
+    secretKey: SecretKey | undefined,
   ): Promise<LinkAccountError | undefined> {
     // Locked or switched meanwhile: the account exists, linking again finishes it.
     if (secretsStore.lockEpoch !== epoch || store.current()?.entry.profileId !== profileId)
@@ -175,7 +411,7 @@ export function useLinkAccount() {
         profileId,
         { ...material, userKeyPair: info.userKeyPair },
         info.vaultKeys,
-        { profile, recoveryWrap: info.recoveryKeys },
+        { profile, recoveryWrap: info.recoveryKeys, secretKey },
       );
     } catch (e) {
       logError("Linking the local vault failed", e);
@@ -216,9 +452,78 @@ export function useLinkAccount() {
   }
 
   /** Hide a previous attempt's error, e.g. when the form opens again. */
-  const clearLinkError = useCallback(() => setLinkError(undefined), []);
+  const clearLinkError = useCallback(() => setFailure(undefined), []);
 
-  return { linkAccount, linkError, clearLinkError, linking };
+  return {
+    linkAccount,
+    linkError: failure?.error,
+    clearLinkError,
+    linking,
+    /** A kit to show and save (`onKitSaved`) before the link goes on. */
+    kit,
+    onKitSaved,
+    /** The profile has a pending link: the next link uses its keys, so it offers no choice. */
+    pendingLink,
+    /** The last attempt's pending link holds a new recovery key: the earlier one opens only this vault. */
+    pendingNewKit: failure?.newKit === true,
+    /** Whether the last link went through with a new recovery key: the earlier kit is void. */
+    replacedKit: linkReplacedKit,
+  };
+}
+
+type AdoptTarget = {
+  profileId: string;
+  epoch: number;
+  email: string;
+  material: AccountKeyMaterial;
+  creationRecovery: RecoveryKeySchema;
+};
+
+function sameRecovery(a: RecoveryKeySchema, b: RecoveryKeySchema): boolean {
+  return a.recoveryVerifier === b.recoveryVerifier;
+}
+
+/** `newKit`: the attempt's pending link holds a new recovery key. */
+type LinkFailure = { error: LinkAccountError; newKit: boolean };
+
+function linkFailureOf(
+  error: LinkAccountError | undefined,
+  newKit: boolean,
+): LinkFailure | undefined {
+  return error && { error, newKit };
+}
+
+function holdsNewKit(keys: LinkKeys | null, creationRecovery: RecoveryKeySchema): boolean {
+  return keys !== null && !sameRecovery(keys.recovery, creationRecovery);
+}
+
+function ownKey(key: LinkSecretKey | undefined): LinkSecretKey | undefined {
+  return ArrayBuffer.isView(key) ? key.slice() : key;
+}
+
+function wipeOwnKey(key: LinkSecretKey | undefined) {
+  if (ArrayBuffer.isView(key)) wipe(key);
+}
+
+/** Whether the active local profile holds a pending link; read again after each attempt. */
+function usePendingLinkFlag(linking: boolean): boolean {
+  const store = useStore();
+  const active = store.active;
+  const vault = active?.profile?.mode === "local" ? active.vault : null;
+  const material = active?.accountKeyMaterial;
+  const [pending, setPending] = useState(false);
+  useEffect(() => {
+    if (!vault || linking) return;
+    let live = true;
+    void vault.getPendingLink().then(
+      (sealed) => live && setPending(sealed !== null),
+      (e: unknown) => logError("Reading the pending link failed", e),
+    );
+    return () => {
+      live = false;
+    };
+  }, [vault, material, linking]);
+  return vault ? pending : false;
 }
 
 /** The unlocked local profile to link, with its key material. */

@@ -113,12 +113,18 @@ type StoreContextValue = {
     accountKey: Uint8Array,
   ) => Promise<ActiveProfile>;
   /** Named, so a background write (a rekey) lands where it was made for even after a switch.
-   * Atomic; `vaults` null keeps the stored list, a login's `recoveryWrap` ends pending recovery. */
+   * Atomic; `vaults` null keeps the stored list, a login's `recoveryWrap` ends pending recovery
+   * and a pending link. `secretKey` (a proven one, ADR 0008 D4 rule 1) goes in the same transaction
+   * where the profile database keeps it, else into the platform's store first. */
   saveAccount: (
     profileId: string,
     material: AccountKeyMaterial,
     vaults: readonly MemberVault[] | null,
-    options?: { profile?: LocalProfile; recoveryWrap?: RecoveryWrapSchema },
+    options?: {
+      profile?: LocalProfile;
+      recoveryWrap?: RecoveryWrapSchema;
+      secretKey?: SecretKey | null;
+    },
   ) => Promise<void>;
   /** Both account key wraps of a `local` profile, atomically (local recovery, ADR 0001 D10). */
   saveLocalKeyMaterial: (
@@ -697,13 +703,20 @@ export function StoreProvider({
     {
       profile: nextProfile,
       recoveryWrap,
-    }: { profile?: LocalProfile; recoveryWrap?: RecoveryWrapSchema } = {},
+      secretKey,
+    }: {
+      profile?: LocalProfile;
+      recoveryWrap?: RecoveryWrapSchema;
+      secretKey?: SecretKey | null;
+    } = {},
   ) {
     if (nextProfile && nextProfile.profileId !== profileId)
       throw new Error("A profile can't take another profile's row");
-    await profiles.withVault(profileId, (vault) =>
-      vault.setAccountKeyMaterial(material, vaults, { profile: nextProfile, recoveryWrap }),
-    );
+    await profiles.setAccountKeyMaterial(profileId, material, vaults, {
+      profile: nextProfile,
+      recoveryWrap,
+      secretKey,
+    });
     if (nextProfile) {
       await profiles.update(nextProfile);
       await refreshEntries();

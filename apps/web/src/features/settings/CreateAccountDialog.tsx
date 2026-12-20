@@ -1,6 +1,13 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { LINK_ACCOUNT_ERROR_MESSAGES, useAppConfig, useLinkAccount } from "@repo/client";
-import { useForm } from "@repo/ui";
+import {
+  LINK_REPLACED_KIT_NOTE,
+  type LinkAccountError,
+  linkAccountErrorMessage,
+  PENDING_LINK_FAILED_NOTE,
+  useAppConfig,
+  useLinkAccount,
+} from "@repo/client";
+import { Controller, toast, useForm } from "@repo/ui";
 import { Button } from "@repo/ui/components/Button";
 import {
   Dialog,
@@ -19,19 +26,23 @@ import { FormLock } from "@repo/ui/components/form/FormLock";
 import { Spinner } from "@repo/ui/components/Spinner";
 import { CloudUploadIcon, LockIcon, MailIcon, TicketIcon } from "lucide-react";
 import { type ReactElement, useState } from "react";
+import type { Control } from "react-hook-form";
 import z from "zod";
+import { LinkKitDialog, SecretKeyOption } from "@/features/auth";
 
 const schema = z.object({
   email: z.email(),
   password: z.string().min(1),
   invite: z.string().max(128),
+  secretKey: z.boolean(),
 });
 
 type FormValues = z.infer<typeof schema>;
 
 /**
  * Create an online account from this local vault (ADR 0001 D9): same master
- * password, same recovery key. The vault then syncs with the account.
+ * password; same recovery key, or with a secret key a new kit holding both
+ * (ADR 0008 D4, Linking). The vault then syncs with the account.
  */
 export default function CreateAccountDialog({
   children,
@@ -43,18 +54,18 @@ export default function CreateAccountDialog({
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
   const open = controlledOpen ?? uncontrolledOpen;
   const setOpen = onOpenChange ?? setUncontrolledOpen;
-  const { registrationEnabled } = useAppConfig();
-  const { linkAccount, linkError, clearLinkError, linking } = useLinkAccount();
+  const link = useLinkAccount();
+  const { linking } = link;
   const { handleSubmit, control, reset } = useForm<FormValues>({
     resolver: zodResolver(schema),
-    defaultValues: { email: "", password: "", invite: "" },
+    defaultValues: { email: "", password: "", invite: "", secretKey: true },
   });
 
-  const onSubmit = async ({ email, password, invite }: FormValues) => {
-    if (await linkAccount(email, password, invite)) {
-      reset();
-      setOpen(false);
-    }
+  const onSubmit = async ({ email, password, invite, secretKey }: FormValues) => {
+    if (!(await link.linkAccount(email, password, invite, secretKey ? "new" : undefined))) return;
+    reset();
+    setOpen(false);
+    if (link.replacedKit()) toast.success(LINK_REPLACED_KIT_NOTE);
   };
 
   return (
@@ -62,7 +73,7 @@ export default function CreateAccountDialog({
       open={open}
       onOpenChange={(next) => {
         if (linking) return;
-        if (next) clearLinkError();
+        if (next) link.clearLinkError();
         setOpen(next);
       }}
     >
@@ -79,35 +90,12 @@ export default function CreateAccountDialog({
               </DialogDescription>
             </DialogHeader>
 
-            <FieldGroup className="my-4 gap-4">
-              <ControlledInput
-                control={control}
-                name="email"
-                label="Email"
-                type="email"
-                autoComplete="username"
-                leadingIcon={<MailIcon />}
-              />
-              <ControlledPasswordInput
-                control={control}
-                name="password"
-                label="Password"
-                autoComplete="current-password"
-                leadingIcon={<LockIcon />}
-              />
-              {!registrationEnabled && (
-                <ControlledInput
-                  control={control}
-                  name="invite"
-                  label="Invite code"
-                  autoComplete="off"
-                  leadingIcon={<TicketIcon />}
-                />
-              )}
-              {linkError && (
-                <FieldError variant="box">{LINK_ACCOUNT_ERROR_MESSAGES[linkError]}</FieldError>
-              )}
-            </FieldGroup>
+            <LinkFields
+              control={control}
+              pendingLink={link.pendingLink}
+              newKit={link.pendingNewKit}
+              linkError={link.linkError}
+            />
 
             <DialogFooter>
               <DialogClose
@@ -125,6 +113,71 @@ export default function CreateAccountDialog({
           </FormLock>
         </form>
       </DialogContent>
+      <LinkKitDialog kit={link.kit} onDone={link.onKitSaved} />
     </Dialog>
   );
+}
+
+function LinkFields({
+  control,
+  pendingLink,
+  newKit,
+  linkError,
+}: {
+  control: Control<FormValues>;
+  pendingLink: boolean;
+  newKit: boolean;
+  linkError?: LinkAccountError;
+}) {
+  const { registrationEnabled } = useAppConfig();
+  return (
+    <FieldGroup className="my-4 gap-4">
+      <ControlledInput
+        control={control}
+        name="email"
+        label="Email"
+        type="email"
+        autoComplete="username"
+        leadingIcon={<MailIcon />}
+      />
+      <ControlledPasswordInput
+        control={control}
+        name="password"
+        label="Password"
+        autoComplete="current-password"
+        leadingIcon={<LockIcon />}
+      />
+      {!registrationEnabled && (
+        <ControlledInput
+          control={control}
+          name="invite"
+          label="Invite code"
+          autoComplete="off"
+          leadingIcon={<TicketIcon />}
+        />
+      )}
+      <Controller
+        control={control}
+        name="secretKey"
+        render={({ field }) => (
+          <SecretKeyOption
+            checked={field.value}
+            onCheckedChange={field.onChange}
+            pendingLink={pendingLink}
+          />
+        )}
+      />
+      {linkError && (
+        <FieldError variant="box">
+          {linkAccountErrorMessage(linkError, newKit)}
+          {pendingLink && !saysWhichKitHolds(linkError, newKit) && ` ${PENDING_LINK_FAILED_NOTE}`}
+        </FieldError>
+      )}
+    </FieldGroup>
+  );
+}
+
+/** A wrong password says nothing about the kits; an unanswered one with a new kit says it itself. */
+function saysWhichKitHolds(error: LinkAccountError, newKit: boolean): boolean {
+  return error === "wrong_password" || (error === "registration_unconfirmed" && newKit);
 }

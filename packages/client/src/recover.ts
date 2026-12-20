@@ -266,7 +266,7 @@ export async function recoverLinkedVault(
 }
 
 /** The recovery wrap and verifier for a key the user holds; works on a copy, then wipes it. */
-async function wrapRecovery(accountKey: Uint8Array, newRecoveryKey: Uint8Array) {
+export async function wrapRecovery(accountKey: Uint8Array, newRecoveryKey: Uint8Array) {
   const { recoveryKey, ...recovery } = await generateRecoveryKeys(
     accountKey,
     newRecoveryKey.slice(),

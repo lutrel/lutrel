@@ -1303,3 +1303,77 @@ describe("breach check", () => {
     expect(await vault.getBreachChecks()).toEqual([]);
   });
 });
+
+describe("pending link (ADR 0008 D4, Linking)", () => {
+  const local = { profileId: "p-local", mode: "local", email: null, userId: null } as const;
+  const recovery: RecoveryKeySchema = {
+    ...recoveryWrap,
+    recoveryVerifier: toBase64(new Uint8Array(32).fill(7)),
+  };
+  const sealed = {
+    ciphertext: toBase64(new Uint8Array(80).fill(2)),
+    nonce: toBase64(new Uint8Array(24).fill(3)),
+  };
+  const linked: LocalProfile = { ...local, mode: "linked", email: "a@b.c", userId: "u-1" };
+  const serverWrap = { ...recoveryWrap, recoveryKekSalt: toBase64(new Uint8Array(32).fill(9)) };
+  const secretKey = new TextEncoder().encode("L1ABCDEFGHJKMNPQRSTVWXYZ0123");
+
+  it("is written next to the creation's recovery wrap, which stays", async () => {
+    await vault.createLocalVault(accountKey, recovery, [personal], local);
+
+    await vault.setPendingLink(sealed);
+
+    expect(await vault.getPendingLink()).toEqual(sealed);
+    expect(await vault.getRecoveryKeyMaterial()).toEqual(recovery);
+  });
+
+  it("is never written for a linked profile", async () => {
+    await vault.setAccountKeyMaterial(accountKey, [personal], { profile: linked, recoveryWrap });
+
+    await expect(vault.setPendingLink(sealed)).rejects.toThrow(/Not a local vault/);
+    expect(await vault.getPendingLink()).toBeNull();
+  });
+
+  it("is dropped by a local recovery", async () => {
+    await vault.createLocalVault(accountKey, recovery, [personal], local);
+    await vault.setPendingLink(sealed);
+    const nextRecovery = { ...recovery, recoveryVerifier: toBase64(new Uint8Array(32).fill(1)) };
+
+    await vault.setLocalKeyMaterial(accountKey, nextRecovery);
+
+    expect(await vault.getPendingLink()).toBeNull();
+    expect(await vault.getRecoveryKeyMaterial()).toEqual(nextRecovery);
+  });
+
+  it("goes with the link's login, which stores the key and the server's wrap in one transaction", async () => {
+    await vault.createLocalVault(accountKey, recovery, [personal], local);
+    await vault.setPendingLink(sealed);
+
+    await vault.setAccountKeyMaterial(accountKey, [personal], {
+      profile: linked,
+      recoveryWrap: serverWrap,
+      secretKey,
+    });
+
+    expect(await vault.getPendingLink()).toBeNull();
+    expect(await vault.getSecretKey()).toEqual(secretKey);
+    expect(await vault.getRecoveryWrap()).toEqual(serverWrap);
+  });
+
+  it("stays, with nothing else written, when that transaction fails", async () => {
+    await vault.createLocalVault(accountKey, recovery, [personal], local);
+    await vault.setPendingLink(sealed);
+
+    await expect(
+      vault.setAccountKeyMaterial(accountKey, [personal], {
+        profile: linked,
+        recoveryWrap: { ...serverWrap, recoveryKekSalt: "not base64" },
+        secretKey,
+      }),
+    ).rejects.toThrow();
+
+    expect(await vault.getPendingLink()).toEqual(sealed);
+    expect(await vault.getSecretKey()).toBeNull();
+    expect(await vault.getRecoveryKeyMaterial()).toEqual(recovery);
+  });
+});

@@ -76,3 +76,20 @@ device, ADR 0007) and logs in; the account must hold the vault's public key and 
 which already holds every local version, so the upload resumes by itself. Repeating a half-done link is safe.
 Web "Create a vault" with an account shows the new vault's recovery key **before** it links (`useCreateVault`,
 ADR 0008 rule 2), so a lost reply can't leave an account whose key was never seen. A failed link says what the key opens.
+
+**With a secret key** (ADR 0008 D4 Linking, D6): the link step offers one, preselected (`SecretKeyOption`, web
+`CreateAccountDialog` and "Create a vault"'s email step; one click skips it). `linkAccount(…, "new")` checks the
+password, then draws the key and a **new recovery key** and shows their kit (`kit` / `onKitSaved`) before anything
+else. "Create a vault" puts the key in the vault's own kit instead (`linkAccount(…, key)`, the creation's recovery
+key, never shown before). Then one transaction writes the **pending link** (`Vault.setPendingLink`, local profiles only:
+the key and the account's recovery wrap + verifier, sealed under the account key, AAD `lutrel/pending-link/v1`,
+`account/pending-link.ts`) next to the creation's recovery wrap, which stays. The registration uploads the pending
+link's recovery wrap and derives with its key, and so does the login. Only after the login is checked does `saveAccount`
+take the key (`secretKey` option: in the same transaction on web and the extension, the platform's store first on
+desktop and mobile), replace the recovery wrap with the server's and drop the pending link. While a pending link
+exists, the link step offers no choice and uses it (`pendingLink`), so a retry after a refusal or an unanswered
+registration never draws other keys. Refused, the creation's recovery wrap still opens with the earlier key
+(`PENDING_LINK_FAILED_NOTE`; while it holds a new recovery key, `pendingNewKit`, a failure says the earlier key opens
+only this vault, `linkAccountErrorMessage`); linked with a new recovery key, the dialog and "Create a vault" say the
+earlier kit is void (`replacedKit`). A local recovery (`setLocalKeyMaterial`) drops the pending link in its transaction. Linking without
+a key writes no pending link. Mobile `CreateAccountSheet` links without a key for now.

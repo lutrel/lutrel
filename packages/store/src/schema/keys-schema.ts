@@ -13,7 +13,9 @@ import {
   type RecoveryWrapSchema,
   recoveryKeySchema,
   recoveryWrapSchema,
+  type SealedPendingLink,
   type SealedPendingRecovery,
+  sealedPendingLinkSchema,
   sealedPendingRecoverySchema,
   type UserPublicKey,
   userKeyPairSchema,
@@ -118,31 +120,51 @@ export async function getRecoveryWrap(db: LocalDb): Promise<RecoveryWrapSchema |
   return parsed.success ? parsed.data : null;
 }
 
+/** One entry holding a seal under the account key; a corrupt one reads as none. */
+function sealedEntry<T extends SealedPendingRecovery>(
+  key: string,
+  schema: typeof sealedPendingRecoverySchema,
+) {
+  return {
+    set: async (sealed: T, db: LocalDb) => {
+      await upsertEntries([[key, JSON.stringify(sealed)]], db);
+    },
+    get: async (db: LocalDb): Promise<T | null> => {
+      const value = (await getEntries([key], db))[key];
+      if (value === undefined) return null;
+      try {
+        const parsed = schema.safeParse(JSON.parse(value));
+        return parsed.success ? (parsed.data as T) : null;
+      } catch {
+        return null;
+      }
+    },
+    clear: async (db: LocalDb): Promise<void> => {
+      await db.delete(keyMaterial).where(eq(keyMaterial.key, key));
+    },
+  };
+}
+
 /**
  * PENDING RECOVERY: a linked profile's password reset done offline, waiting
  * for the server (encrypted under the account key).
  */
+const pendingRecovery = sealedEntry<SealedPendingRecovery>(
+  "pendingRecovery",
+  sealedPendingRecoverySchema,
+);
+export const setPendingRecovery = pendingRecovery.set;
+export const getPendingRecovery = pendingRecovery.get;
+export const clearPendingRecovery = pendingRecovery.clear;
 
-const PENDING_RECOVERY_KEY = "pendingRecovery";
-
-export async function setPendingRecovery(sealed: SealedPendingRecovery, db: LocalDb) {
-  await upsertEntries([[PENDING_RECOVERY_KEY, JSON.stringify(sealed)]], db);
-}
-
-export async function getPendingRecovery(db: LocalDb): Promise<SealedPendingRecovery | null> {
-  const value = (await getEntries([PENDING_RECOVERY_KEY], db))[PENDING_RECOVERY_KEY];
-  if (value === undefined) return null;
-  try {
-    const parsed = sealedPendingRecoverySchema.safeParse(JSON.parse(value));
-    return parsed.success ? parsed.data : null;
-  } catch {
-    return null;
-  }
-}
-
-export async function clearPendingRecovery(db: LocalDb): Promise<void> {
-  await db.delete(keyMaterial).where(eq(keyMaterial.key, PENDING_RECOVERY_KEY));
-}
+/**
+ * PENDING LINK: a local profile's link with a secret key, from before its registration until a
+ * checked login (ADR 0008 D4, Linking; encrypted under the account key).
+ */
+const pendingLink = sealedEntry<SealedPendingLink>("pendingLink", sealedPendingLinkSchema);
+export const setPendingLink = pendingLink.set;
+export const getPendingLink = pendingLink.get;
+export const clearPendingLink = pendingLink.clear;
 
 /**
  * SECRET KEY: the account's secret key on web and the extension (ADR 0008 D4), the ASCII of its

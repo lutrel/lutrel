@@ -1,4 +1,9 @@
-import { SessionContext, useLinkAccount } from "@repo/client";
+import {
+  LINK_ACCOUNT_ERROR_MESSAGES,
+  linkAccountErrorMessage,
+  SessionContext,
+  useLinkAccount,
+} from "@repo/client";
 import {
   generateLocalVault,
   type NewLocalVault,
@@ -11,9 +16,14 @@ import {
   RegistrationFinishFailedError,
   RegistrationUnconfirmedError,
 } from "@repo/client/src/register";
-import { getPasswordKekParams, setPasswordKekParams } from "@repo/crypto";
+import {
+  getPasswordKekParams,
+  openPendingLink,
+  setPasswordKekParams,
+  unwrapAccountKeyWithRecoveryKey,
+} from "@repo/crypto";
 import { secretsStore } from "@repo/store";
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ContextType, ReactNode } from "react";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createFakeStore, profileEntry } from "@/test/fake-store";
@@ -283,5 +293,201 @@ describe("useLinkAccount", () => {
     expect(result.current.linkError).toBe("demo");
     expect(registerLocalVault).not.toHaveBeenCalled();
     expect(store.saveAccount).not.toHaveBeenCalled();
+  });
+});
+
+describe("useLinkAccount with a secret key (ADR 0008 D4, Linking)", () => {
+  // Copies at call time: the hook wipes its keys once the attempt is over.
+  let usedKeys: (Uint8Array | undefined)[];
+  let storedKeys: unknown[];
+  beforeEach(() => {
+    usedKeys = [];
+    storedKeys = [];
+    store.saveAccount.mockImplementation(async (...args) => {
+      storedKeys.push(args[3]?.secretKey?.slice());
+    });
+    const registered = registerLocalVault.getMockImplementation()!;
+    registerLocalVault.mockImplementation(async (...args: unknown[]) => {
+      usedKeys.push((args[6] as Uint8Array | undefined)?.slice());
+      return await registered(...args);
+    });
+    store.vault.setPendingLink.mockImplementation(async (sealed: unknown) => {
+      store.vault.getPendingLink.mockResolvedValue(sealed);
+    });
+  });
+  /** Starts a link with a new key and resolves its kit, before anything was sent. */
+  async function startWithKit(result: ReturnType<typeof renderLink>["result"]) {
+    let done!: Promise<boolean>;
+    act(() => {
+      done = result.current.linkAccount("alice@example.com", PASSWORD, "", "new");
+    });
+    await waitFor(() => expect(result.current.kit).not.toBeNull());
+    return { kit: result.current.kit!, done };
+  }
+
+  it("saves the kit with both new keys before the first request, then registers with them", async () => {
+    const { result } = renderLink();
+    const { kit, done } = await startWithKit(result);
+    const secretKey = kit.secretKey.slice();
+    expect(kit.email).toBe("alice@example.com");
+    expect(registerLocalVault).not.toHaveBeenCalled();
+    expect(store.vault.setPendingLink).not.toHaveBeenCalled();
+
+    await act(async () => {
+      result.current.onKitSaved();
+      expect(await done).toBe(true);
+    });
+
+    const [, , , keyring] = registerLocalVault.mock.calls[0]!;
+    expect(usedKeys[0]).toEqual(secretKey);
+    // A new recovery key: the kit's, not the creation's.
+    expect(keyring.recovery.recoveryVerifier).not.toBe(local.recovery.recoveryVerifier);
+    expect(await unwrapAccountKeyWithRecoveryKey(kit.recoveryKey, keyring.recovery)).toEqual(
+      local.accountKey,
+    );
+    // The pending link is written before the registration.
+    expect(store.vault.setPendingLink.mock.invocationCallOrder[0]).toBeLessThan(
+      registerLocalVault.mock.invocationCallOrder[0]!,
+    );
+    // Only the checked login stores the key, with the server's recovery wrap.
+    expect(store.saveAccount).toHaveBeenCalledWith(
+      local.profile.profileId,
+      expect.anything(),
+      local.vaults,
+      expect.objectContaining({ recoveryWrap: loginRecoveryWrap(local.recovery) }),
+    );
+    expect(storedKeys).toEqual([secretKey]);
+    expect(store.saveSecretKey).not.toHaveBeenCalled();
+    expect(result.current.replacedKit()).toBe(true);
+  });
+
+  it("seals the key and the new recovery wrap in the pending link, under the account key", async () => {
+    const { result } = renderLink();
+    const { kit, done } = await startWithKit(result);
+    const secretKey = kit.secretKey.slice();
+    await act(async () => {
+      result.current.onKitSaved();
+      await done;
+    });
+
+    const [sealed] = store.vault.setPendingLink.mock.calls[0]!;
+    const opened = JSON.parse(new TextDecoder().decode(openPendingLink(local.accountKey, sealed)));
+    const [, , , keyring] = registerLocalVault.mock.calls[0]!;
+    expect(opened.recovery).toEqual(keyring.recovery);
+    expect(
+      new TextDecoder().decode(Uint8Array.from(atob(opened.secretKey), (c) => c.charCodeAt(0))),
+    ).toBe(new TextDecoder().decode(secretKey));
+  });
+
+  it("reuses the pending link after a refused registration: no new kit, the same keys", async () => {
+    registerLocalVault.mockRejectedValueOnce(new RegistrationFinishFailedError());
+    const { result } = renderLink();
+    const { kit, done } = await startWithKit(result);
+    const secretKey = kit.secretKey.slice();
+    await act(async () => {
+      result.current.onKitSaved();
+      expect(await done).toBe(false);
+    });
+    expect(result.current.linkError).toBe("registration_failed");
+    // Refused: nothing replaced the creation's recovery wrap, so the earlier kit still holds.
+    expect(store.saveAccount).not.toHaveBeenCalled();
+    expect(store.saveLocalKeyMaterial).not.toHaveBeenCalled();
+
+    await waitFor(() => expect(result.current.pendingLink).toBe(true));
+
+    await act(async () => {
+      // Without asking for a key: the pending link decides.
+      expect(await result.current.linkAccount("alice@example.com", PASSWORD)).toBe(true);
+    });
+
+    expect(result.current.kit).toBeNull();
+    expect(store.vault.setPendingLink).toHaveBeenCalledTimes(1);
+    const [first, second] = registerLocalVault.mock.calls;
+    expect(second![3].recovery).toEqual(first![3].recovery);
+    // The refused attempt isn't recorded (`mockRejectedValueOnce`): this is the retry's.
+    expect(usedKeys).toEqual([secretKey]);
+    expect(storedKeys).toEqual([secretKey]);
+  });
+
+  it("links with a key from a kit saved with the vault's own recovery key", async () => {
+    const secretKey = new TextEncoder().encode("L1ABCDEFGHJKMNPQRSTVWXYZ0123");
+    const { result } = renderLink();
+
+    await act(async () => {
+      expect(await result.current.linkAccount("alice@example.com", PASSWORD, "", secretKey)).toBe(
+        true,
+      );
+    });
+
+    expect(result.current.kit).toBeNull();
+    const [, , , keyring] = registerLocalVault.mock.calls[0]!;
+    expect(keyring.recovery).toEqual(local.recovery);
+    expect(usedKeys[0]).toEqual(secretKey);
+    expect(secretKey.some((b) => b !== 0)).toBe(true);
+    expect(store.vault.setPendingLink).toHaveBeenCalledOnce();
+    expect(result.current.replacedKit()).toBe(false);
+    expect(result.current.pendingNewKit).toBe(false);
+  });
+
+  it("uses its own copy of a passed key: the caller wiping it right after the call changes nothing", async () => {
+    const secretKey = new TextEncoder().encode("L1ABCDEFGHJKMNPQRSTVWXYZ0123");
+    const expected = secretKey.slice();
+    const { result } = renderLink();
+
+    await act(async () => {
+      const done = result.current.linkAccount("alice@example.com", PASSWORD, "", secretKey);
+      secretKey.fill(0);
+      expect(await done).toBe(true);
+    });
+
+    expect(usedKeys).toEqual([expected]);
+    expect(storedKeys).toEqual([expected]);
+    const [sealed] = store.vault.setPendingLink.mock.calls[0]!;
+    const opened = JSON.parse(new TextDecoder().decode(openPendingLink(local.accountKey, sealed)));
+    expect(atob(opened.secretKey)).toBe(new TextDecoder().decode(expected));
+  });
+
+  it("an unanswered registration with a new kit: says the earlier key opens only this vault", async () => {
+    registerLocalVault.mockRejectedValueOnce(new RegistrationUnconfirmedError());
+    const { result } = renderLink();
+    const { done } = await startWithKit(result);
+    await act(async () => {
+      result.current.onKitSaved();
+      expect(await done).toBe(false);
+    });
+
+    expect(result.current.linkError).toBe("registration_unconfirmed");
+    expect(result.current.pendingNewKit).toBe(true);
+    expect(linkAccountErrorMessage("registration_unconfirmed", true)).toMatch(
+      /earlier recovery key opens only this vault/i,
+    );
+    expect(linkAccountErrorMessage("registration_unconfirmed", false)).toBe(
+      LINK_ACCOUNT_ERROR_MESSAGES.registration_unconfirmed,
+    );
+  });
+
+  it("writes no pending link and no kit without a key", async () => {
+    const { result } = renderLink();
+
+    await act(async () => {
+      expect(await result.current.linkAccount("alice@example.com", PASSWORD)).toBe(true);
+    });
+
+    expect(store.vault.setPendingLink).not.toHaveBeenCalled();
+    expect(usedKeys).toEqual([undefined]);
+    expect(store.saveAccount.mock.calls[0]![3]).toMatchObject({ secretKey: undefined });
+  });
+
+  it("checks the password before showing a kit", async () => {
+    const { result } = renderLink();
+
+    await act(async () => {
+      expect(
+        await result.current.linkAccount("alice@example.com", "wrong password", "", "new"),
+      ).toBe(false);
+    });
+
+    expect(result.current.linkError).toBe("wrong_password");
+    expect(result.current.kit).toBeNull();
   });
 });

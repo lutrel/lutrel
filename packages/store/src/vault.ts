@@ -8,6 +8,7 @@ import {
   type MemberVault,
   type RecoveryKeySchema,
   type RecoveryWrapSchema,
+  type SealedPendingLink,
   type SealedPendingRecovery,
   type UserPublicKey,
 } from "@repo/schema";
@@ -32,10 +33,12 @@ import {
 import {
   clearBiometricKey,
   clearKeysTable,
+  clearPendingLink,
   clearPendingRecovery,
   getAccountKey,
   getBiometricKey,
   getPeerKey,
+  getPendingLink,
   getPendingRecovery,
   getRecoveryKey,
   getRecoveryWrap,
@@ -44,6 +47,7 @@ import {
   replaceRecoveryWrap,
   setPeerKey,
   setPeerRemoved,
+  setPendingLink,
   setPendingRecovery,
   setSecretKey,
   upsertAccountKey,
@@ -549,11 +553,22 @@ export class Vault {
    *
    * `vaults` null keeps the stored list. A cached vault the list leaves out
    * stays: only a sync drops vaults, behind its loss check (`applySync`).
+   *
+   * `recoveryWrap` drops a pending link too: the login took its keys (ADR 0008 D4,
+   * Linking). `secretKey` (`null` deletes it) is written in the same transaction.
    */
   async setAccountKeyMaterial(
     material: AccountKeyMaterial,
     vaults: readonly MemberVault[] | null,
-    { profile, recoveryWrap }: { profile?: LocalProfile; recoveryWrap?: RecoveryWrapSchema } = {},
+    {
+      profile,
+      recoveryWrap,
+      secretKey,
+    }: {
+      profile?: LocalProfile;
+      recoveryWrap?: RecoveryWrapSchema;
+      secretKey?: SecretKey | null;
+    } = {},
   ): Promise<void> {
     if (profile?.mode === "linked" && recoveryWrap === undefined)
       throw new Error("A linked profile needs its recovery wrap");
@@ -563,7 +578,9 @@ export class Vault {
       if (recoveryWrap !== undefined) {
         await replaceRecoveryWrap(recoveryWrap, tx);
         await clearPendingRecovery(tx);
+        await clearPendingLink(tx);
       }
+      if (secretKey !== undefined) await setSecretKey(secretKey, tx);
       await upsertAccountKey(material, tx);
       if (!vaults) return;
       await acceptVaultList(vaults, tx);
@@ -601,7 +618,7 @@ export class Vault {
    * Replace both account key wraps of a local vault, atomically (local
    * recovery, ADR 0001 D10: a new password and a new recovery key). Refuses
    * (throws) for any profile but a `local` one: a linked vault's key set is
-   * the server's.
+   * the server's. Drops a pending link, which was never proven (ADR 0008 D4).
    */
   async setLocalKeyMaterial(
     material: AccountKeyMaterial,
@@ -612,7 +629,26 @@ export class Vault {
       if ((await getProfile(tx))?.mode !== "local") throw new Error("Not a local vault");
       await upsertAccountKey(material, tx);
       await upsertRecoveryKey(recovery, tx);
+      await clearPendingLink(tx);
     });
+  }
+
+  /**
+   * A local vault's link with a secret key, before its registration (ADR 0008 D4, Linking). The
+   * creation's recovery wrap stays until a checked login replaces it. Refuses (throws) for any
+   * profile but a `local` one.
+   */
+  async setPendingLink(sealed: SealedPendingLink): Promise<void> {
+    await this.ready();
+    await this.transaction(async (tx) => {
+      if ((await getProfile(tx))?.mode !== "local") throw new Error("Not a local vault");
+      await setPendingLink(sealed, tx);
+    });
+  }
+
+  async getPendingLink(): Promise<SealedPendingLink | null> {
+    await this.ready();
+    return await getPendingLink(this.db);
   }
 
   /**

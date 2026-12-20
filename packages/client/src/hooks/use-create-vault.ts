@@ -1,4 +1,4 @@
-import { wipe } from "@repo/crypto";
+import { generateSecretKey, type SecretKey, wipe } from "@repo/crypto";
 import { useEffect, useRef, useState } from "react";
 import { useCreateLocalVault } from "./use-create-local-vault";
 import { useLinkAccount } from "./use-link-account";
@@ -8,6 +8,8 @@ export type NewRecoveryKey = {
   recoveryKey: Uint8Array;
   /** The account it is for, when one is to be created. */
   email?: string;
+  /** The account's secret key, in the kit with the recovery key (ADR 0008 D6). Not wiped by the dialog. */
+  secretKey?: SecretKey;
   /** The account to link the open vault to, only once the key is saved (ADR 0008 rule 2). */
   link?: { email: string; password: string; invite?: string };
   /** The vault opens once the key is saved, not before. */
@@ -24,15 +26,27 @@ export type NewRecoveryKey = {
  */
 export function useCreateVault({ onOpening }: { onOpening?: () => void } = {}) {
   const { createLocalVault, finishLocalVault, createError } = useCreateLocalVault();
-  const { linkAccount, linkError, clearLinkError } = useLinkAccount();
+  const {
+    linkAccount,
+    linkError,
+    clearLinkError,
+    kit,
+    onKitSaved,
+    pendingLink,
+    pendingNewKit,
+    replacedKit,
+  } = useLinkAccount();
   const [created, setCreated] = useState(false);
   const [opened, setOpened] = useState(false);
   const [keyPending, setKeyPending] = useState(false);
   const recoveryKey = useRef<Uint8Array>(undefined);
+  // In the kit saved with the vault's recovery key: a retry links with it, no second kit.
+  const savedSecretKey = useRef<SecretKey>(undefined);
 
   useEffect(
     () => () => {
       if (recoveryKey.current) wipe(recoveryKey.current);
+      if (savedSecretKey.current) wipe(savedSecretKey.current);
     },
     [],
   );
@@ -72,19 +86,27 @@ export function useCreateVault({ onOpening }: { onOpening?: () => void } = {}) {
 
   /**
    * The key is shown before the account is created; with it saved, this links at once and resolves
-   * "linked". `undefined`: nothing to show, `linkError` / `createError` say why.
+   * "linked". `undefined`: nothing to show, `linkError` / `createError` say why. `withSecretKey`
+   * puts a secret key in that kit (ADR 0008 D6); after it, a new one comes with a kit of its own.
    */
   async function createAccount(
     password: string,
     name: string,
     email: string,
     invite?: string,
+    withSecretKey = false,
   ): Promise<NewRecoveryKey | "linked" | undefined> {
     const isOpen = await open(password, name);
     if (isOpen !== true) return isOpen || undefined;
     const key = recoveryKey.current;
-    if (key) return { recoveryKey: key, email, link: { email, password, invite } };
-    return (await linkAccount(email, password, invite)) ? "linked" : undefined;
+    if (key) {
+      if (savedSecretKey.current) wipe(savedSecretKey.current);
+      savedSecretKey.current = withSecretKey ? generateSecretKey() : undefined;
+      const secretKey = savedSecretKey.current;
+      return { recoveryKey: key, email, secretKey, link: { email, password, invite } };
+    }
+    const secretKey = withSecretKey ? (savedSecretKey.current ?? "new") : undefined;
+    return (await linkAccount(email, password, invite, secretKey)) ? "linked" : undefined;
   }
 
   /**
@@ -94,7 +116,8 @@ export function useCreateVault({ onOpening }: { onOpening?: () => void } = {}) {
   async function recoveryKeySaved({ link, unlockOnSave }: NewRecoveryKey): Promise<boolean> {
     recoveryKey.current = undefined;
     setKeyPending(false);
-    if (link) return await linkAccount(link.email, link.password, link.invite);
+    if (link)
+      return await linkAccount(link.email, link.password, link.invite, savedSecretKey.current);
     if (unlockOnSave) await finishLocalVault();
     return true;
   }
@@ -112,5 +135,14 @@ export function useCreateVault({ onOpening }: { onOpening?: () => void } = {}) {
     createError,
     linkError,
     clearLinkError,
+    /** A link's own kit (a secret key chosen after the vault's kit was saved), `useLinkAccount`. */
+    linkKit: kit,
+    onLinkKitSaved: onKitSaved,
+    /** A pending link decides the secret key: no choice to offer. */
+    pendingLink,
+    /** The pending link holds a new recovery key, `useLinkAccount`. */
+    pendingNewKit,
+    /** Linked with a new recovery key: the earlier kit is void, `useLinkAccount`. */
+    replacedKit,
   };
 }

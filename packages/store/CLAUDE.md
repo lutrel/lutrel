@@ -40,6 +40,8 @@ files from the simulator or with `adb`. Usage: `docs/debugging-local-databases.m
 
 A profile's secret key (ADR 0008 D4) goes through `ProfileStore.loadSecretKey` / `saveSecretKey`: `key_material`
 (`secretKey`) unless the platform hands `ProfileStore` its own `SecretKeyStorage` (`secretKeys`; mobile: `src/secret-keys.native.ts`); `remove` clears both.
+A local profile's pending link (`pendingLink`, sealed, ADR 0008 D4 Linking) is dropped by `setLocalKeyMaterial` and by
+the `recoveryWrap` of `setAccountKeyMaterial`, which also takes the proven key (`secretKey`) in its transaction.
 
 What a device copy exposes: `docs/security/threat-model-inputs.md` — keep it current when on-device storage or key
 caching changes.
