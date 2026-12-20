@@ -161,6 +161,8 @@ Every record lives in one vault and is encrypted with that vault's key. Email is
 
 - The `recoveryKey` is generated client-side and must **never** be sent to the server (see comment in
   `packages/client/src/register.ts`).
+- The optional `secretKey` (ADR 0008) is made client-side, mixed only into the OPAQUE password, and must never be sent
+  to the server or logged.
 - `secretsStore` (singleton in `packages/store/src/secrets-store.ts`) holds all sensitive key material in memory. Call
   `wipe()` on key buffers when done.
 - Key sets are versioned (`valid_from`/`valid_to`, one active per user) — never `UPDATE` key material in place.

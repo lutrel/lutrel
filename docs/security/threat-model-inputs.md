@@ -50,9 +50,11 @@ save; while locked it waits in memory until the unlock.
 Keys in memory: web holds them in memory only (a reload locks); `secretsStore.wipe()` / lock
 clears them, and a lock drops the decrypted records, the vault list and the cached password ratings
 (`RecordsProvider`; a decryption still running when it locks is discarded). The master password is never kept after an unlock: OPAQUE only ever gets
-`deriveOpaquePassword(password, email)`, and that buffer is what a linked profile keeps (wiped on
+`deriveOpaquePassword(password, email, secretKey?)`, and that buffer is what a linked profile keeps (wiped on
 lock, once online, or after biometric enrollment) to reconnect; it is never stored. It logs in to the account, and a weak
-master password can be brute-forced from it (one HKDF per guess). JavaScript gives no guarantee
+master password can be brute-forced from it (one HKDF per guess; with a secret key only together with that key). A
+typed secret key is a string in the form, and in the extension it crosses the popup's messaging to the vault host as
+text. JavaScript gives no guarantee
 that strings (the master password while typed, the base64 handed to opaque-ts for one login) are
 gone.
 
@@ -81,7 +83,8 @@ can be guessed against without limit. The server never gets that wrap (ADR 0007)
 - **The server's copy.** The account key there is wrapped with a key from OPAQUE's `export_key`, which depends on the
   password and on `OPAQUE_OPRF_SEED`. The database alone allows no offline guessing of the master password; the
   database together with the seed (host compromise, or backups of both in one place) does, at the cost of OPAQUE's
-  Argon2id KSF (64 MiB × 3) per guess. Keep the two backups apart (`docs/ops/deploy.md`, Backups). `export_key` is
+  Argon2id KSF (64 MiB × 3) per guess. An account with a secret key is not open to this (Secret key, below).
+  Keep the two backups apart (`docs/ops/deploy.md`, Backups). `export_key` is
   never stored, sent or logged, and is wiped when a login or registration ends, however it ends.
 
 - A password change or recovery elsewhere rewraps the account key; a device keeps opening with the
@@ -118,6 +121,29 @@ can be guessed against without limit. The server never gets that wrap (ADR 0007)
   the history from this device, then from the server and each other device as they sync; a device
   that stays offline keeps its copy until it syncs, and rows deleted from SQLite / Postgres aren't
   securely erased (free pages, WAL, backups may still hold them).
+
+## Secret key (ADR 0008)
+
+An optional 130-bit key per account, made on the device and mixed into the OPAQUE password. It is never sent to the
+server, which stores no flag for it, and error reports hold no message or input (below). Local vaults, the device's
+password wrap, quick unlocks, the recovery key and encrypted exports don't use it. What opens what, on the server side
+and between the two:
+
+| Attacker has | Without a secret key | With a secret key |
+| --- | --- | --- |
+| Database only | no offline guessing | no offline guessing |
+| Database and OPRF seed (host compromise, malicious operator) | offline guessing at the KSF's cost | no offline guessing |
+| A device's profile database (copy, OS backup) | offline guessing against the device wrap | the same; on web and the extension the key is in it |
+| Database, OPRF seed and the key (web or extension profile copy, setup code) | — | offline guessing at the KSF's cost |
+| The emergency kit | the recovery key: a password reset | the same; the secret key alone opens nothing without the password |
+| The kept OPAQUE password (memory of an unlocked device) | one HKDF per password guess | needs the key as well |
+
+The right column holds for an account that had the key from registration. **Turning it on later** keeps the account
+key: a database backup from before still holds the old OPAQUE record and server wrap, so with the OPRF seed the old
+password can be guessed there, and the account key it opens opens today's records too.
+
+It is not a second factor: it doesn't stop a phished password on a device that already holds the key. Losing both the
+secret key and the recovery key leaves only the devices that hold the key able to sign in.
 
 ## A server that tampers with record history
 
@@ -395,7 +421,7 @@ or another extension can and cannot do:
 | Browser with the extension unlocked (until the auto-lock or the browser closes) | The vault and a live server session through the extension, no password needed; a memory dump of the browser process yields the account key. The password typed into the popup passes through extension messaging (popup → background → offscreen document), in memory; so does a Touch ID unlock's or enrollment's WebAuthn PRF output (base64; it opens the account key), from the popup or its popout window to the vault host |
 | Plain JSON / CSV export file | Everything in it, unencrypted (behind a warning, not counted as a backup) |
 | Encrypted export file | Offline Argon2id guessing against the export password (independent of the master password) |
-| Emergency kit (printed page or its PDF, with the email and server for an account) | The recovery key: a profile's vault with a copy of its database (a local one's, and since the offline reset a linked one's, whose recovery wrap is cached); an account's master password reset (`recovery.startRecovery`, needs only email + key) and with it the vault, unless two-factor stops the login after. For an account with a secret key the kit holds that too (ADR 0008): the recovery reset above doesn't need it, but with the master password it is all a sign-in on a new device takes (two-factor aside), and with the server's data and the OPRF seed it allows password guessing again, at the KSF's cost. The PDF is built on the device and never uploaded; web leaves it in the downloads folder, mobile hands it to the print sheet as a data URI (no file written by the app; what the OS print service caches is outside its control) |
+| Emergency kit (printed page or its PDF, with the email and server for an account) | The recovery key: a profile's vault with a copy of its database (a local one's, and since the offline reset a linked one's, whose recovery wrap is cached); an account's master password reset (`recovery.startRecovery`, needs only email + key) and with it the vault, unless two-factor stops the login after; with the server's database the recovery key opens the account key directly, no guessing. For an account with a secret key the kit holds that too (ADR 0008): the recovery reset above doesn't need it, but with the master password it is all a sign-in on a new device takes (two-factor aside), and with the server's data and the OPRF seed it allows password guessing again, at the KSF's cost. The PDF is built on the device and never uploaded; web leaves it in the downloads folder, mobile hands it to the print sheet as a data URI (no file written by the app; what the OS print service caches is outside its control) |
 
 ## Open items affecting the model
 

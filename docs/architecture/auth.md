@@ -7,12 +7,21 @@ router list are in `apps/server/CLAUDE.md`; the key hierarchy in the root `AGENT
 
 OPAQUE is `@cloudflare/opaque-ts` (P-384, Argon2id KSF from `@repo/crypto/services/opaque-ksf`, ADR 0002). It never
 gets the password: every registration, login, password change and recovery passes
-`deriveOpaquePassword(password, email)`
+`deriveOpaquePassword(password, email, secretKey?)`
 (HKDF, `opaqueInputFor` / `loginWithOpaquePassword` in `packages/client`). That buffer, not the password, is what
 `secretsStore` keeps (`keepOpaquePassword`, wiped on lock) for the reconnect (and to get online for a pending web
 biometric enrollment); it is never stored.
 
-An account may have a secret key (ADR 0008), mixed in by `deriveOpaquePassword(password, email, secretKey)`. Every
+An account may have a secret key (ADR 0008): 130 random bits made on the device, shown as
+`L1-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XX` (`packages/crypto/src/secret-key.ts`), mixed in by
+`deriveOpaquePassword`. It is optional, and local vaults, the device's password wrap,
+quick unlocks, the recovery key and encrypted exports don't use it. The server never gets it and stores no flag for it, so a wrong or missing key fails
+like a wrong password or an unknown email: the client refuses the server's KE2 and sends no `finishLogin`. Without the
+key, the server's data, OPRF seed and the right password don't open the account key
+(`apps/server/test/integration/secret-key.int.test.ts`; `no-secret-leak.int.test.ts` checks that neither the key nor
+the setup code reaches a request, Postgres, Redis, a log or an error report).
+
+Every
 password login of the client takes one (`signInToAccount` → `unlockByEmail` → `unlockLocal` → `loginUser`, the
 reconnect's `connect`, the fresh logins `freshLogin`): the one given (the form's; `null` signs in without one), else
 the profile's stored key (`chosenSecretKey`). The profile stores it through `ProfileStore.loadSecretKey` /
@@ -30,6 +39,10 @@ checked on the device before anything is sent, and a refused login there always 
 is wrong", with a hint to enter the key when none was sent. Mobile's `SignInSheet` (not when it unlocks a profile
 of the device) and `ReconnectSheet` have the same field. The popup asks the host whether the email's profile
 stores one (`secretKeyStored`); the typed key goes to the host as text, the stored one never leaves it.
+
+The desktop app's quick access panel can't read the stored key (apps/desktop/CLAUDE.md, Secret keys in the keychain):
+for an account with one, a password unlock there opens the vault on the device, and its server login is refused (one
+throttle attempt). Locking and unlocking in the main window goes online.
 
 Every base64 field a client sends must be canonical (`canonicalBase64` in `@repo/schema`, over the shared
 `decodeCanonicalBase64` of `@repo/util` that also guards the signature header): OPAQUE messages, key sets, vault keys
@@ -274,6 +287,12 @@ failed, throttled, second factor) persists the attached session again; when atta
 ended one is already detached (`freshLogin`), so the login persists without one. After the change the revoked session is
 detached before the login with the new password, which persists its new session.
 
+### When "Connect now" is refused
+
+The sync card's **Connect now** (`SyncStatusCard`, `useReconnect`) has no form: it logs in with the kept OPAQUE password
+and the key it was derived with, or through the biometric prompt. When that key is no longer the account's, another one
+is typed in the sign-in form after locking the vault.
+
 ### Adding a device
 
 A setup code (ADR 0008 D5, `@repo/client` `setup-code.ts`) is `lutrel-setup:1:<base64url of {email, secretKey}>`, the key
@@ -405,7 +424,8 @@ again. The clients don't tell the refusal apart: a login shows it like wrong cre
 Emergency kit (`createEmergencyKit` / `useEmergencyKit`, `packages/client/src/account/emergency-kit.ts`): a one-page
 PDF (pdf-lib, loaded on demand) with the email + server (an account; none for a local vault), a write-in field for the
 master password and the recovery key (`recoveryKeyChunks`, the groups both dialogs show). Given an account's secret key
-(`secretKey`, ADR 0008: recovery, D7, and linking with a key, D4), the PDF and the dialogs hold both keys, each with one line on what it
+(`secretKey`, ADR 0008: registration, linking, recovery, turning it on or rotating it), the PDF and the dialogs hold
+both keys, each with one line on what it
 is for (`SECRET_KEY_PURPOSE`, `RECOVERY_KEY_PURPOSE`), and "I saved it" needs both copied or the kit; the dialog wipes
 only the recovery key, the secret key belongs to its caller. Built on the device only, and
 only where a recovery key is issued (`RecoveryKeyDialog`: register, local vault, restore, recovery, linking with a secret key, turning the secret key on or rotating it): it can't be made

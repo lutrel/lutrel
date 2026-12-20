@@ -48,8 +48,9 @@ as given. No raw-form fallback. Details: `docs/architecture/auth.md`.
 `src/secret-key.ts`: `generateSecretKey`, `formatSecretKey` (`L1-` and groups, Luhn mod 32 check character),
 `parseSecretKey` (on the device only; names a recovery key typed in its place). A `SecretKey` is the ASCII of the
 canonical form, the bytes `deriveOpaquePassword` mixes in with a second HKDF (`lutrel/opaque-password/secret-key/v1`,
-ADR 0008 D1); without one the derivation is today's. Both values are pinned in `test/hash.test.ts`. Never send or log
-the key.
+ADR 0008 D1); without one only the first HKDF runs (ADR 0008 D1's `p`). Both values are pinned in `test/hash.test.ts`. It is an input to
+the OPAQUE password only: never to the password KEK, the recovery KEK or an export. Never send or log the key
+(`apps/server/test/integration/no-secret-leak.int.test.ts`).
 
 ## Key buffers
 

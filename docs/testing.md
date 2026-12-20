@@ -23,6 +23,22 @@ Layers 1 and 2 are implemented. After review the unit layer drifted into heavy m
 6. Prove no plaintext secret (password, recoveryKey, vaultKey) ever crosses the client → server boundary.
 7. Lock the above with CI gates so regressions can't merge.
 
+## Secret key across platforms
+
+The derivation, parser and account flows are shared (`packages/crypto`, `packages/client`, `packages/store`); their
+pinned values and tests hold for every app. Server side: `secret-key.int.test.ts`, `no-secret-leak.int.test.ts`,
+`password-change.int.test.ts`. UI and storage per platform (the extension has no registration, password change or
+recovery of its own):
+
+| | Registration | New-device sign-in | Unlock | Password change | Recovery |
+| --- | --- | --- | --- | --- | --- |
+| Web | `CreateVaultPage`, `CreateAccountDialog`, `link-account` | `LoginForm`, `LoginPage` | `unlock-failures` | `change-password` | `RecoverPage`, `use-recovery` |
+| Desktop (web UI) | as web | as web | as web; `use-profile-store`, `desktop-shell`, `secret_keychain.rs` | as web | as web |
+| Mobile | shared hooks; UI by hand | shared hooks; `native-secret-keys`; UI and camera by hand | shared hooks; UI by hand | shared hooks; UI by hand | shared hooks; UI by hand |
+| Extension | — | `Popup`, `host-api`, `sign-in` | `Popup`, `host-api` | — | — |
+
+`apps/mobile` has no test runner, so its screens are checked by hand on a device.
+
 ## Argon2id in tests
 
 Argon2id derivation costs ~250 ms/call at production parameters (`{ t: 3, m: 128 * 1024, p: 1 }`), which dominates integration-suite runtime. The mitigation is a module-level mutable default in `packages/crypto/src/hash.ts`, exposed via `setPasswordKekParams(params)` / `getPasswordKekParams()`. Test setup files call the setter once at boot:

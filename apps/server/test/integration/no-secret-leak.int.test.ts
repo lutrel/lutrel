@@ -1,16 +1,41 @@
 import { Writable } from "node:stream";
-import { genKey, unwrapVaultKey } from "@repo/crypto";
+import { format } from "node:util";
+import {
+  formatSecretKey,
+  generateSecretKey,
+  genKey,
+  parseSecretKey,
+  type SecretKey,
+  unwrapVaultKey,
+} from "@repo/crypto";
 import { db, keysTable, usersTable } from "@repo/db";
+import type { ErrorReportPayload } from "@repo/schema";
 import { toBase64 } from "@repo/util";
 import { fastifyTRPCPlugin } from "@trpc/server/adapters/fastify";
 import { sql } from "drizzle-orm";
 import fastify from "fastify";
-import { beforeEach, describe, expect, it } from "vitest";
-import { loginUser, type PasswordLoginTRPCClient } from "../../../../packages/client/src/login";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  changeAccountSecretKey,
+  type PasswordChangeTRPCClient,
+} from "../../../../packages/client/src/account/change-password";
+import {
+  encodeSetupCode,
+  parseSetupCode,
+} from "../../../../packages/client/src/account/setup-code";
+import { createErrorReport } from "../../../../packages/client/src/errors/error-report";
+import { buildErrorReportPayload } from "../../../../packages/client/src/errors/error-report-payload";
+import {
+  type LoginSessionFn,
+  loginUser,
+  type PasswordLoginTRPCClient,
+} from "../../../../packages/client/src/login";
+import { type RecoveryTRPCClient, recoverAccount } from "../../../../packages/client/src/recover";
 import {
   type RegistrationTRPCClient,
   registerNewUser,
 } from "../../../../packages/client/src/register";
+import { secretsStore } from "../../../../packages/store/src/secrets-store";
 import { logRedact, logSerializers } from "../../src/log-options";
 import { redis } from "../../src/redis";
 import { appRouter } from "../../src/router";
@@ -22,6 +47,7 @@ import {
 } from "../../src/trpc";
 import { createTrpcOptions } from "../../src/trpc-options";
 import { truncateAll } from "../setup/db-helpers";
+import { type HttpRequest, httpTrpcClient } from "../setup/http-client";
 import { buildTestContext } from "../setup/test-context";
 import { loginAndGetAuthKey } from "./_helpers";
 
@@ -70,6 +96,248 @@ async function sessionValues() {
 beforeEach(async () => {
   await truncateAll();
   await redis.flushall();
+});
+
+/** A real HTTP server with the production logging setup, its log lines collected. */
+async function listen() {
+  const logLines: string[] = [];
+  const app = fastify({
+    logger: {
+      level: "trace",
+      redact: logRedact,
+      serializers: logSerializers,
+      stream: new Writable({
+        write(chunk, _encoding, done) {
+          logLines.push(String(chunk));
+          done();
+        },
+      }),
+    },
+  });
+  await app.register(fastifyTRPCPlugin, { trpcOptions: createTrpcOptions(app.log) });
+  const url = await app.listen({ port: 0, host: "127.0.0.1" });
+  return { app, url, logLines };
+}
+
+/** The calls of the flows below. */
+type AppClient = RegistrationTRPCClient &
+  PasswordChangeTRPCClient &
+  RecoveryTRPCClient & {
+    clientError: { send: { mutate: (report: ErrorReportPayload) => Promise<unknown> } };
+  };
+
+/** Every command the server sends Redis, so a value that was deleted again counts too. */
+async function watchRedis() {
+  const commands: string[] = [];
+  const monitor = await redis.monitor();
+  monitor.on("monitor", (_time: string, args: string[]) => commands.push(args.join(" ")));
+  return {
+    commands,
+    /** Resolves once the monitor has seen everything sent before this call. */
+    async stop() {
+      const marker = crypto.randomUUID();
+      await redis.echo(marker);
+      await vi.waitFor(() => expect(commands.some((c) => c.includes(marker))).toBe(true));
+      monitor.disconnect();
+    },
+  };
+}
+
+async function databaseRows() {
+  const { rows } = (await db.execute(
+    sql`select table_name as name from information_schema.tables where table_schema = 'public'`,
+  )) as unknown as { rows: { name: string }[] };
+  const tables = await Promise.all(
+    rows.map(async ({ name }) => {
+      const table = await db.execute(sql`select * from ${sql.identifier(name)}`);
+      return [name, JSON.stringify(table)] as const;
+    }),
+  );
+  return tables;
+}
+
+/** The ways a secret key could be written down. */
+function secretKeyNeedles(label: string, key: SecretKey): [string, string][] {
+  const canonical = Buffer.from(key).toString();
+  const shown = formatSecretKey(key);
+  return [
+    [`${label} canonical`, canonical],
+    [`${label} without prefix`, canonical.slice(2)],
+    [`${label} as shown`, shown],
+    [`${label} as shown, without prefix`, shown.slice(3)],
+    [`${label} base64`, toBase64(key)],
+    [`${label} hex`, Buffer.from(key).toString("hex")],
+  ];
+}
+
+/** `<needle> in <place>` for every needle a haystack holds, whatever its case. */
+function findLeaks(haystacks: [place: string, text: string][], needles: [string, string][]) {
+  return haystacks.flatMap(([place, text]) => {
+    const lower = text.toLowerCase();
+    return needles
+      .filter(([, needle]) => lower.includes(needle.toLowerCase()))
+      .map(([label]) => `${label} in ${place}`);
+  });
+}
+
+const attach: LoginSessionFn = (sessionId, sessionKey, authSalt) =>
+  secretsStore.unlockSession(sessionId, sessionKey, authSalt);
+
+/** The registration's key, the rotation's and the recovery's. */
+type FlowKeys = [SecretKey, SecretKey, SecretKey];
+
+/**
+ * Registration, sign-in from a setup code, refused sign-ins, a rotation and a recovery, each with
+ * its secret key. Resolves the refused sign-ins' errors.
+ */
+async function useEveryFlow(
+  trpc: AppClient,
+  email: string,
+  [firstKey, rotatedKey, recoveredKey]: FlowKeys,
+  setupCode: string,
+  snapshot: (step: string) => Promise<void>,
+): Promise<unknown[]> {
+  const password = "correct-horse-battery-staple";
+  const newPassword = "a brand new master password";
+  await registerNewUser(trpc, email, password, genKey(), undefined, firstKey);
+  await snapshot("registration");
+
+  // A new device, set up from the code another one shows.
+  const typed = parseSecretKey(parseSetupCode(setupCode)?.secretKey ?? "");
+  if (!typed.ok) throw new Error("the setup code didn't parse");
+  const { accountKey, userId } = await loginUser(
+    trpc,
+    attach,
+    email,
+    password,
+    undefined,
+    typed.secretKey,
+  );
+  if (!accountKey) throw new Error("the server's wrap didn't open");
+
+  const failures: unknown[] = [];
+  for (const key of [rotatedKey, undefined]) {
+    failures.push(
+      await loginUser(trpc, attach, email, password, undefined, key).catch((e: unknown) => e),
+    );
+  }
+  expect(failures).toEqual([expect.any(Error), expect.any(Error)]);
+
+  secretsStore.unlockWithAccountKey(accountKey.slice());
+  const recoveryKey = genKey();
+  await changeAccountSecretKey(trpc, attach, { email, userId }, password, {
+    currentKey: firstKey,
+    newKey: rotatedKey,
+    recoveryKey,
+  });
+  await snapshot("rotation");
+  secretsStore.lock();
+
+  const rawRecoveryKey = toBase64(recoveryKey);
+  await recoverAccount(trpc, email, rawRecoveryKey, newPassword, genKey(), recoveredKey);
+  await loginUser(trpc, attach, email, newPassword, undefined, recoveredKey);
+  await snapshot("recovery");
+  return failures;
+}
+
+/** Sends each error's report as the apps do; resolves the details a user could copy. */
+async function reportErrors(trpc: AppClient, errors: unknown[]): Promise<string[]> {
+  const app = { appVersion: "v1.2.3", platform: "web" } as const;
+  const details: string[] = [];
+  for (const err of errors) {
+    details.push(createErrorReport(err, app).details);
+    await trpc.clientError.send.mutate(
+      buildErrorReportPayload(err, { ...app, os: "macos", route: "/settings/security" }),
+    );
+  }
+  return details;
+}
+
+describe("no-secret-leak — the secret key and the setup code (ADR 0008)", () => {
+  afterEach(() => {
+    secretsStore.lock();
+    vi.restoreAllMocks();
+  });
+
+  it("never reach a request, the database, Redis, a log or an error report", async () => {
+    const email = "alice@example.com";
+    const keys: FlowKeys = [generateSecretKey(), generateSecretKey(), generateSecretKey()];
+    const [firstKey, rotatedKey, recoveredKey] = keys;
+    const setupCodes = [firstKey, rotatedKey, recoveredKey].map((key) =>
+      encodeSetupCode(email, key),
+    );
+
+    const consoleLines: string[] = [];
+    for (const method of ["debug", "info", "log", "warn", "error"] as const) {
+      vi.spyOn(console, method).mockImplementation((...args) => {
+        consoleLines.push(format(...args));
+      });
+    }
+
+    const { app, url, logLines } = await listen();
+    const watched = await watchRedis();
+    const sent: HttpRequest[] = [];
+    const stored: [string, string][] = [];
+    const snapshot = async (step: string) => {
+      for (const [table, rows] of await databaseRows()) {
+        stored.push([`postgres ${table} after ${step}`, rows]);
+      }
+    };
+    // Even an error whose message holds both, reported the way the apps report one.
+    const tainted = new TypeError(`can't use ${formatSecretKey(firstKey)} from ${setupCodes[0]}`);
+
+    try {
+      const trpc = httpTrpcClient<AppClient>(url, sent);
+
+      const failures = await useEveryFlow(trpc, email, keys, setupCodes[0] ?? "", snapshot);
+      consoleLines.push(...(await reportErrors(trpc, [...failures, tainted])));
+
+      await watched.stop();
+      for (const value of await sessionValues()) stored.push(["redis session", value ?? ""]);
+    } finally {
+      await app.close();
+    }
+
+    const haystacks: [string, string][] = [
+      ...sent.map(({ path, headers, body }): [string, string] => [
+        `request ${path}`,
+        `${headers} ${body}`,
+      ]),
+      ...stored,
+      ...watched.commands.map((command): [string, string] => ["a Redis command", command]),
+      ...logLines.map((line): [string, string] => ["the server log", line]),
+      ...consoleLines.map((line): [string, string] => ["the console or copied details", line]),
+    ];
+    const needles = [
+      ...secretKeyNeedles("first key", firstKey),
+      ...secretKeyNeedles("rotated key", rotatedKey),
+      ...secretKeyNeedles("recovered key", recoveredKey),
+      // The body alone: the prefix is no secret.
+      ...setupCodes.map((code, i): [string, string] => [
+        `setup code ${i}`,
+        code.slice(code.lastIndexOf(":") + 1),
+      ]),
+    ];
+
+    // The haystacks hold what they should, and the search finds a key in one.
+    expect(sent.map(({ path }) => path)).toEqual(
+      expect.arrayContaining([
+        "register.finishRegistration",
+        "login.finishLogin",
+        "user.finishPasswordChange",
+        "recovery.finishRecovery",
+        "clientError.send",
+      ]),
+    );
+    expect(logLines.join("")).toContain("client.error_report");
+    expect(watched.commands.join("\n")).toContain("session:");
+    expect(stored.map(([place]) => place)).toContain("postgres users after recovery");
+    expect(
+      findLeaks([["a planted line", formatSecretKey(firstKey).toLowerCase()]], needles),
+    ).not.toEqual([]);
+
+    expect(findLeaks(haystacks, needles)).toEqual([]);
+  });
 });
 
 describe("no-secret-leak — real client code, real server (in-process)", () => {

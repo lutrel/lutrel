@@ -93,3 +93,8 @@ registration never draws other keys. Refused, the creation's recovery wrap still
 only this vault, `linkAccountErrorMessage`; `linkFailureMessage` adds the note); linked with a new recovery key, the dialog and "Create a vault" say the
 earlier kit is void (`replacedKit`). A local recovery (`setLocalKeyMaterial`) drops the pending link in its transaction. Linking without
 a key writes no pending link.
+So a link without a key whose registration committed but lost its reply can't be finished with a key: the retry writes
+a pending link whose login the keyless account refuses every time. A local recovery drops the pending link. The next
+link without a key logs in to the account only if the local password is still the account's. A local recovery usually
+sets another one (the keyless account keeps the old one, `LinkRejectedError`): then recover the account on the server
+first, choosing no secret key and the local vault's password (ADR 0008 D4 Linking, also when the password changed).
