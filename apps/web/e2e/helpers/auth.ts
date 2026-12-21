@@ -120,10 +120,14 @@ export async function expectLoginRejected(
   await expect(page.getByText(/that didn.t work/i)).toBeVisible({ timeout: 30_000 });
 }
 
-/** Click the "Skip" button on /enroll-biometric if present. */
+/** Once the vault opens: click "Skip" if the biometric enrollment comes before the app. */
 export async function skipBiometricIfShown(page: Page): Promise<void> {
-  if (page.url().includes("/enroll-biometric")) {
-    await page.getByRole("button", { name: /^skip$/i }).click();
+  const skip = page.getByRole("button", { name: /^skip$/i });
+  const app = page.getByRole("button", { name: /^New (record|item)$/ });
+  // The vault can open well after the click that leads here: wait before deciding.
+  await expect(skip.or(app).first()).toBeVisible({ timeout: 30_000 });
+  if (await skip.isVisible()) {
+    await skip.click();
     await page.waitForURL((url) => !url.pathname.startsWith("/enroll-biometric"));
   }
 }
