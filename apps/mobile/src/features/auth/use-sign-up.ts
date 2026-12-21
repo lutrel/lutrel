@@ -43,13 +43,15 @@ export function useSignUp(
     // Back from the key dialog: errors show here.
     sheetRef.current?.triggerShowHide(true);
     setLoading(true);
-    let done = false;
+    let result: Awaited<ReturnType<typeof registerNewUser>>;
     try {
-      done = await registerNewUser(email, password, recoveryKey, undefined, secretKey ?? undefined);
+      result = await registerNewUser(email, password, recoveryKey, undefined, secretKey);
     } finally {
       setLoading(false);
     }
-    if (!done) return;
+    // No account has this kit: a later attempt draws a new one.
+    if (result === "not_in_use") kit.discard();
+    if (result !== "done") return;
     // Formatted before `discard` wipes the key: the sign-in opens with it.
     const handOff = { email, secretKey: secretKey && formatSecretKey(secretKey) };
     kit.discard();

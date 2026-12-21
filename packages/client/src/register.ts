@@ -1,8 +1,22 @@
-import { normalizeEmail, type SecretKey, wipe } from "@repo/crypto";
+import {
+  normalizeEmail,
+  type SecretKey,
+  unwrapAccountKeyWithRecoveryKey,
+  wipe,
+} from "@repo/crypto";
 import type { FinishRegistrationInput } from "@repo/schema";
 import type { AppRouter } from "@repo/types";
+import { logError } from "@repo/util";
 import type { TRPCClient } from "@trpc/client";
+import { endUnusedSession } from "./account/end-unused-session";
+import type { SessionParams } from "./account/held-session";
 import { generateAccountKeyring } from "./account/new-keyring";
+import {
+  type LoginTRPCClient,
+  loginUser,
+  OpaqueLoginFailedError,
+  SecondFactorCancelledError,
+} from "./login";
 import { opaqueInputFor, registerOpaque } from "./opaque";
 import { isServerAnswer, isServerError, isThrottled } from "./util/trpc-errors";
 
@@ -78,6 +92,50 @@ export async function registerNewUser(
     );
   } finally {
     wipe(recoveryKey);
+  }
+}
+
+// `refused` includes an account with two-factor on, which a new account never has.
+export type RegistrationCheck = "confirmed" | "refused" | "other_key" | "unchecked";
+
+/**
+ * Whether the account behind `email` holds the keys just registered: the server answers a taken
+ * email like a new one, so only a sign-in can tell. The session it makes is ended again.
+ */
+export async function checkRegistration(
+  trpc: LoginTRPCClient,
+  email: string,
+  password: string,
+  recoveryKey: Uint8Array,
+  secretKey?: SecretKey,
+): Promise<RegistrationCheck> {
+  let session: SessionParams | undefined;
+  try {
+    const { accountKey, recoveryKeys } = await loginUser(
+      trpc,
+      async (...params) => {
+        session = params;
+      },
+      email,
+      password,
+      undefined,
+      secretKey,
+    );
+    if (accountKey) wipe(accountKey);
+    try {
+      wipe(await unwrapAccountKeyWithRecoveryKey(recoveryKey, recoveryKeys));
+    } catch {
+      return "other_key";
+    }
+    return "confirmed";
+  } catch (err) {
+    // A new account never asks for a second factor.
+    if (err instanceof OpaqueLoginFailedError || err instanceof SecondFactorCancelledError)
+      return "refused";
+    logError("Checking the new account failed", err);
+    return "unchecked";
+  } finally {
+    if (session) await endUnusedSession(trpc, session);
   }
 }
 

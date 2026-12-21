@@ -145,12 +145,23 @@ Registration stores nothing on the device: the login that follows makes the devi
 
 The kit is drawn and saved by the user **before** `registerNewUser` (`useRegistrationKit` on `useRecoveryKeyFirst`,
 see Recovery): a new recovery key and, unless the user skips the preselected option (ADR 0008 D6, mobile
-`SignUpSheet`), a new secret key the registration derives with. No answer to the finish (`RegistrationUnconfirmedError`:
-the account may exist) says to try signing in; a refusal says the saved keys aren't in use
-(`registrationErrorMessage`). A retry for the same email on the same screen reuses the saved kit; a changed choice
-draws a new one, except after an unanswered attempt, which keeps its kit and choice (`mayHaveCreated`). The secret key
-then goes with the email to `SignInSheet` (`prefill`), which opens with it filled in; its login stores it (ADR 0008
-D4 rule 1).
+`SignUpSheet`), a new secret key the registration derives with. A refusal says the saved keys aren't in use (`registrationErrorMessage`).
+
+The server answers a taken email like a new one (no enumeration), so an answered finish proves nothing: repeating a
+sign-up whose reply was lost would leave a kit no account has. `useRegistration` therefore signs in silently right
+after (`checkRegistration`, ends that session again) and is `done` only if the login works and the saved recovery key
+opens the account's recovery wrap. A refused login (a second factor asked counts: a new account has none) or a
+recovery key that doesn't open it says the keys just saved aren't in use and to sign in with the existing account
+(`not_in_use`; the sheet drops the kit). No answer to the finish (`RegistrationUnconfirmedError`), or a check that
+didn't complete, claims neither: it asks to try again with the same password (`unconfirmed`), as does a refused login
+after an unanswered attempt with another password, which may have made the account.
+
+A retry for the same email on the same screen reuses the saved kit; a changed choice draws a new one, except after an
+unconfirmed attempt, which keeps its kit and choice (`mayHaveCreated`). Once `done`, the secret key goes with the
+email to `SignInSheet` (`prefill`), which opens with it filled in; its login stores it (ADR 0008 D4 rule 1).
+
+Web has no sign-up of its own: it creates an account by linking a local vault, whose login already checks that the
+account holds this vault's account key and keypair (`registerLocalVault`).
 
 Login:
 

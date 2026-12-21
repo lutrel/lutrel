@@ -4,6 +4,7 @@ import { type LocalProfile, secretsStore } from "@repo/store";
 import { logError } from "@repo/util";
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { opensPasswordWrap } from "../account/change-password";
+import { endUnusedSession } from "../account/end-unused-session";
 import { HeldSession } from "../account/held-session";
 import {
   LinkAccountMismatchError,
@@ -23,7 +24,6 @@ import {
   RegistrationStartFailedError,
   RegistrationUnconfirmedError,
 } from "../register";
-import { endServerSession } from "../util/end-server-session";
 import { persistSession } from "../util/persist-session";
 import { useTRPCClient } from "../util/trpc";
 
@@ -57,7 +57,7 @@ export const LINK_ACCOUNT_ERROR_MESSAGES: Record<LinkAccountError, string> = {
   registration_failed:
     "The server didn't create the account. Registration may need an invite, or the invite is invalid or for another email.",
   registration_unconfirmed:
-    "We couldn't tell whether the account was created. Try again: if it was, that finishes connecting it. Your recovery key still opens this vault, and it's the account's key too if the account exists.",
+    "We couldn't tell whether the account was created. Try again: if it was, that finishes connecting it. Your recovery key still opens this vault; don't count on it for an account until connecting has finished.",
   rejected: "This email belongs to another account. Use another email.",
   throttled: "Too many attempts. Wait a few minutes and try again.",
   unreachable: "The server couldn't be reached. Try again; nothing on this device was changed.",
@@ -66,7 +66,7 @@ export const LINK_ACCOUNT_ERROR_MESSAGES: Record<LinkAccountError, string> = {
 
 /** `registration_unconfirmed` while the pending link holds a new recovery key (`pendingNewKit`). */
 const REGISTRATION_UNCONFIRMED_NEW_KIT =
-  "We couldn't tell whether the account was created. Try again: if it was, that finishes connecting it. Your earlier recovery key opens only this vault; the account's is the one in the emergency kit you saved for it.";
+  "We couldn't tell whether the account was created. Try again: if it was, that finishes connecting it. Your earlier recovery key opens only this vault; don't count on the emergency kit you saved for the account until connecting has finished.";
 
 /** What a failed link says; `newKit`: the hook's `pendingNewKit`. */
 export function linkAccountErrorMessage(error: LinkAccountError, newKit: boolean): string {
@@ -290,7 +290,7 @@ export function useLinkAccount() {
         keys?.secretKey,
       );
     } catch (e) {
-      if (e instanceof LinkAccountMismatchError) await endForeignSession(e.session);
+      if (e instanceof LinkAccountMismatchError) await endUnusedSession(trpc, e.session);
       return attemptFailure(email, e);
     }
 
@@ -445,29 +445,6 @@ export function useLinkAccount() {
     }
     await persistSession(profileId);
     return undefined;
-  }
-
-  /**
-   * End the session of an account that turned out not to be this vault's
-   * (best-effort). Its keys sit in memory only for the logout request: a
-   * `local` profile has no session of its own, and the mode stays `local`, so
-   * no sync ever runs with it.
-   */
-  async function endForeignSession(params: LinkAccountMismatchError["session"]) {
-    const session = HeldSession.of(params);
-    try {
-      if (secretsStore.hasServerSession) return;
-      try {
-        await session.attach((...p) => secretsStore.unlockSession(...p));
-        await endServerSession(trpc);
-      } catch (e) {
-        logError("Ending the other account's session failed", e);
-      } finally {
-        secretsStore.detachServer();
-      }
-    } finally {
-      session.release();
-    }
   }
 
   /** Hide a previous attempt's error, e.g. when the form opens again. */
