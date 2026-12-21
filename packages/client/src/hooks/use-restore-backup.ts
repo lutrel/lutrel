@@ -13,17 +13,17 @@ import type { OpenedImportFile } from "./use-open-import-file";
 import { useReloadRecords } from "./use-records";
 
 /**
- * - `failed` / `unlock_failed`: as in `useCreateLocalVault` (nothing created / created but not opened)
+ * - `failed` / `save_failed` / `unlock_failed`: as in `useCreateLocalVault` (nothing created / created but not opened)
  * - `import_failed`: the vault is there and open, but writing the records failed
  *   (batches before the failure stay written); importing a backup again finishes it,
  *   another app's export again adds those batches a second time
  */
-export type RestoreError = "failed" | "unlock_failed" | "import_failed";
+export type RestoreError = "failed" | "save_failed" | "unlock_failed" | "import_failed";
 
-/** `stopped`: the import failed after writing some of the records. */
+/** `unsaved`: no vault was written. `stopped`: the import failed after writing some of the records. */
 export type RestoreOutcome =
   | { ok: true; result: ImportResult }
-  | { ok: false; stopped?: { written: number; total: number } };
+  | { ok: false; unsaved?: boolean; stopped?: { written: number; total: number } };
 
 function importOptions(source: OpenedImportFile, vaultId: string): ImportOptions {
   if (source.kind === "foreign") {
@@ -49,9 +49,9 @@ function importOptions(source: OpenedImportFile, vaultId: string): ImportOptions
  * manager's export. Open the file first (`useOpenImportFile`), then, like
  * `useCreateLocalVault`:
  *
- * 1. `restore(source, password, name)` creates the vault under a new master
+ * 1. `restore(source, password, name)` makes the vault under a new master
  *    password and resolves its recovery key, to be shown once.
- * 2. `finishRestore()` unlocks it and imports every record of the file into
+ * 2. `finishRestore()` stores and unlocks it, then imports every record of the file into
  *    its personal vault (a local vault has no other): every record is new, a backup's
  *    remember their file id.
  */
@@ -73,11 +73,13 @@ export function useRestoreBackup() {
     return recoveryKey;
   }
 
-  /** Not `ok` when the vault didn't open or the import failed (`restoreError` says which). */
+  /** Not `ok` when the vault wasn't stored or opened, or the import failed (`restoreError`). */
   async function finishRestore(): Promise<RestoreOutcome> {
     const source = pending.current;
     pending.current = undefined;
-    if (!source || !(await finishLocalVault())) return { ok: false };
+    if (!source) return { ok: false };
+    const outcome = await finishLocalVault();
+    if (outcome !== "opened") return { ok: false, unsaved: outcome === "unsaved" };
 
     try {
       const vaultId = secretsStore.defaultVaultId;

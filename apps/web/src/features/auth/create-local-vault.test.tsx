@@ -1,4 +1,5 @@
 import { SessionContext, useCreateLocalVault } from "@repo/client";
+import { StoredVaultNotOpenedError } from "@repo/client/src/providers/StoreProvider";
 import { getPasswordKekParams, setPasswordKekParams } from "@repo/crypto";
 import { secretsStore } from "@repo/store";
 import { act, renderHook } from "@testing-library/react";
@@ -59,7 +60,7 @@ beforeEach(() => {
 });
 
 describe("useCreateLocalVault", () => {
-  it("stores a local keyring, then unlocks it as `local` once finished", async () => {
+  it("writes nothing until finished, then stores a local keyring and unlocks it as `local`", async () => {
     const { result } = renderCreate();
 
     let recoveryKey: Uint8Array | undefined;
@@ -68,18 +69,19 @@ describe("useCreateLocalVault", () => {
     });
 
     expect(recoveryKey).toHaveLength(32);
+    // The key is shown now: a crash here must leave no vault behind.
+    expect(store.createLocalVault).not.toHaveBeenCalled();
+    expect(unlockWithAccountKey).not.toHaveBeenCalled();
+
+    await act(async () => {
+      expect(await result.current.finishLocalVault()).toBe("opened");
+    });
     expect(store.createLocalVault).toHaveBeenCalledTimes(1);
     const [material, recovery, vaults, profile, name] = store.createLocalVault.mock.calls[0]!;
     expect(profile).toMatchObject({ mode: "local", email: null, userId: null });
     expect(name).toBeUndefined();
     expect(vaults).toHaveLength(1);
     expect(recovery.recoveryVerifier).toBeTypeOf("string");
-    // Not unlocked until the recovery key is saved.
-    expect(unlockWithAccountKey).not.toHaveBeenCalled();
-
-    await act(async () => {
-      expect(await result.current.finishLocalVault()).toBe(true);
-    });
     expect(unlockWithAccountKey).toHaveBeenCalledWith(
       "local",
       expect.any(Uint8Array),
@@ -88,8 +90,9 @@ describe("useCreateLocalVault", () => {
     );
     // Only once: a second finish has nothing left.
     await act(async () => {
-      expect(await result.current.finishLocalVault()).toBe(false);
+      expect(await result.current.finishLocalVault()).toBe("unsaved");
     });
+    expect(store.createLocalVault).toHaveBeenCalledTimes(1);
   });
 
   it("keeps no password for the biometric enrollment that may follow", async () => {
@@ -114,7 +117,7 @@ describe("useCreateLocalVault", () => {
     });
 
     await act(async () => {
-      expect(await result.current.finishLocalVault()).toBe(false);
+      expect(await result.current.finishLocalVault()).toBe("unopened");
     });
 
     expect(result.current.createError).toBe("unlock_failed");
@@ -133,6 +136,7 @@ describe("useCreateLocalVault", () => {
 
     await act(async () => {
       expect(await result.current.createLocalVault("hunter2hunter2", "Travel")).toHaveLength(32);
+      await result.current.finishLocalVault();
     });
 
     expect(store.createLocalVault.mock.calls[0]?.[4]).toBe("Travel");
@@ -143,16 +147,33 @@ describe("useCreateLocalVault", () => {
   it("reports a failed write, holding no key", async () => {
     store.createLocalVault.mockRejectedValue(new Error("disk full"));
     const { result } = renderCreate();
-
     await act(async () => {
-      expect(await result.current.createLocalVault("hunter2hunter2")).toBeUndefined();
+      await result.current.createLocalVault("hunter2hunter2");
     });
 
-    expect(result.current.createError).toBe("failed");
+    await act(async () => {
+      expect(await result.current.finishLocalVault()).toBe("unsaved");
+    });
+
+    expect(result.current.createError).toBe("save_failed");
+    expect(unlockWithAccountKey).not.toHaveBeenCalled();
     expect(generated.accountKey?.every((byte) => byte === 0)).toBe(true);
+  });
+
+  it("reports a stored vault that doesn't open as `unlock_failed`: its recovery key stays", async () => {
+    store.createLocalVault.mockRejectedValue(new StoredVaultNotOpenedError(new Error("read")));
+    const { result } = renderCreate();
     await act(async () => {
-      expect(await result.current.finishLocalVault()).toBe(false);
+      await result.current.createLocalVault("hunter2hunter2");
     });
+
+    await act(async () => {
+      expect(await result.current.finishLocalVault()).toBe("unopened");
+    });
+
+    expect(result.current.createError).toBe("unlock_failed");
+    expect(unlockWithAccountKey).not.toHaveBeenCalled();
+    expect(generated.accountKey?.every((byte) => byte === 0)).toBe(true);
   });
 
   it("wipes the account key it held when left before finishing", async () => {
@@ -165,7 +186,7 @@ describe("useCreateLocalVault", () => {
 
     unmount();
 
-    expect(unlockWithAccountKey).not.toHaveBeenCalled();
+    expect(store.createLocalVault).not.toHaveBeenCalled();
     expect(generated.accountKey?.every((byte) => byte === 0)).toBe(true);
   });
 });

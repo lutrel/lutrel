@@ -36,9 +36,11 @@ export function useDemoVault() {
     if (!recoveryKey) return "failed";
     // Nobody needs to recover a vault whose password is public.
     wipe(recoveryKey);
-    // Only once the new one is active: the unlock screen never runs out of a demo to show.
+    const outcome = await finishLocalVault();
+    if (outcome === "unsaved") return "failed";
+    // Only once the new one is stored: the unlock screen never runs out of a demo to show.
     for (const { profileId } of previous) await store.removeProfile(profileId);
-    if (!(await finishLocalVault())) return "unlock_failed";
+    if (outcome === "unopened") return "unlock_failed";
 
     try {
       await seedDemoVault(requireActive(store));

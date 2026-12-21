@@ -14,7 +14,7 @@ import RestoreBackupPage from "./RestoreBackupPage";
 const restoreHook = vi.hoisted(() => ({
   restore: vi.fn(),
   finishRestore: vi.fn(),
-  restoreError: undefined as "failed" | "unlock_failed" | undefined,
+  restoreError: undefined as "failed" | "save_failed" | "unlock_failed" | undefined,
 }));
 vi.mock("@repo/client/src/hooks/use-restore-backup", () => ({
   useRestoreBackup: () => restoreHook,
@@ -135,6 +135,25 @@ describe("RestoreBackupPage", () => {
     await user.click(screen.getByRole("button", { name: /copy to clipboard/i }));
     await user.click(screen.getByRole("button", { name: /i saved it/i }));
     await waitFor(() => expect(restoreHook.finishRestore).toHaveBeenCalled());
+  });
+
+  it("says the vault wasn't saved, without claiming it was created", async () => {
+    restoreHook.finishRestore.mockImplementation(async () => {
+      restoreHook.restoreError = "save_failed";
+      return { ok: false, unsaved: true };
+    });
+    const user = userEvent.setup();
+    renderPage();
+    await user.upload(screen.getByLabelText("Backup or export file"), file(exportToJson(data)));
+    await screen.findByText("1 record(s) ready to restore");
+
+    await setUpVault();
+    await screen.findByText(/save your recovery key/i);
+    await user.click(screen.getByRole("button", { name: /copy to clipboard/i }));
+    await user.click(screen.getByRole("button", { name: /i saved it/i }));
+
+    await screen.findByText(/saving the vault failed/i);
+    expect(screen.queryByText(/your vault was created/i)).not.toBeInTheDocument();
   });
 
   it("opens a plain JSON export without a password and warns it isn't encrypted", async () => {

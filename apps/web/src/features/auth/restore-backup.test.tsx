@@ -88,8 +88,8 @@ describe("useRestoreBackup", () => {
       recoveryKey = await result.current.restore(backup, "hunter2hunter2", "Restored");
     });
     expect(recoveryKey).toHaveLength(32);
-    expect(store.createLocalVault.mock.calls[0]![4]).toBe("Restored");
-    // Nothing is written before the vault is unlocked.
+    // Neither the vault nor a record is written before the key is saved.
+    expect(store.createLocalVault).not.toHaveBeenCalled();
     expect(store.records.writeImport).not.toHaveBeenCalled();
 
     let restored: Awaited<ReturnType<typeof result.current.finishRestore>> | undefined;
@@ -98,6 +98,7 @@ describe("useRestoreBackup", () => {
     });
 
     expect(restored).toEqual({ ok: true, result: { created: 1, updated: 0, skipped: 0 } });
+    expect(store.createLocalVault.mock.calls[0]![4]).toBe("Restored");
     const personal = secretsStore.defaultVaultId;
     const [entries] = store.records.writeImport.mock.calls[0]! as unknown as [
       { kind: string; recordId: string; vaultId: string; data: object }[],
@@ -186,19 +187,29 @@ describe("useRestoreBackup", () => {
     expect(secretsStore.defaultVaultId).toBeDefined();
   });
 
-  it("does nothing on finish without a created vault", async () => {
+  it("imports nothing when the vault can't be saved", async () => {
     store.createLocalVault.mockRejectedValueOnce(new Error("disk"));
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const { result } = renderRestore();
 
     await act(async () => {
-      expect(await result.current.restore(backup, "hunter2hunter2")).toBeUndefined();
+      await result.current.restore(backup, "hunter2hunter2");
     });
+    await act(async () => {
+      expect(await result.current.finishRestore()).toEqual({ ok: false, unsaved: true });
+    });
+
+    expect(result.current.restoreError).toBe("save_failed");
+    expect(store.records.writeImport).not.toHaveBeenCalled();
+  });
+
+  it("does nothing on finish without a restored file", async () => {
+    const { result } = renderRestore();
+
     await act(async () => {
       expect(await result.current.finishRestore()).toEqual({ ok: false });
     });
 
-    expect(result.current.restoreError).toBe("failed");
-    expect(store.records.writeImport).not.toHaveBeenCalled();
+    expect(store.createLocalVault).not.toHaveBeenCalled();
   });
 });

@@ -6,9 +6,14 @@ vault to an account. Code mostly in `packages/client` (hooks, `src/import/`) and
 ## Local vault, durability, export and import
 
 Local vault (no server, no account; ADR 0001 D2): `useCreateLocalVault` → `generateLocalKeyring` (the
-registration's keyring with a password wrap in place of the server's) → `Vault.createLocalVault` stores a `local` profile, the password wrap, the
-recovery wrap + verifier (the verifier on local profiles only) and the personal vault atomically, in a new profile
-database next to any others (optional display name). Unlock is password-only (`unlockLocal`), Argon2 rekey happens on the device.
+registration's keyring with a password wrap in place of the server's) → the recovery key is shown and confirmed saved
+(web "Not now", mobile `CreateLocalVaultSheet`, restore / import; ADR 0008 rule 2) → `finishLocalVault`:
+`Vault.createLocalVault` stores a `local` profile, the password wrap, the recovery wrap + verifier (the verifier on
+local profiles only) and the personal vault atomically, in a new profile database next to any others (optional
+display name). Until then nothing is written: a crash leaves no vault, a failed write makes the shown key worthless
+and a retry draws another. A vault stored but not opened (`StoredVaultNotOpenedError`) is `unlock_failed`, never a
+failed write: its key stays valid. Web "Create a vault" with an account still stores (and opens) the vault first, then shows
+the key. Unlock is password-only (`unlockLocal`), Argon2 rekey happens on the device.
 Where the databases live: web in OPFS (sqlocal, `createWebDriver`); the desktop app (`apps/desktop`) in SQLite
 files of the app, `~/Library/Application Support/com.lutrel.pass.desktop/databases/<name>.db`, through its
 `db_*` commands (`@repo/store` `createIpcDriver`, picked by `apps/web` `useProfileStore` when `isDesktopShell`),

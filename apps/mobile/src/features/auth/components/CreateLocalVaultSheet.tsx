@@ -1,5 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useCreateLocalVault, usePasswordStrength } from "@repo/client";
+import { type CreateLocalVaultError, useCreateLocalVault, usePasswordStrength } from "@repo/client";
 import { passwordSchema } from "@repo/schema";
 import {
   BottomSheet,
@@ -30,6 +30,14 @@ const localVaultSchema = z
   });
 
 type FormValues = z.infer<typeof localVaultSchema>;
+
+const ERROR_MESSAGES: Record<CreateLocalVaultError, string> = {
+  failed: "Creating the vault failed. Please try again.",
+  save_failed:
+    "Saving the vault failed. Please try again: you'll get a new recovery key, the last one opens nothing.",
+  unlock_failed:
+    "Your vault was created, but it couldn't be opened. Close this and unlock it with your password.",
+};
 
 type CreateLocalVaultSheetProps = {
   ref: Ref<BottomSheetRef>;
@@ -80,10 +88,10 @@ export function CreateLocalVaultSheet({ ref }: CreateLocalVaultSheetProps) {
         name={vaultName}
         onDone={() => {
           setRecoveryKey(null);
-          // Unlocking swaps the root guard over to the app. If it fails, the
-          // welcome screen offers the password unlock (the vault exists).
-          void finishLocalVault().then((unlocked) => {
-            if (!unlocked) sheetRef.current?.triggerShowHide(true);
+          // Unlocking swaps the root guard over to the app. If saving or unlocking
+          // fails, the sheet comes back to say which.
+          void finishLocalVault().then((outcome) => {
+            if (outcome !== "opened") sheetRef.current?.triggerShowHide(true);
           });
         }}
       />
@@ -139,17 +147,7 @@ export function CreateLocalVaultSheet({ ref }: CreateLocalVaultSheetProps) {
         </FormLock>
 
         {createError && (
-          <FieldError
-            variant="box"
-            errors={[
-              {
-                message:
-                  createError === "unlock_failed"
-                    ? "Your vault was created, but it couldn't be opened. Close this and unlock it with your password."
-                    : "Creating the vault failed. Please try again.",
-              },
-            ]}
-          />
+          <FieldError variant="box" errors={[{ message: ERROR_MESSAGES[createError] }]} />
         )}
       </BottomSheet>
     </>

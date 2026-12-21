@@ -119,17 +119,14 @@ function useCreateVaultFlow() {
   const onKeyStored = async () => {
     if (!shown) return;
     setShown(undefined);
-    if (!shown.link) {
-      setVault(undefined);
-      // Leaves the auth routes, unless the vault doesn't open.
-      void vaultCreation.recoveryKeySaved(shown);
-      holdRedirect(false);
-      return;
-    }
+    // Local only: the unlock leaves the auth routes on its own.
+    if (!shown.link) holdRedirect(false);
     setLoading(true);
     try {
-      // A failed link stays here, to try again or keep the vault local.
-      if (await vaultCreation.recoveryKeySaved(shown)) linked();
+      // A failed write or link stays here, to try again.
+      if (!(await vaultCreation.recoveryKeySaved(shown))) return;
+      if (shown.link) linked();
+      else setVault(undefined);
     } finally {
       setLoading(false);
     }

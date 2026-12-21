@@ -174,12 +174,18 @@ function useRestoreFlow() {
   const onKeyStored = () => {
     setCreated(undefined);
     const source = opened;
+    setLoading(true);
     // Unlocking leaves the auth routes on its own; the import runs on after that.
-    void finishRestore().then((outcome) => toastRestored(source, outcome));
+    void finishRestore()
+      .then((outcome) => {
+        // No vault to speak of: the page shows why.
+        if (outcome.ok || !outcome.unsaved) toastRestored(source, outcome);
+      })
+      .finally(() => setLoading(false));
   };
 
-  const restoreFailed =
-    restoreTried && (restoreError === "failed" || restoreError === "unlock_failed");
+  // An import failure is toasted: the unlock has already left this page.
+  const createFailure = restoreError === "import_failed" ? undefined : restoreError;
 
   return {
     step,
@@ -192,7 +198,7 @@ function useRestoreFlow() {
     pickFile,
     onVaultSubmit,
     onKeyStored,
-    restoreError: restoreFailed ? restoreError : undefined,
+    restoreError: restoreTried ? createFailure : undefined,
   };
 }
 

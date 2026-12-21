@@ -115,7 +115,7 @@ describe("CreateVaultPage", () => {
     mockReplacedKit = false;
     vi.mocked(toast.success).mockClear();
     createLocalVault.mockImplementation(async () => new Uint8Array([1, 2, 3]));
-    finishLocalVault.mockResolvedValue(true);
+    finishLocalVault.mockResolvedValue("opened");
     linkAccount.mockResolvedValue(true);
   });
 
@@ -358,7 +358,7 @@ describe("CreateVaultPage", () => {
   it("a created vault that didn't open: points to the unlock, creates no second one", async () => {
     finishLocalVault.mockImplementation(async () => {
       mockCreateError = "unlock_failed";
-      return false;
+      return "unopened";
     });
     mockRegistrationEnabled = false;
     renderPage();
@@ -378,7 +378,7 @@ describe("CreateVaultPage", () => {
   it("linking a vault that didn't open: shows its key, and never links it", async () => {
     finishLocalVault.mockImplementation(async () => {
       mockCreateError = "unlock_failed";
-      return false;
+      return "unopened";
     });
     renderPage();
     await toEmailStep();
@@ -390,7 +390,24 @@ describe("CreateVaultPage", () => {
     expect(linkAccount).not.toHaveBeenCalled();
   });
 
-  it("explains a failed write", () => {
+  it("Not now, but the write fails: says so and creates again with a new key", async () => {
+    finishLocalVault.mockImplementationOnce(async () => {
+      mockCreateError = "save_failed";
+      return "unsaved";
+    });
+    renderPage();
+    await fillVault();
+    await userEvent.click(screen.getByRole("button", { name: /^continue$/i }));
+    await userEvent.click(screen.getByRole("button", { name: /not now/i }));
+    await saveRecoveryKey();
+
+    await screen.findByText(/saving the vault failed/i);
+    await userEvent.click(screen.getByRole("button", { name: /not now/i }));
+    await saveRecoveryKey();
+    expect(createLocalVault).toHaveBeenCalledTimes(2);
+  });
+
+  it("explains a failed key generation", () => {
     mockCreateError = "failed";
     renderPage();
     expect(screen.getByText(/creating the vault failed/i)).toBeInTheDocument();

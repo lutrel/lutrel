@@ -1,44 +1,45 @@
 import { wipe } from "@repo/crypto";
-import type { MemberVault, UserKeyPair } from "@repo/schema";
 import { logError } from "@repo/util";
-import { useCallback, useContext, useEffect, useRef, useState } from "react";
-import { generateLocalVault } from "../account/create-local-vault";
+import { useContext, useEffect, useRef, useState } from "react";
+import { generateLocalVault, type NewLocalVault } from "../account/create-local-vault";
 import { SessionContext } from "../providers/SessionProvider";
-import { useStore } from "../providers/StoreProvider";
+import { StoredVaultNotOpenedError, useStore } from "../providers/StoreProvider";
 import { persistSession } from "../util/persist-session";
 
 /**
- * - `failed`: the key derivation or the local write failed (nothing was created)
- * - `unlock_failed`: the vault was created, but opening it afterwards failed;
+ * - `failed`: the key derivation failed (nothing was created)
+ * - `save_failed`: the local write failed (nothing was created; its recovery key opens nothing)
+ * - `unlock_failed`: the vault was stored, but opening it afterwards failed;
  *   it unlocks with the password as usual
  */
-export type CreateLocalVaultError = "failed" | "unlock_failed";
+export type CreateLocalVaultError = "failed" | "save_failed" | "unlock_failed";
 
-/** What the unlock after the recovery key needs; the account key is wiped if it never comes. */
-type PendingUnlock = {
-  accountKey: Uint8Array;
-  vaults: MemberVault[];
-  userKeyPair: UserKeyPair;
-  profileId: string;
-};
+/**
+ * `finishLocalVault`'s end: `unsaved` (nothing to write, or the write failed), `unopened`
+ * (written, still locked) or `opened`.
+ */
+export type FinishLocalVaultOutcome = "unsaved" | "unopened" | "opened";
+
+/** The vault to write once its key is saved; the account key is wiped if that never comes. */
+type PendingVault = Omit<NewLocalVault, "recoveryKey"> & { name?: string; demo?: boolean };
 
 /**
  * Create a vault on this device, with no server and no account (ADR 0001 D2,
- * `local` profile), as a new profile next to any others. Two steps, like a
- * registration:
+ * `local` profile), as a new profile next to any others. Two steps, so nothing
+ * is written under a recovery key nobody has seen (ADR 0008 rule 2):
  *
- * 1. `createLocalVault(password)` generates the keyring, stores it and resolves
- *    the recovery key, to be shown once (it never leaves the device).
- * 2. `finishLocalVault()`, once the user has saved it, unlocks the new vault
- *    with the account key still in memory: no second Argon2 derivation.
+ * 1. `createLocalVault(password)` generates the keyring and resolves the
+ *    recovery key, to be shown once (it never leaves the device).
+ * 2. `finishLocalVault()`, once the user has saved it, stores the vault and
+ *    unlocks it with the account key still in memory: no second Argon2 derivation.
  */
 export function useCreateLocalVault() {
   const [createError, setCreateError] = useState<CreateLocalVaultError>();
   const { unlockWithAccountKey } = useContext(SessionContext);
   const store = useStore();
-  const pending = useRef<PendingUnlock | undefined>(undefined);
+  const pending = useRef<PendingVault | undefined>(undefined);
 
-  // Leaving before the unlock (closing the page) must not leave the key behind.
+  // Leaving before the finish (closing the page) must not leave the key behind.
   useEffect(() => () => dropPending(pending), []);
 
   /**
@@ -52,59 +53,53 @@ export function useCreateLocalVault() {
   ): Promise<Uint8Array | undefined> {
     setCreateError(undefined);
 
-    let created: Awaited<ReturnType<typeof generateLocalVault>>;
     try {
-      created = await generateLocalVault(password);
+      const { recoveryKey, ...vault } = await generateLocalVault(password);
+      dropPending(pending);
+      pending.current = { ...vault, name, demo };
+      return recoveryKey;
     } catch (e) {
       logError("Local vault key generation failed", e);
       setCreateError("failed");
       return;
     }
+  }
 
-    const { accountKey, recoveryKey, material, recovery, vaults, profile } = created;
+  /** Store and unlock the vault made by `createLocalVault`. */
+  async function finishLocalVault(): Promise<FinishLocalVaultOutcome> {
+    // Taken at once: leaving during the write must not wipe the key under it.
+    const next = pending.current;
+    pending.current = undefined;
+    if (!next) return "unsaved";
+    const { accountKey, material, recovery, vaults, profile, name, demo } = next;
+
     try {
       await store.createLocalVault(material, recovery, vaults, profile, name, demo);
     } catch (e) {
       logError("Storing the local vault failed", e);
       wipe(accountKey);
-      wipe(recoveryKey);
-      setCreateError("failed");
-      return;
+      const stored = e instanceof StoredVaultNotOpenedError;
+      setCreateError(stored ? "unlock_failed" : "save_failed");
+      return stored ? "unopened" : "unsaved";
     }
-
-    dropPending(pending);
-    pending.current = {
-      accountKey,
-      vaults,
-      userKeyPair: material.userKeyPair,
-      profileId: profile.profileId,
-    };
-    return recoveryKey;
-  }
-
-  /** Unlock the vault created by `createLocalVault`. Resolves `false` when there is none. */
-  const finishLocalVault = useCallback(async (): Promise<boolean> => {
-    const next = pending.current;
-    pending.current = undefined;
-    if (!next) return false;
 
     try {
       // Takes over the account key buffer.
-      unlockWithAccountKey("local", next.accountKey, next.vaults, next.userKeyPair);
+      unlockWithAccountKey("local", accountKey, vaults, material.userKeyPair);
     } catch (e) {
       logError("Unlocking the new local vault failed", e);
-      wipe(next.accountKey);
+      wipe(accountKey);
       setCreateError("unlock_failed");
-      return false;
+      return "unopened";
     }
-    await persistSession(next.profileId);
-    return true;
-  }, [unlockWithAccountKey]);
+    await persistSession(profile.profileId);
+    return "opened";
+  }
 
   return { createLocalVault, finishLocalVault, createError };
 }
 
-function dropPending(pending: { current: PendingUnlock | undefined }) {
+function dropPending(pending: { current: PendingVault | undefined }) {
   if (pending.current) wipe(pending.current.accountKey);
   pending.current = undefined;
 }

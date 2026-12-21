@@ -12,7 +12,7 @@ export type NewRecoveryKey = {
   secretKey?: SecretKey;
   /** The account to link the open vault to, only once the key is saved (ADR 0008 rule 2). */
   link?: { email: string; password: string; invite?: string };
-  /** The vault opens once the key is saved, not before. */
+  /** The vault is stored and opens once the key is saved, not before. */
   unlockOnSave?: boolean;
 };
 
@@ -51,13 +51,9 @@ export function useCreateVault({ onOpening }: { onOpening?: () => void } = {}) {
     [],
   );
 
-  async function create(password: string, name: string) {
+  async function generate(password: string, name: string) {
     const key = await createLocalVault(password, name);
-    if (key) {
-      recoveryKey.current = key;
-      setCreated(true);
-      setKeyPending(true);
-    }
+    if (key) recoveryKey.current = key;
     return key;
   }
 
@@ -65,10 +61,14 @@ export function useCreateVault({ onOpening }: { onOpening?: () => void } = {}) {
   async function open(password: string, name: string): Promise<NewRecoveryKey | boolean> {
     if (opened) return true;
     if (created) return false;
-    const key = await create(password, name);
+    const key = await generate(password, name);
     if (!key) return false;
     onOpening?.();
-    if (await finishLocalVault()) {
+    const outcome = await finishLocalVault();
+    if (outcome === "unsaved") return false;
+    setCreated(true);
+    setKeyPending(true);
+    if (outcome === "opened") {
       setOpened(true);
       return true;
     }
@@ -80,7 +80,7 @@ export function useCreateVault({ onOpening }: { onOpening?: () => void } = {}) {
   async function keepLocal(password: string, name: string): Promise<NewRecoveryKey | undefined> {
     if (opened) return recoveryKey.current && { recoveryKey: recoveryKey.current };
     if (created) return;
-    const key = await create(password, name);
+    const key = await generate(password, name);
     return key && { recoveryKey: key, unlockOnSave: true };
   }
 
@@ -110,16 +110,18 @@ export function useCreateVault({ onOpening }: { onOpening?: () => void } = {}) {
   }
 
   /**
-   * After the key was shown (the dialog wipes it): links the account, or opens a vault created
-   * local only. Resolves false when linking failed, leaving the vault open and local.
+   * After the key was shown (the dialog wipes it): links the account, or stores and opens a local
+   * only vault. Resolves false when that vault wasn't stored, or linking failed (open and local).
    */
   async function recoveryKeySaved({ link, unlockOnSave }: NewRecoveryKey): Promise<boolean> {
     recoveryKey.current = undefined;
     setKeyPending(false);
     if (link)
       return await linkAccount(link.email, link.password, link.invite, savedSecretKey.current);
-    if (unlockOnSave) await finishLocalVault();
-    return true;
+    if (!unlockOnSave) return true;
+    const saved = (await finishLocalVault()) !== "unsaved";
+    if (saved) setCreated(true);
+    return saved;
   }
 
   return {

@@ -76,6 +76,14 @@ export type ActiveProfile = {
   pendingRecovery: boolean;
 };
 
+/** A new vault is stored and listed, but opening it failed: its password and recovery key work. */
+export class StoredVaultNotOpenedError extends Error {
+  constructor(cause: unknown) {
+    super("The stored vault didn't open", { cause });
+    this.name = "StoredVaultNotOpenedError";
+  }
+}
+
 type StoreContextValue = {
   /** Every profile on this device, the most recently used first. */
   profiles: ProfileEntry[];
@@ -143,7 +151,7 @@ type StoreContextValue = {
   /** The server took a profile's pending recovery (or refused it for good). */
   clearPendingRecovery: (profileId: string) => Promise<void>;
   /** A `local` profile (ADR 0001 D2) next to the others, made active; locked only. `demo` marks a
-   * demo vault (never linked). */
+   * demo vault (never linked). Throws `StoredVaultNotOpenedError` when it is stored all the same. */
   createLocalVault: (
     material: AccountKeyMaterial,
     recovery: RecoveryKeySchema,
@@ -785,7 +793,11 @@ export function StoreProvider({
         (v) => v.createLocalVault(material, recovery, vaults, nextProfile),
         { name, demo },
       );
-      await activate(nextProfile.profileId, vault);
+      try {
+        await activate(nextProfile.profileId, vault);
+      } catch (e) {
+        throw new StoredVaultNotOpenedError(e);
+      }
     });
   }
 

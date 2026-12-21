@@ -1,6 +1,6 @@
 import { SessionContext, useStore } from "@repo/client";
 import { biometricDismissedKey } from "@repo/client/src/preferences/preference-keys";
-import { StoreProvider } from "@repo/client/src/providers/StoreProvider";
+import { StoredVaultNotOpenedError, StoreProvider } from "@repo/client/src/providers/StoreProvider";
 import { createUserKeyPair, genKey, wrapVaultKey } from "@repo/crypto";
 import type {
   AccountKeyMaterial,
@@ -8,7 +8,7 @@ import type {
   MemberVault,
   RecoveryWrapSchema,
 } from "@repo/schema";
-import { type LocalProfile, ProfileStore, secretsStore } from "@repo/store";
+import { type LocalProfile, ProfileStore, secretsStore, Vault } from "@repo/store";
 import { createTestDatabases } from "@repo/store/testing";
 import { installFakeSealer } from "@repo/store/testing/fake-sealer";
 import { toBase64 } from "@repo/util";
@@ -366,6 +366,32 @@ describe("StoreProvider profiles (ADR 0001 D2)", () => {
 
     expect(store.active?.entry).toMatchObject({ profileId: "p-local", name: "Travel" });
     expect(store.profiles).toHaveLength(2);
+  });
+
+  it("says a stored local vault didn't open, rather than that nothing was written", async () => {
+    await launch();
+    const local = { profileId: "p-local", mode: "local", email: null, userId: null } as const;
+    const read = vi.spyOn(Vault.prototype, "getPendingRecovery");
+    read.mockRejectedValueOnce(new Error("read failed"));
+
+    await act(async () => {
+      await expect(
+        store.createLocalVault(
+          material,
+          {
+            recoveryKekSalt: b64(32),
+            recoveryVerifier: b64(32),
+            encryptedAccountKeyRecovery: b64(48),
+            accountKeyEncryptionNonceRecovery: b64(24),
+          },
+          [personal],
+          local,
+        ),
+      ).rejects.toThrow(StoredVaultNotOpenedError);
+    });
+
+    read.mockRestore();
+    expect((await profiles.list()).map((p) => p.profileId)).toEqual(["p-local"]);
   });
 
   it("removes the active profile and opens the next one; its preferences go with it", async () => {
