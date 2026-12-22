@@ -25,8 +25,11 @@ import { type SignInHandOff, useSheetOpenings } from "../use-secret-key-field";
 import { RecoveryKeyDialog } from "./RecoveryKeyDialog";
 import { SecretKeyChoiceField } from "./SecretKeyChoiceField";
 
+/** `prefill`: the email the sign-in sheet had, set before the sheet opens. */
+export type RecoverSheetRef = BottomSheetRef & { prefill: (email: string) => void };
+
 type RecoverSheetProps = {
-  ref: Ref<BottomSheetRef>;
+  ref: Ref<RecoverSheetRef>;
   /** Recover the active local vault on the device (ADR 0001 D10): no email, no server. */
   local?: boolean;
   /** Called after the reset, to open the sign-in sheet; `handOff` for an account's. */
@@ -46,14 +49,18 @@ export function RecoverSheet({
   const { profile, profiles } = useStore();
   const { networkOffline } = useContext(SessionContext);
   const local = localRequested && profile?.mode === "local";
-  const openings = useSheetOpenings(ref, sheetRef);
-
-  const { handleSubmit, control, reset } = useForm<RecoverFormValues>({
+  const { handleSubmit, control, reset, setValue } = useForm<RecoverFormValues>({
     resolver: zodResolver(local ? localRecoverFormSchema : recoverFormSchema),
     defaultValues: { email: "", recoveryKey: "", password: "", confirmPassword: "" },
   });
   const email = useWatch({ control, name: "email" }) ?? "";
   const offline = networkOffline && !local && !!accountProfileEntry(profiles, email);
+  const openings = useSheetOpenings<RecoverSheetRef>(ref, sheetRef, {
+    prefill: (next) => {
+      // Locked: an attempt's saved keys belong to the email in the field.
+      if (next && !recovery.secretKey.accountLocked) setValue("email", next);
+    },
+  });
 
   const recovery = useRecoverReset({
     sheetRef,

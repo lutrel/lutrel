@@ -3,7 +3,11 @@ import type { AccountKeyMaterial, RecoveryKeySchema } from "@repo/schema";
 import { type LocalProfile, secretsStore } from "@repo/store";
 import { logError } from "@repo/util";
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
-import { opensPasswordWrap } from "../account/change-password";
+import {
+  opensPasswordWrap,
+  PasswordChangeFailedError,
+  PasswordChangeUnconfirmedError,
+} from "../account/change-password";
 import { endUnusedSession } from "../account/end-unused-session";
 import { HeldSession } from "../account/held-session";
 import {
@@ -35,8 +39,10 @@ import { useTRPCClient } from "../util/trpc";
  *   it may exist, linking again finishes it
  * - `rejected`: the email belongs to another account
  * - `throttled`: too many login attempts, retry later
- * - `unreachable`: the login after the registration didn't get through; the
- *   account may exist, linking again finishes it
+ * - `unreachable`: the login after the registration didn't get through; the account may
+ *   exist, linking again finishes it
+ * - `unfinished`: the account exists, but turning the secret key on for it failed, got no
+ *   answer or was stopped by a lock; linking again finishes it
  * - `demo`: a demo vault never gets an account (its password is public)
  * - `failed`: no unlocked local vault to link, it was locked meanwhile, or
  *   storing the link failed
@@ -49,6 +55,7 @@ export type LinkAccountError =
   | "rejected"
   | "throttled"
   | "unreachable"
+  | "unfinished"
   | "failed";
 
 export const LINK_ACCOUNT_ERROR_MESSAGES: Record<LinkAccountError, string> = {
@@ -61,6 +68,8 @@ export const LINK_ACCOUNT_ERROR_MESSAGES: Record<LinkAccountError, string> = {
   rejected: "This email belongs to another account. Use another email.",
   throttled: "Too many attempts. Wait a few minutes and try again.",
   unreachable: "The server couldn't be reached. Try again; nothing on this device was changed.",
+  unfinished:
+    "The account exists, but turning the secret key on for it didn't finish. Try again to finish connecting it. Your earlier recovery key still opens this vault; the emergency kit you saved for the account holds once connecting has finished.",
   failed: "Creating the account failed. Try again.",
 };
 
@@ -86,7 +95,9 @@ export function linkFailureMessage(
 ): string {
   const message = linkAccountErrorMessage(error, newKit);
   const saysWhichKitHolds =
-    error === "wrong_password" || (error === "registration_unconfirmed" && newKit);
+    error === "wrong_password" ||
+    error === "unfinished" ||
+    (error === "registration_unconfirmed" && newKit);
   return pendingLink && !saysWhichKitHolds ? `${message} ${PENDING_LINK_FAILED_NOTE}` : message;
 }
 
@@ -540,5 +551,7 @@ function linkFailure(e: unknown): LinkAccountError {
     return "registration_failed";
   if (e instanceof LinkRejectedError || e instanceof LinkAccountMismatchError) return "rejected";
   logError("Creating the online account failed", e);
+  if (e instanceof PasswordChangeFailedError || e instanceof PasswordChangeUnconfirmedError)
+    return "unfinished";
   return "unreachable";
 }

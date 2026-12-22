@@ -1,4 +1,4 @@
-import { normalizeEmail, type SecretKey, wipe } from "@repo/crypto";
+import { normalizeEmail, type SecretKey, wipe, wrapAccountKeyForServer } from "@repo/crypto";
 import type { AccountKeyMaterial, RecoveryKeySchema, ServerKeyWrap } from "@repo/schema";
 import { secretsStore } from "@repo/store";
 import type { AppRouter } from "@repo/types";
@@ -19,7 +19,7 @@ import { wrapRecovery } from "../recover";
 import { unwrapAccountKeyWithPassword } from "../util/derive-password-kek";
 import { endServerSession } from "../util/end-server-session";
 import { isServerAnswer, isThrottled } from "../util/trpc-errors";
-import { HeldSession } from "./held-session";
+import { HeldSession, type SessionParams } from "./held-session";
 import { wrapAccountKeyForPassword } from "./rekey-password-keys";
 
 export type PasswordChangeTRPCClient = Pick<TRPCClient<AppRouter>, "login" | "user">;
@@ -172,10 +172,56 @@ export async function changeAccountSecretKey(
   );
 }
 
+/**
+ * Turn the secret key on within the session a password login just returned (ADR 0008 D4, Linking):
+ * it is fresh, so there is no second login, and the server keeps it through the change. `session`
+ * stays the caller's: a copy of its key signs the requests and is detached again. `epoch`: the
+ * store's `lockEpoch` when the link started.
+ *
+ * Throws `LoginThrottledError`, `PasswordChangeFailedError` or `PasswordChangeUnconfirmedError`.
+ */
+export async function changeKeysInLoginSession(
+  trpc: PasswordChangeTRPCClient,
+  [sessionId, sessionKey, authSalt]: SessionParams,
+  {
+    email,
+    password,
+    accountKey,
+    epoch,
+  }: { email: string; password: string; accountKey: Uint8Array; epoch: number },
+  { newKey, recoveryKeys }: { newKey: SecretKey; recoveryKeys: RecoveryKeySchema },
+): Promise<void> {
+  // Never into a vault locked or switched since, nor over another session.
+  if (secretsStore.lockEpoch !== epoch || secretsStore.hasServerSession)
+    throw new PasswordChangeFailedError();
+  const isAttached = () => secretsStore.sessionId === sessionId;
+  try {
+    await secretsStore.unlockSession(sessionId, sessionKey.slice(), authSalt);
+    // A lock while deriving attaches nothing.
+    if (!isAttached()) throw new PasswordChangeFailedError();
+    await sendChange(trpc, normalizeEmail(email), {
+      newPassword: password,
+      newKey,
+      recoveryKeys,
+      // The caller's account key, not the store's: the vault may be locked or switched by now.
+      wrapForServer: (exportKey) => wrapAccountKeyForServer(exportKey, accountKey),
+    });
+  } finally {
+    if (isAttached()) secretsStore.detachServer();
+  }
+}
+
 type ServerChange = SecretKeyChange & {
   newPassword: string;
   /** The device's new password wrap, made before `finishPasswordChange`; none when the password stays. */
   deviceWrap?: () => Promise<AccountKeyMaterial>;
+};
+
+/** What `finishPasswordChange` replaces, and how its server wrap is made. */
+type SentChange = Pick<ServerChange, "newPassword" | "deviceWrap"> & {
+  newKey: SecretKey | undefined;
+  wrapForServer: (exportKey: Uint8Array) => Promise<ServerKeyWrap>;
+  recoveryKeys?: RecoveryKeySchema;
 };
 
 async function changeOnServer(
@@ -204,43 +250,56 @@ async function changeOnServer(
       oldKey,
     );
 
-    const {
-      reply: { attemptId },
-      registrationRecord,
-      exportKey,
-    } = await registerOpaque(
-      await opaqueInputFor(newPassword, email, nextKey),
-      email,
-      (registrationRequest) =>
-        callServer(() => trpc.user.startPasswordChange.mutate({ email, registrationRequest })),
-      () => new PasswordChangeFailedError(),
-    );
-
-    let serverKeyWrap: ServerKeyWrap;
-    try {
-      serverKeyWrap = await secretsStore.wrapAccountKeyForServer(exportKey);
-    } finally {
-      wipe(exportKey);
-    }
-    const recoveryKeys = nextRecoveryKey ? await newRecoveryKeys(nextRecoveryKey) : undefined;
-    const changed = await deviceWrap?.();
-    try {
-      await trpc.user.finishPasswordChange.mutate({
-        attemptId,
-        registrationRecord,
-        serverKeyWrap,
-        ...(recoveryKeys && { recoveryKeys }),
-      });
-    } catch (e) {
-      if (isThrottled(e)) throw new LoginThrottledError();
-      if (!isServerAnswer(e)) throw new PasswordChangeUnconfirmedError(changed);
-      throw new PasswordChangeFailedError();
-    }
-
-    return changed;
+    return await sendChange(trpc, email, {
+      newPassword,
+      newKey: nextKey,
+      deviceWrap,
+      wrapForServer: (exportKey) => secretsStore.wrapAccountKeyForServer(exportKey),
+      recoveryKeys: nextRecoveryKey ? await newRecoveryKeys(nextRecoveryKey) : undefined,
+    });
   } finally {
     for (const key of [oldKey, nextKey, nextRecoveryKey]) if (key) wipe(key);
   }
+}
+
+/** The new OPAQUE record and wraps, on a fresh session. */
+async function sendChange(
+  trpc: PasswordChangeTRPCClient,
+  email: string,
+  { newPassword, newKey, deviceWrap, wrapForServer, recoveryKeys }: SentChange,
+): Promise<AccountKeyMaterial | undefined> {
+  const {
+    reply: { attemptId },
+    registrationRecord,
+    exportKey,
+  } = await registerOpaque(
+    await opaqueInputFor(newPassword, email, newKey),
+    email,
+    (registrationRequest) =>
+      callServer(() => trpc.user.startPasswordChange.mutate({ email, registrationRequest })),
+    () => new PasswordChangeFailedError(),
+  );
+
+  let serverKeyWrap: ServerKeyWrap;
+  try {
+    serverKeyWrap = await wrapForServer(exportKey);
+  } finally {
+    wipe(exportKey);
+  }
+  const changed = await deviceWrap?.();
+  try {
+    await trpc.user.finishPasswordChange.mutate({
+      attemptId,
+      registrationRecord,
+      serverKeyWrap,
+      ...(recoveryKeys && { recoveryKeys }),
+    });
+  } catch (e) {
+    if (isThrottled(e)) throw new LoginThrottledError();
+    if (!isServerAnswer(e)) throw new PasswordChangeUnconfirmedError(changed);
+    throw new PasswordChangeFailedError();
+  }
+  return changed;
 }
 
 async function newRecoveryKeys(recoveryKey: Uint8Array): Promise<RecoveryKeySchema> {

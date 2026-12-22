@@ -93,7 +93,7 @@ type SignInSheetProps = {
   ref: Ref<SignInSheetRef>;
   /** Opens the recovery-key flow. */
   /** `local`: the active profile is a vault on this device only (recovered there). */
-  onForgotPassword: (local: boolean) => void;
+  onForgotPassword: (local: boolean, email: string) => void;
 };
 
 export function SignInSheet({ ref, onForgotPassword }: SignInSheetProps) {
@@ -268,7 +268,9 @@ export function SignInSheet({ ref, onForgotPassword }: SignInSheetProps) {
               <Pressable
                 className="mt-1 self-end"
                 hitSlop={8}
-                onPress={() => dismissThenPresent(sheetRef, () => onForgotPassword(localVault))}
+                onPress={() =>
+                  dismissThenPresent(sheetRef, () => onForgotPassword(localVault, email))
+                }
               >
                 <Text className="text-muted-foreground text-xs underline">Forgot password?</Text>
               </Pressable>

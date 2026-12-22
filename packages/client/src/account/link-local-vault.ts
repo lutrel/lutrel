@@ -5,6 +5,7 @@ import {
   type MemberVault,
   type RecoveryKeySchema,
 } from "@repo/schema";
+import { secretsStore } from "@repo/store";
 import type { AppRouter } from "@repo/types";
 import type { TRPCClient } from "@trpc/client";
 import {
@@ -21,8 +22,10 @@ import {
   RegistrationStartFailedError,
   registerAccount,
 } from "../register";
+import { changeKeysInLoginSession } from "./change-password";
+import { endUnusedSession } from "./end-unused-session";
 
-export type LinkTRPCClient = Pick<TRPCClient<AppRouter>, "register" | "login">;
+export type LinkTRPCClient = Pick<TRPCClient<AppRouter>, "register" | "login" | "user">;
 
 /**
  * The local vault can't be uploaded as it is: no personal vault, a keypair
@@ -98,6 +101,90 @@ function takeSameKey(serverAccountKey: Uint8Array | null, accountKey: Uint8Array
   return same;
 }
 
+type FirstLogin = {
+  login: PasswordLogin;
+  /** Undefined only if the login attached none. */
+  session: LinkedAccount["session"] | undefined;
+  /** It went through without the link's key: that still has to be turned on. */
+  keyless: boolean;
+};
+
+/** The registration, resolving a refusal or a lost answer instead of throwing: the login decides. */
+async function registerUnlessRefused(
+  trpc: LinkTRPCClient,
+  email: string,
+  password: string,
+  { recovery, ...keyring }: LocalVaultKeyring,
+  accountKey: Uint8Array,
+  invite: string | undefined,
+  key: SecretKey | undefined,
+): Promise<Error | undefined> {
+  try {
+    await registerAccount(
+      trpc,
+      email,
+      password,
+      async (exportKey) => ({
+        ...keyring,
+        userKeys: { ...recovery, ...(await wrapAccountKeyForServer(exportKey, accountKey)) },
+      }),
+      invite,
+      key,
+    );
+    return undefined;
+  } catch (e) {
+    if (e instanceof RegistrationStartFailedError || e instanceof RegistrationFinishFailedError)
+      return e;
+    throw e;
+  }
+}
+
+/** The login after the registration, its session held back. A refused `key` is tried once without. */
+async function logInToRegistered(
+  trpc: LinkTRPCClient,
+  email: string,
+  password: string,
+  key: SecretKey | undefined,
+): Promise<FirstLogin> {
+  let session: FirstLogin["session"];
+  const logIn = (withKey?: SecretKey) =>
+    loginUser(
+      trpc,
+      async (...params) => {
+        session = params;
+      },
+      email,
+      password,
+      undefined,
+      withKey,
+    );
+  try {
+    const login = await logIn(key);
+    return { login, session, keyless: false };
+  } catch (e) {
+    if (!key || !(e instanceof OpaqueLoginFailedError)) throw e;
+    const login = await logIn();
+    return { login, session, keyless: true };
+  }
+}
+
+/** Turns the link's key and recovery wrap on in a keyless login's session, ending it on failure. */
+async function turnKeyOn(
+  trpc: LinkTRPCClient,
+  session: LinkedAccount["session"],
+  account: Parameters<typeof changeKeysInLoginSession>[2],
+  change: Parameters<typeof changeKeysInLoginSession>[3],
+): Promise<LinkedAccount["info"]["recoveryKeys"]> {
+  try {
+    await changeKeysInLoginSession(trpc, session, account, change);
+  } catch (e) {
+    await endUnusedSession(trpc, session);
+    throw e;
+  }
+  const { recoveryVerifier: _verifier, ...wrap } = change.recoveryKeys;
+  return wrap;
+}
+
 /**
  * Create the server account for a local vault (ADR 0001 D9): register
  * `email` with the vault's own keyring, then log in to it. Resolves the login
@@ -109,12 +196,16 @@ function takeSameKey(serverAccountKey: Uint8Array | null, accountKey: Uint8Array
  * by then), so the login decides. It must open an account holding this
  * vault's keypair and account key; anything else is another account's.
  *
+ * With `secretKey`, an account that refuses it is tried once without: a registration without a key
+ * may have committed unseen. If that opens this vault's account, `secretKey` and `recovery` are
+ * turned on there before this resolves (ADR 0008 D4, Linking).
+ *
  * `accountKey`: the vault's, for the server's wrap. It is not wiped.
  *
  * Throws `RegistrationStartFailedError` / `RegistrationFinishFailedError`
  * (registration failed and there is no account to log in to),
- * `LinkRejectedError`, `LinkAccountMismatchError`, `LoginThrottledError` or a
- * login error.
+ * `LinkRejectedError`, `LinkAccountMismatchError`, `LoginThrottledError`, a
+ * login error, `PasswordChangeFailedError` or `PasswordChangeUnconfirmedError`.
  */
 export async function registerLocalVault(
   trpc: LinkTRPCClient,
@@ -127,41 +218,21 @@ export async function registerLocalVault(
 ): Promise<LinkedAccount> {
   // A copy: the login runs after the registration's awaits, and a caller unmounting wipes its own.
   const key = secretKey?.slice();
+  const epoch = secretsStore.lockEpoch;
   try {
-    let registerFailed: Error | undefined;
-    try {
-      await registerAccount(
-        trpc,
-        email,
-        password,
-        async (exportKey) => ({
-          ...keyring,
-          userKeys: { ...recovery, ...(await wrapAccountKeyForServer(exportKey, accountKey)) },
-        }),
-        invite,
-        key,
-      );
-    } catch (e) {
-      if (
-        !(e instanceof RegistrationStartFailedError || e instanceof RegistrationFinishFailedError)
-      )
-        throw e;
-      registerFailed = e;
-    }
+    const registerFailed = await registerUnlessRefused(
+      trpc,
+      email,
+      password,
+      { recovery, ...keyring },
+      accountKey,
+      invite,
+      key,
+    );
 
-    let session: LinkedAccount["session"] | undefined;
-    let login: PasswordLogin;
+    let first: FirstLogin;
     try {
-      login = await loginUser(
-        trpc,
-        async (...params) => {
-          session = params;
-        },
-        email,
-        password,
-        undefined,
-        key,
-      );
+      first = await logInToRegistered(trpc, email, password, key);
     } catch (e) {
       if (e instanceof LoginThrottledError) throw e;
       // No account to log in to: the registration's failure is the one to report.
@@ -169,6 +240,7 @@ export async function registerLocalVault(
       if (e instanceof OpaqueLoginFailedError) throw new LinkRejectedError();
       throw e;
     }
+    const { login, session, keyless } = first;
     const { accountKey: serverAccountKey, ...info } = login;
     const sameKey = takeSameKey(serverAccountKey, accountKey);
     if (!session) throw new LinkRejectedError();
@@ -177,7 +249,15 @@ export async function registerLocalVault(
     if (!sameKey || info.userKeyPair.publicKey !== keyring.userKeyPair.publicKey)
       throw new LinkAccountMismatchError(session);
 
-    return { info, session };
+    if (!keyless || !key) return { info, session };
+    const recoveryKeys = await turnKeyOn(
+      trpc,
+      session,
+      { email, password, accountKey, epoch },
+      { newKey: key, recoveryKeys: recovery },
+    );
+    // The login's recovery wrap is the one just replaced.
+    return { info: { ...info, recoveryKeys }, session };
   } finally {
     if (key) wipe(key);
   }

@@ -189,17 +189,27 @@ login. That is the only cost, in every flow.
   link step offers no choice and uses it, with its key and recovery wrap: a registration that committed before an
   interruption is logged in to, never replaced by other keys, and the kit saved before the first attempt stays the
   one that holds. A cut between the key store and `saveAccount` leaves the same key in both places, and the repeated
-  link finishes. Once linked, the dialog says that the earlier kit is void. A local recovery (`setLocalKeyMaterial`,
-  ADR 0001 D10) drops the pending link in its transaction and issues its own kit with the recovery key alone: the
-  pending link was never proven, and the next link offers the choice again. If that link's registration had
-  committed, its account keeps the email, and the next link is refused as "email taken". The way out is recovering
-  that account with the dropped kit (D7), choosing "No secret key" and the local vault's password as the new one,
-  then making the next link without a key too: the only choice that opens the recovered account, as a key would
-  write a pending link whose login that keyless account refuses for good. That link registers nothing new and logs
-  in to that account, so only that recovery lets it through. The same way out holds when the local password changed
-  after the registration committed. The key can be turned on in the settings once linked, and turned off there too.
-  Linking without a key writes no pending link: no new recovery key, no kit, as today. `CreateAccountDialog` and
-  `CreateAccountSheet` gain the kit step.
+  link finishes. Once linked, the dialog says that the earlier kit is void.
+
+  **A registration that committed without the key.** A link without a key whose reply was lost, retried with one,
+  finds an account that refuses the pending link's key for good. So after a refusal of the login with that key (not
+  after throttling or a network error), the link tries **once** without it; one extra login attempt counts against
+  the throttle. If that login opens this vault's own account (the same account key and keypair), it turns the secret
+  key on there before going on: D6's password change within that login's session (no third login), with the pending
+  link's key and recovery wrap, so the saved kit holds. Only then does 3 run. A cut or a lost reply anywhere leaves
+  the pending link: the next retry's login with the key either opens the account (the change went through) or is
+  refused and the change is made again. An account that fails the checks, or that the password opens neither way, is
+  refused as before, and the session is ended.
+
+  A local recovery (`setLocalKeyMaterial`, ADR 0001 D10) drops the pending link in its transaction and issues its own
+  kit with the recovery key alone: the pending link was never proven, and the next link offers the choice again. If
+  that link's registration had committed, its account keeps the email and the old password, and the next link is
+  refused as "email taken". The way out is recovering that account with the dropped kit (D7), choosing the local
+  vault's password as the new one and "No secret key": the next link, with a key or without, logs in to that account
+  (with a key, turning it on as above). The same way out holds when the local password changed after the registration
+  committed. The key can be turned on in the settings once linked, and turned off there too. Linking without a key
+  writes no pending link: no new recovery key, no kit, as today. `CreateAccountDialog` and `CreateAccountSheet` gain
+  the kit step.
 
 ### D5 — Adding a device: setup code and manual entry
 
@@ -375,7 +385,8 @@ doesn't add.
 - Linking with a key writes the pending link and keeps the creation's recovery wrap; a refused registration (invite,
   email taken, unreachable) leaves that wrap opening with the earlier recovery key. Repeated after a refusal or after
   a registration that committed, it reuses the pending link's keys without a new kit and opens the account. Only the
-  checked login stores the key and replaces the recovery wrap. A local recovery drops the pending link.
+  checked login stores the key and replaces the recovery wrap. A local recovery drops the pending link. Over an
+  account registered without the key, the retry turns it on with the saved kit, also after a lost or untaken change.
 - Recovery through the server and on the device online hand the key to the sign-in that follows (`RecoverPage`
   through `signInToAccount`, `RecoverSheet` to `SignInSheet`), which opens the account and stores it. Cut off
   after `sendNow`, the next login with the stored key is refused and the key from the kit opens the account.

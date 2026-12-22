@@ -98,8 +98,13 @@ registration never draws other keys. Refused, the creation's recovery wrap still
 only this vault, `linkAccountErrorMessage`; `linkFailureMessage` adds the note); linked with a new recovery key, the dialog and "Create a vault" say the
 earlier kit is void (`replacedKit`). A local recovery (`setLocalKeyMaterial`) drops the pending link in its transaction. Linking without
 a key writes no pending link.
-So a link without a key whose registration committed but lost its reply can't be finished with a key: the retry writes
-a pending link whose login the keyless account refuses every time. A local recovery drops the pending link. The next
-link without a key logs in to the account only if the local password is still the account's. A local recovery usually
-sets another one (the keyless account keeps the old one, `LinkRejectedError`): then recover the account on the server
-first, choosing no secret key and the local vault's password (ADR 0008 D4 Linking, also when the password changed).
+A link without a key whose registration committed but lost its reply can be retried with either choice. With a key, the
+login with it is refused, so `registerLocalVault` tries once without (only after a refusal, not after throttling or a
+network error). If that opens this vault's account (same account key and keypair), it turns the key on there within
+that login's session (`changeKeysInLoginSession`: a password change with the same password, the pending link's key and
+recovery wrap), and only then does the profile become linked. That session is never attached over another one or after
+a lock since the link started. A failed or unanswered change leaves the pending link (`unfinished`); the next retry
+finds the key on, or turns it on again. A local recovery drops the pending link. The next link logs in to
+the account only if the local password is still the account's. A local recovery usually sets another one (the account
+keeps the old one, `LinkRejectedError`): then recover the account on the server first, choosing no secret key and the
+local vault's password (ADR 0008 D4 Linking, also when the password changed).

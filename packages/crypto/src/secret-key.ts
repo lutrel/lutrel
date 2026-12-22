@@ -35,7 +35,7 @@ function keyValues(secretKey: SecretKey): number[] {
   const text = String.fromCharCode(...secretKey);
   if (secretKey.length !== SECRET_KEY_BYTES || !text.startsWith(PREFIX))
     throw new Error("not a canonical secret key");
-  return [...text.slice(PREFIX.length)].map((char) => {
+  return Array.from(text.slice(PREFIX.length), (char) => {
     const value = ALPHABET.indexOf(char);
     if (value < 0) throw new Error("not a canonical secret key");
     return value;
@@ -75,7 +75,7 @@ export function parseSecretKey(input: string): ParsedSecretKey {
   const compact = input.replace(/[\s-]+/g, "").toUpperCase();
   if (!compact.startsWith(PREFIX) || compact.length !== PREFIX.length + KEY_CHARS + 1)
     return { ok: false, reason: "invalid" };
-  const chars = [...compact.slice(PREFIX.length)].map((char) => LOOK_ALIKES[char] ?? char);
+  const chars = Array.from(compact.slice(PREFIX.length), (char) => LOOK_ALIKES[char] ?? char);
   const values = chars.map((char) => ALPHABET.indexOf(char));
   if (values.some((value) => value < 0)) return { ok: false, reason: "invalid" };
   const check = values.pop();

@@ -5,6 +5,10 @@ import {
   useLinkAccount,
 } from "@repo/client";
 import {
+  PasswordChangeFailedError,
+  PasswordChangeUnconfirmedError,
+} from "@repo/client/src/account/change-password";
+import {
   generateLocalVault,
   type NewLocalVault,
 } from "@repo/client/src/account/create-local-vault";
@@ -158,6 +162,21 @@ describe("useLinkAccount", () => {
     expect(store.saveAccount).not.toHaveBeenCalled();
     expect(linkServer).not.toHaveBeenCalled();
   });
+
+  it.each([new PasswordChangeFailedError(), new PasswordChangeUnconfirmedError()])(
+    "says the account exists when turning the key on didn't finish (%o)",
+    async (error) => {
+      registerLocalVault.mockRejectedValueOnce(error);
+      const { result } = renderLink();
+
+      await act(async () => {
+        expect(await result.current.linkAccount("alice@example.com", PASSWORD)).toBe(false);
+      });
+
+      expect(result.current.linkError).toBe("unfinished");
+      expect(store.saveAccount).not.toHaveBeenCalled();
+    },
+  );
 
   it("doesn't deny an account whose creation went unanswered, not even on the retry", async () => {
     registerLocalVault

@@ -18,11 +18,12 @@ export async function endUnusedSession(
     if (secretsStore.hasServerSession) return;
     try {
       await session.attach((...p) => secretsStore.unlockSession(...p));
-      await endServerSession(trpc);
+      // Not attached (locked meanwhile): another session's logout is not ours to send.
+      if (secretsStore.sessionId === params[0]) await endServerSession(trpc);
     } catch (e) {
       logError("Ending an unused session failed", e);
     } finally {
-      secretsStore.detachServer();
+      if (secretsStore.sessionId === params[0]) secretsStore.detachServer();
     }
   } finally {
     session.release();

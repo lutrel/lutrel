@@ -17,7 +17,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useCSSVariable } from "uniwind";
 import { CreateLocalVaultSheet } from "@/features/auth/components/CreateLocalVaultSheet";
 import { ProfileList } from "@/features/auth/components/ProfileList";
-import { RecoverSheet } from "@/features/auth/components/RecoverSheet";
+import { RecoverSheet, type RecoverSheetRef } from "@/features/auth/components/RecoverSheet";
 import { SignInSheet } from "@/features/auth/components/SignInSheet";
 import { SignUpSheet } from "@/features/auth/components/SignUpSheet";
 import type { SignInSheetRef } from "@/features/auth/use-secret-key-field";
@@ -46,7 +46,7 @@ export default function LoginScreen() {
   const muted = useCSSVariable("--color-muted-foreground") as string;
   const signInRef = useRef<SignInSheetRef>(null);
   const signUpRef = useRef<BottomSheetRef>(null);
-  const recoverRef = useRef<BottomSheetRef>(null);
+  const recoverRef = useRef<RecoverSheetRef>(null);
   const localVaultRef = useRef<BottomSheetRef>(null);
   const [recoverLocal, setRecoverLocal] = useState(false);
   const { profile, accountKeyMaterial, profiles, selectProfile } = useStore();
@@ -164,8 +164,9 @@ export default function LoginScreen() {
 
       <SignInSheet
         ref={signInRef}
-        onForgotPassword={(local) => {
+        onForgotPassword={(local, email) => {
           setRecoverLocal(local);
+          recoverRef.current?.prefill(email);
           recoverRef.current?.triggerShowHide(true);
         }}
       />

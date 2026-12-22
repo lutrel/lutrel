@@ -20,7 +20,13 @@ import {
   wipe,
 } from "@repo/crypto";
 import type { MemberVault } from "@repo/schema";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { secretsStore } from "@repo/store";
+import { TRPCClientError } from "@trpc/client";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  PasswordChangeFailedError,
+  PasswordChangeUnconfirmedError,
+} from "../src/account/change-password";
 import { generateLocalVault } from "../src/account/create-local-vault";
 import {
   LinkAccountMismatchError,
@@ -33,9 +39,11 @@ import {
 } from "../src/account/link-local-vault";
 import { loginUser, OpaqueLoginFailedError } from "../src/login";
 import { b64ToBytes, bytesToB64 } from "../src/opaque";
+import { wrapRecovery } from "../src/recover";
 import { RegistrationFinishFailedError } from "../src/register";
 
 type FinishInput = Parameters<LinkTRPCClient["register"]["finishRegistration"]["mutate"]>[0];
+type Change = Parameters<LinkTRPCClient["user"]["finishPasswordChange"]["mutate"]>[0];
 
 const PASSWORD = "correct horse battery staple";
 const EMAIL = "alice@example.com";
@@ -51,9 +59,57 @@ async function fakeServer() {
   const accounts = new Map<string, FinishInput & { userId: string }>();
   const attempts = new Map<string, { email: string; expected: string }>();
   const finished: FinishInput[] = [];
-  const state = { refuseFinish: false };
+  const state = { refuseFinish: false, changeReply: "ok" as "ok" | "lost" | "not_taken" };
+  const changes = new Map<string, string>();
+  const calls = { startLogin: 0, finishPasswordChange: 0, logout: 0 };
 
   const trpc = {
+    user: {
+      startPasswordChange: {
+        mutate: async ({
+          email,
+          registrationRequest,
+        }: {
+          email: string;
+          registrationRequest: string;
+        }) => {
+          // `freshAuthProcedure`: signed with the login's session.
+          if (!secretsStore.hasServerSession) throw new Error("UNAUTHORIZED");
+          const req = RegistrationRequest.deserialize(cfg, b64ToBytes(registrationRequest));
+          const resp = await server.registerInit(req, email);
+          if (resp instanceof Error) throw resp;
+          const attemptId = crypto.randomUUID();
+          changes.set(attemptId, email);
+          return { attemptId, registrationResponse: bytesToB64(resp.serialize()) };
+        },
+      },
+      finishPasswordChange: {
+        mutate: async ({ attemptId, registrationRecord, serverKeyWrap, recoveryKeys }: Change) => {
+          if (!secretsStore.hasServerSession) throw new Error("UNAUTHORIZED");
+          calls.finishPasswordChange += 1;
+          if (state.changeReply === "not_taken") throw new Error("network");
+          const account = accounts.get(changes.get(attemptId)!)!;
+          const {
+            recoveryKekSalt,
+            recoveryVerifier,
+            encryptedAccountKeyRecovery,
+            accountKeyEncryptionNonceRecovery,
+          } = account.userKeys;
+          account.registrationRecord = registrationRecord;
+          account.userKeys = {
+            ...(recoveryKeys ?? {
+              recoveryKekSalt,
+              recoveryVerifier,
+              encryptedAccountKeyRecovery,
+              accountKeyEncryptionNonceRecovery,
+            }),
+            ...serverKeyWrap,
+          };
+          if (state.changeReply === "lost") throw new Error("network");
+          return { ok: true };
+        },
+      },
+    },
     register: {
       startRegistration: {
         mutate: async ({
@@ -76,6 +132,11 @@ async function fakeServer() {
       },
     },
     login: {
+      logout: {
+        mutate: async () => {
+          calls.logout += 1;
+        },
+      },
       startLogin: {
         mutate: async ({
           email,
@@ -84,6 +145,7 @@ async function fakeServer() {
           email: string;
           startLoginRequest: string;
         }) => {
+          calls.startLogin += 1;
           const account = accounts.get(email);
           if (!account) throw new Error("no such account (the real server fakes a KE2)");
           const ke1 = KE1.deserialize(cfg, b64ToBytes(startLoginRequest));
@@ -134,7 +196,7 @@ async function fakeServer() {
     },
   } as unknown as LinkTRPCClient;
 
-  return { trpc, finished, accounts, state };
+  return { trpc, finished, accounts, state, calls };
 }
 
 async function localKeyring(
@@ -309,5 +371,165 @@ describe("an account with a secret key", () => {
       OpaqueLoginFailedError,
     );
     expect((await login(trpc, PASSWORD)).accountKey).toEqual(accountKey);
+  });
+});
+// PB-245: a keyless registration whose reply was lost, retried with a secret key (ADR 0008 D4).
+describe("registerLocalVault over an account registered without the key", () => {
+  const login = (trpc: LinkTRPCClient, secretKey?: Uint8Array) =>
+    loginUser(trpc, async () => {}, EMAIL, PASSWORD, undefined, secretKey);
+
+  /** The keyless account, and the retry's keys: a secret key and a new recovery wrap. */
+  async function stuck() {
+    const server = await fakeServer();
+    const [keyring, accountKey] = await localKeyring();
+    await registerLocalVault(server.trpc, EMAIL, PASSWORD, keyring, accountKey);
+    const recovery = await wrapRecovery(accountKey, genKey());
+    const secretKey = generateSecretKey();
+    const link = () =>
+      registerLocalVault(
+        server.trpc,
+        EMAIL,
+        PASSWORD,
+        { ...keyring, recovery },
+        accountKey,
+        "spent-invite",
+        secretKey,
+      );
+    // The invite is spent by now.
+    server.state.refuseFinish = true;
+    server.calls.startLogin = 0;
+    return { ...server, keyring, accountKey, recovery, secretKey, link };
+  }
+
+  it("turns the key and the saved kit's recovery wrap on, then hands back that login's session", {
+    timeout: 30_000,
+  }, async () => {
+    const { trpc, accounts, calls, recovery, secretKey, link } = await stuck();
+
+    const { info, session } = await link();
+
+    // The refused login with the key and the one without it: the change logs in no third time.
+    expect(calls.startLogin).toBe(2);
+    expect(accounts.get(EMAIL)!.userKeys).toMatchObject(recovery);
+    const { recoveryVerifier: _v, ...wrap } = recovery;
+    expect(info.recoveryKeys).toEqual(wrap);
+    expect(session[1].some((b) => b !== 0)).toBe(true);
+    expect(secretsStore.hasServerSession).toBe(false);
+    await expect(login(trpc)).rejects.toThrow(OpaqueLoginFailedError);
+    await expect(login(trpc, secretKey)).resolves.toBeDefined();
+  });
+
+  it.each([
+    ["lost", 1],
+    ["not_taken", 2],
+  ] as const)(
+    "finishes on the next retry after a %s password change",
+    {
+      timeout: 30_000,
+    },
+    async (reply, sent) => {
+      const { accounts, state, calls, recovery, link } = await stuck();
+      state.changeReply = reply;
+
+      await expect(link()).rejects.toThrow(PasswordChangeUnconfirmedError);
+      expect(calls.logout).toBe(1);
+      expect(secretsStore.hasServerSession).toBe(false);
+
+      state.changeReply = "ok";
+      await expect(link()).resolves.toBeDefined();
+      expect(calls.finishPasswordChange).toBe(sent);
+      expect(accounts.get(EMAIL)!.userKeys).toMatchObject(recovery);
+    },
+  );
+
+  it("never changes an account holding another vault's keys", { timeout: 30_000 }, async () => {
+    const { trpc, calls, accountKey, secretKey } = await stuck();
+    const [other] = await localKeyring();
+
+    await expect(
+      registerLocalVault(trpc, EMAIL, PASSWORD, other, accountKey, undefined, secretKey),
+    ).rejects.toThrow(LinkAccountMismatchError);
+    expect(calls.finishPasswordChange).toBe(0);
+  });
+
+  it("stays rejected when the password opens it neither way", { timeout: 30_000 }, async () => {
+    const { trpc, state, calls, keyring, accountKey, secretKey } = await stuck();
+    state.refuseFinish = false;
+
+    await expect(
+      registerLocalVault(
+        trpc,
+        EMAIL,
+        "another password",
+        keyring,
+        accountKey,
+        undefined,
+        secretKey,
+      ),
+    ).rejects.toThrow(LinkRejectedError);
+    expect(calls.startLogin).toBe(2);
+  });
+
+  const attachOther = () =>
+    secretsStore.unlockSession("other", new Uint8Array(32).fill(7), new Uint8Array(32));
+
+  it("attaches nothing to a vault locked during the link, and still ends its login", {
+    timeout: 30_000,
+  }, async () => {
+    const { trpc, calls, link } = await stuck();
+    const finishLogin = trpc.login.finishLogin.mutate;
+    vi.spyOn(trpc.login.finishLogin, "mutate").mockImplementation(async (...args) => {
+      const reply = await finishLogin(...args);
+      secretsStore.lock();
+      return reply;
+    });
+
+    await expect(link()).rejects.toThrow(PasswordChangeFailedError);
+    expect(calls.finishPasswordChange).toBe(0);
+    expect(calls.logout).toBe(1);
+    expect(secretsStore.hasServerSession).toBe(false);
+  });
+
+  it("leaves a session attached meanwhile alone", { timeout: 30_000 }, async () => {
+    const { calls, link } = await stuck();
+    await attachOther();
+
+    await expect(link()).rejects.toThrow(PasswordChangeFailedError);
+    expect(secretsStore.sessionId).toBe("other");
+    expect(calls.finishPasswordChange).toBe(0);
+    expect(calls.logout).toBe(0);
+    secretsStore.lock();
+  });
+
+  it("detaches only its own session: a lock and another sign-in during the change", {
+    timeout: 30_000,
+  }, async () => {
+    const { trpc, calls, link } = await stuck();
+    vi.spyOn(trpc.user.startPasswordChange, "mutate").mockImplementation(async () => {
+      secretsStore.lock();
+      await attachOther();
+      throw new Error("network");
+    });
+
+    await expect(link()).rejects.toThrow(PasswordChangeFailedError);
+    expect(secretsStore.sessionId).toBe("other");
+    expect(calls.logout).toBe(0);
+    secretsStore.lock();
+  });
+
+  it.each([
+    [
+      new TRPCClientError("slow down", {
+        result: { error: { data: { httpStatus: 429 } } },
+      } as never),
+    ],
+    [new Error("network")],
+  ])("tries without the key after a refusal only, not after %o", async (error) => {
+    const { trpc, calls, link } = await stuck();
+    const startLogin = vi.spyOn(trpc.login.startLogin, "mutate").mockRejectedValue(error);
+
+    await expect(link()).rejects.toThrow();
+    expect(startLogin).toHaveBeenCalledTimes(1);
+    expect(calls.finishPasswordChange).toBe(0);
   });
 });

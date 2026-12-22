@@ -450,9 +450,10 @@ function EmailStep({
                 )}
               />
               {linkError && <LinkErrorBox error={linkError} newKit={newKit} />}
-              {linkError && linkError !== "registration_unconfirmed" && keySaved && (
-                <SavedKeyNote newKit={newKit} />
-              )}
+              {linkError &&
+                linkError !== "registration_unconfirmed" &&
+                linkError !== "unfinished" &&
+                keySaved && <SavedKeyNote newKit={newKit} />}
               {error}
               <div className="flex flex-col gap-3">
                 <CreateAccountButton retry={!!linkError} loading={loading} />

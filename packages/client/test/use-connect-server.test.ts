@@ -626,4 +626,56 @@ describe("useConnectServer — the secret key", () => {
 
     expect(store.saveSecretKey).not.toHaveBeenCalled();
   });
+
+  /** An auto reconnect held in its login, which then ends with `outcome`. */
+  function heldReconnect(
+    connect: ReturnType<typeof useConnectServer>["connect"],
+    outcome: Error | null,
+  ) {
+    let finish!: () => void;
+    loginWithOpaquePassword.mockImplementationOnce(async (_trpc, session: LoginSessionFn) => {
+      await session("s-0", new Uint8Array(32).fill(4), salt());
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      if (outcome) throw outcome;
+      return { ...info, accountKey: local.accountKey.slice() };
+    });
+    const result = connect(opaque(7));
+    return { result, finish: async () => vi.waitFor(() => finish()) };
+  }
+
+  it("logs in with a typed key after the reconnect in flight failed, never beside it", async () => {
+    loginWorks();
+    const seen = recordDerivations();
+    const secretKey = generateSecretKey();
+    const typed = secretKey.slice();
+    const { connect } = renderConnect();
+    const auto = heldReconnect(connect, new OpaqueLoginFailedError());
+
+    const second = connect(PASSWORD, secretKey);
+    await vi.waitFor(() => expect(loginWithOpaquePassword).toHaveBeenCalledOnce());
+    expect(seen).toEqual([]);
+    await auto.finish();
+
+    expect(await Promise.all([auto.result, second])).toEqual(["rejected", "online"]);
+    expect(seen).toEqual([typed]);
+    expect(loginWithOpaquePassword).toHaveBeenCalledTimes(2);
+  });
+
+  it("sends no second login when the reconnect in flight got online", async () => {
+    const seen = recordDerivations();
+    attachServer.mockImplementation(async (sessionId, sessionKey, authSalt) =>
+      secretsStore.unlockSession(sessionId, sessionKey, authSalt),
+    );
+    const { connect } = renderConnect();
+    const auto = heldReconnect(connect, null);
+
+    const second = connect(PASSWORD, generateSecretKey());
+    await auto.finish();
+
+    expect(await Promise.all([auto.result, second])).toEqual(["online", "online"]);
+    expect(seen).toEqual([]);
+    expect(loginWithOpaquePassword).toHaveBeenCalledOnce();
+  });
 });

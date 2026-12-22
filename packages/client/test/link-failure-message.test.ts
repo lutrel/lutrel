@@ -20,6 +20,9 @@ describe("linkFailureMessage (ADR 0008 D4, Linking)", () => {
     expect(linkFailureMessage("wrong_password", true, true)).toBe(
       LINK_ACCOUNT_ERROR_MESSAGES.wrong_password,
     );
+    expect(linkFailureMessage("unfinished", true, true)).toBe(
+      LINK_ACCOUNT_ERROR_MESSAGES.unfinished,
+    );
     expect(linkFailureMessage("registration_unconfirmed", true, true)).toBe(
       linkAccountErrorMessage("registration_unconfirmed", true),
     );
