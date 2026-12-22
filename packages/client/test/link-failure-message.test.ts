@@ -21,10 +21,22 @@ describe("linkFailureMessage (ADR 0008 D4, Linking)", () => {
       LINK_ACCOUNT_ERROR_MESSAGES.wrong_password,
     );
     expect(linkFailureMessage("unfinished", true, true)).toBe(
-      LINK_ACCOUNT_ERROR_MESSAGES.unfinished,
+      linkAccountErrorMessage("unfinished", true),
     );
     expect(linkFailureMessage("registration_unconfirmed", true, true)).toBe(
       linkAccountErrorMessage("registration_unconfirmed", true),
     );
+  });
+
+  it("after an unfinished link, says other recovery keys stop working, with or without a new kit", () => {
+    for (const newKit of [false, true])
+      expect(linkAccountErrorMessage("unfinished", newKit)).toMatch(
+        /recovery keys? .*from a server recovery or another device .*no longer work/,
+      );
+  });
+
+  it("speaks of a kit after an unfinished link only when it made one", () => {
+    expect(linkFailureMessage("unfinished", false, false)).not.toMatch(/kit|secret key|earlier/);
+    expect(linkFailureMessage("unfinished", true, true)).toMatch(/emergency kit/);
   });
 });

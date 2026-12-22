@@ -1,4 +1,5 @@
-import type { LinkKit } from "@repo/client";
+import { LINK_REPLACED_RECOVERY_NOTE, type LinkKit } from "@repo/client";
+import { toast } from "@repo/ui";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fill, renderWithProviders, screen, waitFor } from "@/test/render";
@@ -10,6 +11,7 @@ let mockKit: LinkKit | null = null;
 let mockPendingLink = false;
 let mockLinkError: string | undefined;
 let mockNewKit = false;
+let mockNote: string | undefined;
 
 vi.mock("@repo/client", async (importActual) => ({
   ...(await importActual<object>()),
@@ -23,8 +25,13 @@ vi.mock("@repo/client", async (importActual) => ({
     onKitSaved,
     pendingLink: mockPendingLink,
     pendingNewKit: mockNewKit,
-    replacedKit: () => false,
+    linkedNote: () => mockNote,
   }),
+}));
+
+vi.mock("@repo/ui", async (importActual) => ({
+  ...(await importActual<object>()),
+  toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }),
 }));
 
 const PASSWORD = "hunter2hunter2";
@@ -41,6 +48,8 @@ describe("CreateAccountDialog (ADR 0008 D4, D6)", () => {
     mockPendingLink = false;
     mockLinkError = undefined;
     mockNewKit = false;
+    mockNote = undefined;
+    vi.mocked(toast.success).mockClear();
     linkAccount.mockResolvedValue(true);
   });
 
@@ -66,6 +75,23 @@ describe("CreateAccountDialog (ADR 0008 D4, D6)", () => {
     await waitFor(() =>
       expect(linkAccount).toHaveBeenCalledWith("alice@example.com", PASSWORD, "", undefined),
     );
+  });
+
+  it("after the link, shows the hook's note, and none without one", async () => {
+    mockNote = LINK_REPLACED_RECOVERY_NOTE;
+    const onOpenChange = vi.fn();
+    renderWithProviders(<CreateAccountDialog open onOpenChange={onOpenChange} />);
+    await submit();
+
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(LINK_REPLACED_RECOVERY_NOTE));
+
+    mockNote = undefined;
+    vi.mocked(toast.success).mockClear();
+    onOpenChange.mockClear();
+    await submit();
+
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(toast.success).not.toHaveBeenCalled();
   });
 
   it("shows the link's kit with both keys", async () => {

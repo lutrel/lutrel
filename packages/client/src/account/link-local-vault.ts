@@ -4,6 +4,7 @@ import {
   isCompleteKeyChain,
   type MemberVault,
   type RecoveryKeySchema,
+  type RecoveryWrapSchema,
 } from "@repo/schema";
 import { secretsStore } from "@repo/store";
 import type { AppRouter } from "@repo/types";
@@ -58,6 +59,8 @@ export class LinkAccountMismatchError extends Error {
 export type LinkedAccount = {
   info: Omit<AccountLogin, "accountKey">;
   session: Parameters<LoginSessionFn>;
+  /** The account held another recovery wrap: it has the vault's now, so another key is void. */
+  replacedRecovery: boolean;
 };
 
 /** What linking uploads besides the server's wrap of the account key, which the registration makes. */
@@ -168,8 +171,17 @@ async function logInToRegistered(
   }
 }
 
-/** Turns the link's key and recovery wrap on in a keyless login's session, ending it on failure. */
-async function turnKeyOn(
+/** Field by field: the server's wrap comes back without the verifier. */
+function sameRecoveryWrap(a: RecoveryWrapSchema, b: RecoveryWrapSchema): boolean {
+  return (
+    a.recoveryKekSalt === b.recoveryKekSalt &&
+    a.encryptedAccountKeyRecovery === b.encryptedAccountKeyRecovery &&
+    a.accountKeyEncryptionNonceRecovery === b.accountKeyEncryptionNonceRecovery
+  );
+}
+
+/** Replaces the recovery wrap (and turns the key on) in the login's session, ending it on failure. */
+async function changeAfterLogin(
   trpc: LinkTRPCClient,
   session: LinkedAccount["session"],
   account: Parameters<typeof changeKeysInLoginSession>[2],
@@ -199,6 +211,9 @@ async function turnKeyOn(
  * With `secretKey`, an account that refuses it is tried once without: a registration without a key
  * may have committed unseen. If that opens this vault's account, `secretKey` and `recovery` are
  * turned on there before this resolves (ADR 0008 D4, Linking).
+ *
+ * An account holding another recovery wrap than `recovery` (a local recovery since it was
+ * registered) gets `recovery` before this resolves.
  *
  * `accountKey`: the vault's, for the server's wrap. It is not wiped.
  *
@@ -249,15 +264,16 @@ export async function registerLocalVault(
     if (!sameKey || info.userKeyPair.publicKey !== keyring.userKeyPair.publicKey)
       throw new LinkAccountMismatchError(session);
 
-    if (!keyless || !key) return { info, session };
-    const recoveryKeys = await turnKeyOn(
+    const replacedRecovery = !sameRecoveryWrap(info.recoveryKeys, recovery);
+    if (!keyless && !replacedRecovery) return { info, session, replacedRecovery };
+    const recoveryKeys = await changeAfterLogin(
       trpc,
       session,
       { email, password, accountKey, epoch },
       { newKey: key, recoveryKeys: recovery },
     );
     // The login's recovery wrap is the one just replaced.
-    return { info: { ...info, recoveryKeys }, session };
+    return { info: { ...info, recoveryKeys }, session, replacedRecovery };
   } finally {
     if (key) wipe(key);
   }

@@ -1,3 +1,4 @@
+import { LINK_REPLACED_KIT_NOTE } from "@repo/client";
 import { toast } from "@repo/ui";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -18,7 +19,7 @@ let mockCreateError: string | undefined;
 let mockLinkError: string | undefined;
 let mockPersistent: boolean | null = true;
 let mockNewKit = false;
-let mockReplacedKit = false;
+let mockNote: string | undefined;
 
 // The real `useCreateVault` over its two steps.
 vi.mock("@repo/client/src/hooks/use-create-local-vault", () => ({
@@ -35,7 +36,7 @@ vi.mock("@repo/client/src/hooks/use-link-account", async (importActual) => {
       onKitSaved: vi.fn(),
       pendingLink: false,
       pendingNewKit: mockNewKit,
-      replacedKit: () => mockReplacedKit,
+      linkedNote: () => mockNote,
     }),
     linkAccountErrorMessage: actual.linkAccountErrorMessage,
     LINK_REPLACED_KIT_NOTE: actual.LINK_REPLACED_KIT_NOTE,
@@ -112,7 +113,7 @@ describe("CreateVaultPage", () => {
     mockLinkError = undefined;
     mockPersistent = true;
     mockNewKit = false;
-    mockReplacedKit = false;
+    mockNote = undefined;
     vi.mocked(toast.success).mockClear();
     createLocalVault.mockImplementation(async () => new Uint8Array([1, 2, 3]));
     finishLocalVault.mockResolvedValue("opened");
@@ -280,7 +281,7 @@ describe("CreateVaultPage", () => {
     expect(toast.success).not.toHaveBeenCalled();
 
     linkAccount.mockImplementationOnce(async () => {
-      mockReplacedKit = true;
+      mockNote = LINK_REPLACED_KIT_NOTE;
       return true;
     });
     await userEvent.click(screen.getByRole("button", { name: /try again/i }));

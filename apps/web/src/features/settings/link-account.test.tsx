@@ -1,5 +1,7 @@
 import {
   LINK_ACCOUNT_ERROR_MESSAGES,
+  LINK_REPLACED_KIT_NOTE,
+  LINK_REPLACED_RECOVERY_NOTE,
   linkAccountErrorMessage,
   SessionContext,
   useLinkAccount,
@@ -227,6 +229,23 @@ describe("useLinkAccount", () => {
     expect(result.current.linkError).toBeUndefined();
   });
 
+  it.each([
+    [true, LINK_REPLACED_RECOVERY_NOTE],
+    [false, undefined],
+  ])("replaced the account's recovery wrap: %s, notes it only then", async (replaced, note) => {
+    registerLocalVault.mockImplementationOnce(async () => ({
+      ...(await registerLocalVault.getMockImplementation()!()),
+      replacedRecovery: replaced,
+    }));
+    const { result } = renderLink();
+
+    await act(async () => {
+      expect(await result.current.linkAccount("alice@example.com", PASSWORD)).toBe(true);
+    });
+
+    expect(result.current.linkedNote()).toBe(note);
+  });
+
   it("wipes the session key when attaching it fails", async () => {
     const sessionKey = new Uint8Array(32).fill(5);
     registerLocalVault.mockImplementationOnce(async () => ({
@@ -377,7 +396,24 @@ describe("useLinkAccount with a secret key (ADR 0008 D4, Linking)", () => {
     );
     expect(storedKeys).toEqual([secretKey]);
     expect(store.saveSecretKey).not.toHaveBeenCalled();
-    expect(result.current.replacedKit()).toBe(true);
+    expect(result.current.linkedNote()).toBe(LINK_REPLACED_KIT_NOTE);
+  });
+
+  it("notes only the voided kit when a new kit's link replaced the account's wrap too", async () => {
+    const registered = registerLocalVault.getMockImplementation()!;
+    registerLocalVault.mockImplementation(async (...args: unknown[]) => ({
+      ...(await registered(...args)),
+      replacedRecovery: true,
+    }));
+    const { result } = renderLink();
+    const { done } = await startWithKit(result);
+
+    await act(async () => {
+      result.current.onKitSaved();
+      expect(await done).toBe(true);
+    });
+
+    expect(result.current.linkedNote()).toBe(LINK_REPLACED_KIT_NOTE);
   });
 
   it("seals the key and the new recovery wrap in the pending link, under the account key", async () => {
@@ -444,7 +480,7 @@ describe("useLinkAccount with a secret key (ADR 0008 D4, Linking)", () => {
     expect(usedKeys[0]).toEqual(secretKey);
     expect(secretKey.some((b) => b !== 0)).toBe(true);
     expect(store.vault.setPendingLink).toHaveBeenCalledOnce();
-    expect(result.current.replacedKit()).toBe(false);
+    expect(result.current.linkedNote()).toBeUndefined();
     expect(result.current.pendingNewKit).toBe(false);
   });
 

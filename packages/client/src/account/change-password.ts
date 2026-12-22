@@ -173,8 +173,8 @@ export async function changeAccountSecretKey(
 }
 
 /**
- * Turn the secret key on within the session a password login just returned (ADR 0008 D4, Linking):
- * it is fresh, so there is no second login, and the server keeps it through the change. `session`
+ * Replace the recovery wrap within the session a password login just returned, with `newKey` turned
+ * or kept on (ADR 0008 D4, Linking): it is fresh, so no second login, and the server keeps it. `session`
  * stays the caller's: a copy of its key signs the requests and is detached again. `epoch`: the
  * store's `lockEpoch` when the link started.
  *
@@ -189,7 +189,7 @@ export async function changeKeysInLoginSession(
     accountKey,
     epoch,
   }: { email: string; password: string; accountKey: Uint8Array; epoch: number },
-  { newKey, recoveryKeys }: { newKey: SecretKey; recoveryKeys: RecoveryKeySchema },
+  { newKey, recoveryKeys }: { newKey: SecretKey | undefined; recoveryKeys: RecoveryKeySchema },
 ): Promise<void> {
   // Never into a vault locked or switched since, nor over another session.
   if (secretsStore.lockEpoch !== epoch || secretsStore.hasServerSession)

@@ -16,6 +16,7 @@ import {
   opaqueConfig,
   rotateVaultKey,
   setPasswordKekParams,
+  unwrapAccountKeyWithRecoveryKey,
   unwrapVaultKey,
   wipe,
 } from "@repo/crypto";
@@ -406,8 +407,9 @@ describe("registerLocalVault over an account registered without the key", () => 
   }, async () => {
     const { trpc, accounts, calls, recovery, secretKey, link } = await stuck();
 
-    const { info, session } = await link();
+    const { info, session, replacedRecovery } = await link();
 
+    expect(replacedRecovery).toBe(true);
     // The refused login with the key and the one without it: the change logs in no third time.
     expect(calls.startLogin).toBe(2);
     expect(accounts.get(EMAIL)!.userKeys).toMatchObject(recovery);
@@ -531,5 +533,118 @@ describe("registerLocalVault over an account registered without the key", () => 
     await expect(link()).rejects.toThrow();
     expect(startLogin).toHaveBeenCalledTimes(1);
     expect(calls.finishPasswordChange).toBe(0);
+  });
+});
+
+// PB-248: a local recovery after a link that didn't finish gives the vault a new recovery wrap.
+describe("registerLocalVault after a local recovery", () => {
+  const login = (trpc: LinkTRPCClient, secretKey?: Uint8Array) =>
+    loginUser(trpc, async () => {}, EMAIL, PASSWORD, undefined, secretKey);
+
+  /** A link without a key whose reply was lost, then a local recovery that keeps the password. */
+  async function recovered() {
+    const server = await fakeServer();
+    const [keyring, accountKey] = await localKeyring();
+    vi.spyOn(server.trpc.login.startLogin, "mutate").mockRejectedValueOnce(new Error("network"));
+    await expect(
+      registerLocalVault(server.trpc, EMAIL, PASSWORD, keyring, accountKey),
+    ).rejects.toThrow();
+    expect(server.accounts.get(EMAIL)!.userKeys).toMatchObject(keyring.recovery);
+
+    const recoveryKey = genKey();
+    const recovery = await wrapRecovery(accountKey, recoveryKey);
+    const link = () =>
+      registerLocalVault(server.trpc, EMAIL, PASSWORD, { ...keyring, recovery }, accountKey);
+    return { ...server, accountKey, recovery, recoveryKey, link };
+  }
+
+  it("puts the vault's recovery wrap on the account before resolving, for the profile too", {
+    timeout: 30_000,
+  }, async () => {
+    const { trpc, accounts, calls, accountKey, recovery, recoveryKey, link } = await recovered();
+
+    const { info, session, replacedRecovery } = await link();
+
+    expect(replacedRecovery).toBe(true);
+    const { userKeys } = accounts.get(EMAIL)!;
+    expect(userKeys).toMatchObject(recovery);
+    await expect(unwrapAccountKeyWithRecoveryKey(recoveryKey, userKeys)).resolves.toEqual(
+      accountKey,
+    );
+    const { recoveryVerifier: _v, ...wrap } = recovery;
+    expect(info.recoveryKeys).toEqual(wrap);
+    expect(calls.finishPasswordChange).toBe(1);
+    expect(session[1].some((b) => b !== 0)).toBe(true);
+    expect(secretsStore.hasServerSession).toBe(false);
+    await expect(login(trpc)).resolves.toBeDefined();
+  });
+
+  it("sends nothing when the account's wrap is the vault's", { timeout: 30_000 }, async () => {
+    const { calls, link } = await recovered();
+    await link();
+
+    await expect(link()).resolves.toMatchObject({ replacedRecovery: false });
+
+    expect(calls.finishPasswordChange).toBe(1);
+  });
+
+  it.each([
+    ["lost", 1],
+    ["not_taken", 2],
+  ] as const)(
+    "finishes on the next retry after a %s change of the wrap",
+    { timeout: 30_000 },
+    async (reply, sent) => {
+      const { accounts, state, calls, recovery, link } = await recovered();
+      state.changeReply = reply;
+
+      await expect(link()).rejects.toThrow(PasswordChangeUnconfirmedError);
+      expect(calls.logout).toBe(1);
+      expect(secretsStore.hasServerSession).toBe(false);
+
+      state.changeReply = "ok";
+      await expect(link()).resolves.toBeDefined();
+      expect(calls.finishPasswordChange).toBe(sent);
+      expect(accounts.get(EMAIL)!.userKeys).toMatchObject(recovery);
+    },
+  );
+
+  it("resolves nothing when the vault is locked during the change, and the retry finishes it", {
+    timeout: 30_000,
+  }, async () => {
+    const { trpc, accounts, calls, recovery, link } = await recovered();
+    const start = trpc.user.startPasswordChange.mutate;
+    const spy = vi
+      .spyOn(trpc.user.startPasswordChange, "mutate")
+      .mockImplementation(async (...args) => {
+        const reply = await start(...args);
+        secretsStore.lock();
+        return reply;
+      });
+
+    await expect(link()).rejects.toThrow();
+    expect(accounts.get(EMAIL)!.userKeys).not.toMatchObject(recovery);
+    expect(calls.logout).toBe(1);
+    expect(secretsStore.hasServerSession).toBe(false);
+
+    spy.mockRestore();
+    await link();
+    expect(accounts.get(EMAIL)!.userKeys).toMatchObject(recovery);
+  });
+
+  it("keeps the secret key the login used", { timeout: 30_000 }, async () => {
+    const { trpc, accounts } = await fakeServer();
+    const [keyring, accountKey] = await localKeyring();
+    const secretKey = generateSecretKey();
+    const link = (next: LocalVaultKeyring) =>
+      registerLocalVault(trpc, EMAIL, PASSWORD, next, accountKey, undefined, secretKey);
+    await link(keyring);
+    const recovery = await wrapRecovery(accountKey, genKey());
+
+    await link({ ...keyring, recovery });
+
+    expect(accounts.get(EMAIL)!.userKeys).toMatchObject(recovery);
+    await expect(login(trpc, secretKey)).resolves.toBeDefined();
+    await expect(login(trpc)).rejects.toThrow(OpaqueLoginFailedError);
   });
 });

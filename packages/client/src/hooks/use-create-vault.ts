@@ -32,7 +32,7 @@ export function useCreateVault({ onOpening }: { onOpening?: () => void } = {}) {
     onKitSaved,
     pendingLink,
     pendingNewKit,
-    replacedKit,
+    linkedNote,
   } = useLinkAccount();
   const [created, setCreated] = useState(false);
   const [opened, setOpened] = useState(false);
@@ -135,7 +135,7 @@ export function useCreateVault({ onOpening }: { onOpening?: () => void } = {}) {
     pendingLink,
     /** The pending link holds a new recovery key, `useLinkAccount`. */
     pendingNewKit,
-    /** Linked with a new recovery key: the earlier kit is void, `useLinkAccount`. */
-    replacedKit,
+    /** What to say once the link went through, `useLinkAccount`. */
+    linkedNote,
   };
 }

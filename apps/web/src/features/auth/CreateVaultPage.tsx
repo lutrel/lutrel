@@ -1,6 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
-  LINK_REPLACED_KIT_NOTE,
   type LinkAccountError,
   linkAccountErrorMessage,
   type NewRecoveryKey,
@@ -88,7 +87,8 @@ function useCreateVaultFlow() {
 
   const linked = () => {
     holdRedirect(false);
-    if (vaultCreation.replacedKit()) toast.success(LINK_REPLACED_KIT_NOTE);
+    const note = vaultCreation.linkedNote();
+    if (note) toast.success(note);
   };
 
   const keepLocal = () => {

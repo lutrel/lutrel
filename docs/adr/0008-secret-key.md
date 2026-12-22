@@ -201,15 +201,25 @@ login. That is the only cost, in every flow.
   refused and the change is made again. An account that fails the checks, or that the password opens neither way, is
   refused as before, and the session is ended.
 
+  **A local recovery since the registration.** The recovery key the user saved last must not be replaced on the
+  device by the account's older one. So when the login returns another recovery wrap than the one being linked (the
+  vault's, or the pending link's), the link puts that wrap and its verifier on the account before 3, through the same
+  password change in the login's session, keeping the secret key the login used (or none). The server returns no
+  verifier, so the three wrap fields are compared; equal wraps send nothing. A failed or unanswered change links
+  nothing and leaves the device's wrap; the next link finishes it.
+
   A local recovery (`setLocalKeyMaterial`, ADR 0001 D10) drops the pending link in its transaction and issues its own
   kit with the recovery key alone: the pending link was never proven, and the next link offers the choice again. If
   that link's registration had committed, its account keeps the email and the old password, and the next link is
   refused as "email taken". The way out is recovering that account with the dropped kit (D7), choosing the local
   vault's password as the new one and "No secret key": the next link, with a key or without, logs in to that account
-  (with a key, turning it on as above). The same way out holds when the local password changed after the registration
-  committed. The key can be turned on in the settings once linked, and turned off there too. Linking without a key
-  writes no pending link: no new recovery key, no kit, as today. `CreateAccountDialog` and `CreateAccountSheet` gain
-  the kit step.
+  (with a key, turning it on as above). That link puts the local vault's recovery wrap on the account (above), so the
+  local recovery's key holds and the one issued by the server recovery stops working. The same goes for a key rotated
+  from another device. A link that replaced the account's wrap without making a new kit says so; since a retry after a
+  lost reply finds the wraps equal, the "didn't finish" message says it as well. The same way out holds when the
+  local password changed after the registration committed. The key can be turned on in the settings once linked, and
+  turned off there too. Linking without a key writes no pending link: no new recovery key, no kit, as today.
+  `CreateAccountDialog` and `CreateAccountSheet` gain the kit step.
 
 ### D5 — Adding a device: setup code and manual entry
 

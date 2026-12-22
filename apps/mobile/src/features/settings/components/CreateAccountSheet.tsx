@@ -2,7 +2,6 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import {
   LINK_ACCOUNT_INTRO,
   LINK_KIT_DESCRIPTION,
-  LINK_REPLACED_KIT_NOTE,
   type LinkKit,
   linkFailureMessage,
   useAppConfig,
@@ -75,7 +74,8 @@ export function CreateAccountSheet({ ref }: { ref: Ref<BottomSheetRef> }) {
     if (!(await link.linkAccount(email, password, invite, secretKey ? "new" : undefined))) return;
     reset();
     sheetRef.current?.triggerShowHide(false);
-    if (link.replacedKit()) toast.success(LINK_REPLACED_KIT_NOTE);
+    const note = link.linkedNote();
+    if (note) toast.success(note);
   };
 
   return (

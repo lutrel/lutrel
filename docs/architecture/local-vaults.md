@@ -97,7 +97,7 @@ exists, the link step offers no choice and uses it (`pendingLink`), so a retry a
 registration never draws other keys. Refused, the creation's recovery wrap still opens with the earlier key
 (`PENDING_LINK_FAILED_NOTE`; while it holds a new recovery key, `pendingNewKit`, a failure says the earlier key opens
 only this vault, `linkAccountErrorMessage`; `linkFailureMessage` adds the note); linked with a new recovery key, the dialog and "Create a vault" say the
-earlier kit is void (`replacedKit`). A local recovery (`setLocalKeyMaterial`) drops the pending link in its transaction. Linking without
+earlier kit is void (`linkedNote`). A local recovery (`setLocalKeyMaterial`) drops the pending link in its transaction. Linking without
 a key writes no pending link.
 A link without a key whose registration committed but lost its reply can be retried with either choice. With a key, the
 login with it is refused, so `registerLocalVault` tries once without (only after a refusal, not after throttling or a
@@ -109,3 +109,13 @@ finds the key on, or turns it on again. A local recovery drops the pending link.
 the account only if the local password is still the account's. A local recovery usually sets another one (the account
 keeps the old one, `LinkRejectedError`): then recover the account on the server first, choosing no secret key and the
 local vault's password (ADR 0008 D4 Linking, also when the password changed).
+
+**The account's recovery wrap is the vault's before the profile is linked.** When the login returns another wrap than
+the one being linked (the vault's, or the pending link's; a local recovery that kept the password, or the server
+recovery above), `registerLocalVault` replaces the account's wrap and verifier with the vault's in that login's session
+(`changeKeysInLoginSession`, keeping the secret key the login used, or none). The vault's recovery key then holds on the
+device and for the account; any other recovery key, from a server recovery or another device, stops working. After such
+a link without a new kit, web and mobile say so (`replacedRecovery`, `LINK_REPLACED_RECOVERY_NOTE`; with a new kit
+the "earlier kit is void" note covers it). Equal wraps send nothing. A failed or
+unanswered change links nothing and keeps the device's wrap (`unfinished`); the next link finishes it. A retry after
+a change whose reply was lost sees equal wraps and shows no note, so the `unfinished` message says it too.

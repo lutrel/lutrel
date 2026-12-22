@@ -1,7 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
   LINK_ACCOUNT_INTRO,
-  LINK_REPLACED_KIT_NOTE,
   type LinkAccountError,
   linkFailureMessage,
   useAppConfig,
@@ -56,7 +55,8 @@ export default function CreateAccountDialog({
     if (!(await link.linkAccount(email, password, invite, secretKey ? "new" : undefined))) return;
     reset();
     setOpen(false);
-    if (link.replacedKit()) toast.success(LINK_REPLACED_KIT_NOTE);
+    const note = link.linkedNote();
+    if (note) toast.success(note);
   };
 
   return (

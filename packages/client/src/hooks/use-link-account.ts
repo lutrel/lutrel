@@ -41,8 +41,8 @@ import { useTRPCClient } from "../util/trpc";
  * - `throttled`: too many login attempts, retry later
  * - `unreachable`: the login after the registration didn't get through; the account may
  *   exist, linking again finishes it
- * - `unfinished`: the account exists, but turning the secret key on for it failed, got no
- *   answer or was stopped by a lock; linking again finishes it
+ * - `unfinished`: the account exists, but changing its keys for this vault (secret key, recovery
+ *   wrap) failed, got no answer or was stopped by a lock; linking again finishes it
  * - `demo`: a demo vault never gets an account (its password is public)
  * - `failed`: no unlocked local vault to link, it was locked meanwhile, or
  *   storing the link failed
@@ -58,6 +58,10 @@ export type LinkAccountError =
   | "unfinished"
   | "failed";
 
+/** Part of `unfinished`: a retry after a lost reply finds equal wraps and shows no note of its own. */
+const UNFINISHED_RECOVERY_NOTE =
+  "Once it has, recovery keys for the account from a server recovery or another device no longer work.";
+
 export const LINK_ACCOUNT_ERROR_MESSAGES: Record<LinkAccountError, string> = {
   demo: "A demo vault can't be linked to an account.",
   wrong_password: "That isn't this vault's password.",
@@ -69,7 +73,8 @@ export const LINK_ACCOUNT_ERROR_MESSAGES: Record<LinkAccountError, string> = {
   throttled: "Too many attempts. Wait a few minutes and try again.",
   unreachable: "The server couldn't be reached. Try again; nothing on this device was changed.",
   unfinished:
-    "The account exists, but turning the secret key on for it didn't finish. Try again to finish connecting it. Your earlier recovery key still opens this vault; the emergency kit you saved for the account holds once connecting has finished.",
+    "The account exists, but connecting this vault to it didn't finish. Try again to finish. Your recovery key still opens this vault; don't count on it for the account until connecting has finished. " +
+    UNFINISHED_RECOVERY_NOTE,
   failed: "Creating the account failed. Try again.",
 };
 
@@ -77,11 +82,16 @@ export const LINK_ACCOUNT_ERROR_MESSAGES: Record<LinkAccountError, string> = {
 const REGISTRATION_UNCONFIRMED_NEW_KIT =
   "We couldn't tell whether the account was created. Try again: if it was, that finishes connecting it. Your earlier recovery key opens only this vault; don't count on the emergency kit you saved for the account until connecting has finished.";
 
+/** `unfinished` while the pending link holds a new recovery key (`pendingNewKit`). */
+const UNFINISHED_NEW_KIT =
+  "The account exists, but connecting this vault to it didn't finish. Try again to finish. Your earlier recovery key still opens this vault; the emergency kit you saved for the account holds once connecting has finished. " +
+  UNFINISHED_RECOVERY_NOTE;
+
 /** What a failed link says; `newKit`: the hook's `pendingNewKit`. */
 export function linkAccountErrorMessage(error: LinkAccountError, newKit: boolean): string {
-  return error === "registration_unconfirmed" && newKit
-    ? REGISTRATION_UNCONFIRMED_NEW_KIT
-    : LINK_ACCOUNT_ERROR_MESSAGES[error];
+  if (newKit && error === "registration_unconfirmed") return REGISTRATION_UNCONFIRMED_NEW_KIT;
+  if (newKit && error === "unfinished") return UNFINISHED_NEW_KIT;
+  return LINK_ACCOUNT_ERROR_MESSAGES[error];
 }
 
 /**
@@ -127,6 +137,10 @@ export const PENDING_LINK_FAILED_NOTE =
 export const LINK_REPLACED_KIT_NOTE =
   "Account created. Your earlier emergency kit is void: keep the new one.";
 
+/** Linked over another recovery wrap (`replacedRecovery`) without a new kit. */
+export const LINK_REPLACED_RECOVERY_NOTE =
+  "Account created. This vault's recovery key now opens the account too. Any other recovery key for the account (from a recovery on the server or another device) no longer works.";
+
 /**
  * How a link uses a secret key (ADR 0008 D4, Linking):
  * - `"new"`: draw a key and a new recovery key; the kit with both (`kit`) is saved first
@@ -162,8 +176,8 @@ export function useLinkAccount() {
   const unanswered = useRef<string>(undefined);
   const [kit, setKit] = useState<LinkKit | null>(null);
   const heldKit = useRef<HeldKit>(undefined);
-  const replacedKit = useRef(false);
-  const linkReplacedKit = useCallback(() => replacedKit.current, []);
+  const note = useRef<string>(undefined);
+  const linkedNote = useCallback(() => note.current, []);
   const pendingLink = usePendingLinkFlag(linking);
 
   const discardKit = useCallback(() => {
@@ -190,7 +204,7 @@ export function useLinkAccount() {
     const wanted = ownKey(secretKey);
     const attempt = { newKit: false };
     setFailure(undefined);
-    replacedKit.current = false;
+    note.current = undefined;
     setLinking(true);
     try {
       const error = await link(
@@ -308,8 +322,7 @@ export function useLinkAccount() {
     const session = HeldSession.of(linked.session);
     try {
       const error = await adoptAccount(target, linked.info, session, keys?.secretKey);
-      if (!error && keys)
-        replacedKit.current = !sameRecovery(keys.recovery, target.creationRecovery);
+      if (!error) note.current = successNote(keys, target.creationRecovery, linked);
       return error;
     } finally {
       session.release();
@@ -473,8 +486,8 @@ export function useLinkAccount() {
     pendingLink,
     /** The last attempt's pending link holds a new recovery key: the earlier one opens only this vault. */
     pendingNewKit: failure?.newKit === true,
-    /** Whether the last link went through with a new recovery key: the earlier kit is void. */
-    replacedKit: linkReplacedKit,
+    /** What to say once the last link went through, if it voided a recovery key. */
+    linkedNote,
   };
 }
 
@@ -488,6 +501,16 @@ type AdoptTarget = {
 
 function sameRecovery(a: RecoveryKeySchema, b: RecoveryKeySchema): boolean {
   return a.recoveryVerifier === b.recoveryVerifier;
+}
+
+/** A new kit's note covers a replaced wrap too: never both. */
+function successNote(
+  keys: LinkKeys | null,
+  creationRecovery: RecoveryKeySchema,
+  { replacedRecovery }: LinkedAccount,
+): string | undefined {
+  if (holdsNewKit(keys, creationRecovery)) return LINK_REPLACED_KIT_NOTE;
+  return replacedRecovery ? LINK_REPLACED_RECOVERY_NOTE : undefined;
 }
 
 /** `newKit`: the attempt's pending link holds a new recovery key. */
