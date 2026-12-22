@@ -12,17 +12,15 @@ export type NewRecoveryKey = {
   secretKey?: SecretKey;
   /** The account to link the open vault to, only once the key is saved (ADR 0008 rule 2). */
   link?: { email: string; password: string; invite?: string };
-  /** The vault is stored and opens once the key is saved, not before. */
-  unlockOnSave?: boolean;
 };
 
 /**
- * Create a vault, optionally with an account to sync it. It is always created
- * on this device first (ADR 0001 D2) and then linked (D9): a failed server step
- * leaves a working local vault, and the recovery key stays valid either way.
+ * Create a vault, optionally with an account to sync it. Nothing is written until its recovery key
+ * is saved (ADR 0008 rule 2). It is created on this device first (ADR 0001 D2), then linked (D9):
+ * a failed server step leaves a working local vault, and the recovery key stays valid either way.
  *
- * `onOpening` runs right before the vault unlocks ahead of its recovery key
- * (linking needs it open), e.g. to keep the screen from leaving.
+ * `onOpening` runs right before the vault of an account-to-be unlocks (linking needs it open),
+ * e.g. to keep the screen from leaving.
  */
 export function useCreateVault({ onOpening }: { onOpening?: () => void } = {}) {
   const { createLocalVault, finishLocalVault, createError } = useCreateLocalVault();
@@ -38,7 +36,7 @@ export function useCreateVault({ onOpening }: { onOpening?: () => void } = {}) {
   } = useLinkAccount();
   const [created, setCreated] = useState(false);
   const [opened, setOpened] = useState(false);
-  const [keyPending, setKeyPending] = useState(false);
+  const [accountSkipped, setAccountSkipped] = useState<{ secretKey: boolean }>();
   const recoveryKey = useRef<Uint8Array>(undefined);
   // In the kit saved with the vault's recovery key: a retry links with it, no second kit.
   const savedSecretKey = useRef<SecretKey>(undefined);
@@ -57,37 +55,18 @@ export function useCreateVault({ onOpening }: { onOpening?: () => void } = {}) {
     return key;
   }
 
-  /** Resolves whether the vault is open; one that was created but didn't open never is. */
-  async function open(password: string, name: string): Promise<NewRecoveryKey | boolean> {
-    if (opened) return true;
-    if (created) return false;
-    const key = await generate(password, name);
-    if (!key) return false;
-    onOpening?.();
-    const outcome = await finishLocalVault();
-    if (outcome === "unsaved") return false;
-    setCreated(true);
-    setKeyPending(true);
-    if (outcome === "opened") {
-      setOpened(true);
-      return true;
-    }
-    // Created but not opened: the key is still the only way back in.
-    return { recoveryKey: key };
-  }
-
-  /** A vault on this device only (or the one already open, when linking failed). */
+  /** A vault on this device only; nothing to show once one is stored. */
   async function keepLocal(password: string, name: string): Promise<NewRecoveryKey | undefined> {
-    if (opened) return recoveryKey.current && { recoveryKey: recoveryKey.current };
     if (created) return;
     const key = await generate(password, name);
-    return key && { recoveryKey: key, unlockOnSave: true };
+    return key && { recoveryKey: key };
   }
 
   /**
-   * The key is shown before the account is created; with it saved, this links at once and resolves
-   * "linked". `undefined`: nothing to show, `linkError` / `createError` say why. `withSecretKey`
-   * puts a secret key in that kit (ADR 0008 D6); after it, a new one comes with a kit of its own.
+   * The key is shown before anything is created. With the vault open already (linking failed), this
+   * links at once and resolves "linked". `undefined`: nothing to show, `linkError` / `createError`
+   * say why. `withSecretKey` puts a secret key in that kit (ADR 0008 D6); after it, a new one comes
+   * with a kit of its own.
    */
   async function createAccount(
     password: string,
@@ -96,32 +75,44 @@ export function useCreateVault({ onOpening }: { onOpening?: () => void } = {}) {
     invite?: string,
     withSecretKey = false,
   ): Promise<NewRecoveryKey | "linked" | undefined> {
-    const isOpen = await open(password, name);
-    if (isOpen !== true) return isOpen || undefined;
-    const key = recoveryKey.current;
-    if (key) {
-      if (savedSecretKey.current) wipe(savedSecretKey.current);
-      savedSecretKey.current = withSecretKey ? generateSecretKey() : undefined;
-      const secretKey = savedSecretKey.current;
-      return { recoveryKey: key, email, secretKey, link: { email, password, invite } };
+    if (opened) {
+      const secretKey = withSecretKey ? (savedSecretKey.current ?? "new") : undefined;
+      return (await linkAccount(email, password, invite, secretKey)) ? "linked" : undefined;
     }
-    const secretKey = withSecretKey ? (savedSecretKey.current ?? "new") : undefined;
-    return (await linkAccount(email, password, invite, secretKey)) ? "linked" : undefined;
+    // Stored but never opened: there is nothing to link here.
+    if (created) return;
+    const key = await generate(password, name);
+    if (!key) return;
+    if (savedSecretKey.current) wipe(savedSecretKey.current);
+    savedSecretKey.current = withSecretKey ? generateSecretKey() : undefined;
+    const secretKey = savedSecretKey.current;
+    return { recoveryKey: key, email, secretKey, link: { email, password, invite } };
   }
 
   /**
-   * After the key was shown (the dialog wipes it): links the account, or stores and opens a local
-   * only vault. Resolves false when that vault wasn't stored, or linking failed (open and local).
+   * After the key was shown (the dialog wipes it): stores and opens the vault, then links the
+   * account if one was asked for. Resolves false when the vault wasn't stored (its key is void),
+   * didn't open to be linked, or linking failed (open and local).
    */
-  async function recoveryKeySaved({ link, unlockOnSave }: NewRecoveryKey): Promise<boolean> {
+  async function recoveryKeySaved({ link, ...kit }: NewRecoveryKey): Promise<boolean> {
     recoveryKey.current = undefined;
-    setKeyPending(false);
-    if (link)
-      return await linkAccount(link.email, link.password, link.invite, savedSecretKey.current);
-    if (!unlockOnSave) return true;
-    const saved = (await finishLocalVault()) !== "unsaved";
-    if (saved) setCreated(true);
-    return saved;
+    // Copied before any await: leaving meanwhile wipes the held one.
+    const secretKey = savedSecretKey.current?.slice();
+    try {
+      if (link) onOpening?.();
+      const outcome = await finishLocalVault();
+      if (outcome === "unsaved") return false;
+      setCreated(true);
+      if (outcome === "opened") setOpened(true);
+      if (!link) return true;
+      if (outcome !== "opened") {
+        setAccountSkipped({ secretKey: kit.secretKey !== undefined });
+        return false;
+      }
+      return await linkAccount(link.email, link.password, link.invite, secretKey);
+    } finally {
+      if (secretKey) wipe(secretKey);
+    }
   }
 
   return {
@@ -131,10 +122,10 @@ export function useCreateVault({ onOpening }: { onOpening?: () => void } = {}) {
     /** Created: its password can no longer change. */
     created,
     /** Open, with its key saved: only linking can still be left to do. */
-    keySaved: opened && !keyPending,
-    /** A recovery key not shown and saved yet. */
-    keyPending,
+    keySaved: opened,
     createError,
+    /** Stored but not opened, so the account asked for wasn't created; was a secret key in its kit? */
+    accountSkipped,
     linkError,
     clearLinkError,
     /** A link's own kit (a secret key chosen after the vault's kit was saved), `useLinkAccount`. */

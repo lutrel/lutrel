@@ -32,7 +32,6 @@ import { authPaths } from "@/app/route-paths";
 import { PageMeta } from "@/components/PageMeta";
 import { requestPersistentStorage } from "@/hooks/use-storage-durability";
 import { useStoragePersistent } from "@/hooks/use-storage-persistent";
-import { useWarnBeforeUnload } from "@/hooks/use-warn-before-unload";
 import AuthCardHeader from "./AuthCardHeader";
 import { useAuthHome } from "./auth-home";
 import CreateErrorBox from "./CreateErrorBox";
@@ -74,9 +73,6 @@ function useCreateVaultFlow() {
   const [loading, setLoading] = useState(false);
   const [shown, setShown] = useState<NewRecoveryKey>();
   const canSync = registrationEnabled || invite !== undefined;
-
-  // Closing the tab now would lose a created vault's only recovery key.
-  useWarnBeforeUnload(vaultCreation.keyPending);
 
   async function run(action: () => Promise<NewRecoveryKey | undefined>) {
     // This vault's only copy may live in OPFS (ADR 0001 D12). Asked before the
@@ -155,7 +151,12 @@ export default function CreateVaultPage() {
   const [visitedEmail, setVisitedEmail] = useState(false);
   const privateWindow = useStoragePersistent() === false;
   const { step, canSync, createError } = flow;
-  const createFailure = createError && <CreateErrorBox error={createError} />;
+  const createFailure = createError && (
+    <CreateErrorBox
+      error={createError}
+      afterUnlock={<NoAccountNote skipped={flow.accountSkipped} />}
+    />
+  );
 
   return (
     <>
@@ -226,6 +227,17 @@ function CreatedKeyDialog({ flow }: { flow: CreateFlow }) {
         onDone={() => void flow.onKeyStored()}
       />
       <LinkKitDialog kit={flow.linkKit} name={name} onDone={flow.onLinkKitSaved} />
+    </>
+  );
+}
+
+function NoAccountNote({ skipped }: { skipped?: { secretKey: boolean } }) {
+  if (!skipped) return null;
+  return (
+    <>
+      . No account was created
+      {skipped.secretKey && ", so the secret key you saved isn't in use"}. Create it in Settings
+      after unlocking.
     </>
   );
 }

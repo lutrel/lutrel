@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 import { authPaths } from "@/app/route-paths";
-import { fill, renderWithProviders, screen, waitFor } from "@/test/render";
+import { cleanup, fill, renderWithProviders, screen, waitFor } from "@/test/render";
 import CreateVaultPage from "./CreateVaultPage";
 import { HoldUnlockRedirectContext } from "./unlock-redirect";
 
@@ -152,9 +152,15 @@ describe("CreateVaultPage", () => {
 
     await screen.findByText(/save your recovery key/i);
     expect(createLocalVault).toHaveBeenCalledWith(PASSWORD, "Travel");
+    expect(finishLocalVault).not.toHaveBeenCalled();
+    expect(holdRedirect).not.toHaveBeenCalled();
     expect(linkAccount).not.toHaveBeenCalled();
 
     await saveRecoveryKey();
+    // Held before the vault opens.
+    expect(holdRedirect.mock.invocationCallOrder[0]).toBeLessThan(
+      finishLocalVault.mock.invocationCallOrder[0]!,
+    );
     expect(linkAccount).toHaveBeenCalledWith("new@example.com", PASSWORD, undefined, undefined);
     expect(finishLocalVault.mock.invocationCallOrder[0]).toBeLessThan(
       linkAccount.mock.invocationCallOrder[0]!,
@@ -164,19 +170,28 @@ describe("CreateVaultPage", () => {
   });
 
   it("with a secret key: one kit holds it and the vault's recovery key, then it links with it", async () => {
+    // The hook wipes its copy once the link is done.
+    let linkedKey: unknown;
+    linkAccount.mockImplementationOnce(
+      async (...[, , , key]: [unknown, unknown, unknown, Uint8Array]) => {
+        linkedKey = key.slice();
+        return true;
+      },
+    );
     renderPage();
     await toEmailStep("Travel", { secretKey: true });
     await userEvent.click(screen.getByRole("button", { name: /create account/i }));
 
     await screen.findByText(/save your keys/i);
     const shown = screen.getByText(/^L1-/).textContent;
+    expect(finishLocalVault).not.toHaveBeenCalled();
     expect(linkAccount).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole("button", { name: /copy secret key/i }));
     await userEvent.click(screen.getByRole("button", { name: /copy recovery key/i }));
     await userEvent.click(screen.getByRole("button", { name: /i saved it/i }));
 
     await waitFor(() => expect(linkAccount).toHaveBeenCalledOnce());
-    const [, , , secretKey] = linkAccount.mock.calls[0]!;
+    const secretKey = linkedKey as Uint8Array;
     expect(secretKey).toBeInstanceOf(Uint8Array);
     // The canonical form is the shown one without its dashes and check character.
     expect(shown?.replaceAll("-", "").slice(0, -1)).toBe(new TextDecoder().decode(secretKey));
@@ -310,7 +325,7 @@ describe("CreateVaultPage", () => {
     expect(screen.getByLabelText("Email")).toHaveValue("new@example.com");
   });
 
-  it("warns before leaving while a created vault's recovery key wasn't saved", async () => {
+  it("leaving while the key is shown: nothing was stored, so nothing warns", async () => {
     renderPage();
     await toEmailStep();
     await userEvent.click(screen.getByRole("button", { name: /create account/i }));
@@ -318,12 +333,34 @@ describe("CreateVaultPage", () => {
 
     const leaving = new Event("beforeunload", { cancelable: true });
     window.dispatchEvent(leaving);
-    expect(leaving.defaultPrevented).toBe(true);
+    expect(leaving.defaultPrevented).toBe(false);
+    cleanup();
+    expect(finishLocalVault).not.toHaveBeenCalled();
+    expect(linkAccount).not.toHaveBeenCalled();
+  });
 
+  it("an account, but the write fails: says so, then a new key is saved before linking", async () => {
+    finishLocalVault.mockImplementationOnce(async () => {
+      mockCreateError = "save_failed";
+      return "unsaved";
+    });
+    renderPage();
+    await toEmailStep("", { secretKey: true });
+    await userEvent.click(screen.getByRole("button", { name: /create account/i }));
+    await screen.findByText(/save your keys/i);
+    await userEvent.click(screen.getByRole("button", { name: /copy secret key/i }));
+    await userEvent.click(screen.getByRole("button", { name: /copy recovery key/i }));
+    await userEvent.click(screen.getByRole("button", { name: /i saved it/i }));
+
+    // Both keys of that kit are void.
+    await screen.findByText(/saving the vault failed.*any key you saved just now opens nothing/i);
+    expect(linkAccount).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("checkbox", { name: /secret key/i }));
+
+    await userEvent.click(screen.getByRole("button", { name: /create account/i }));
     await saveRecoveryKey();
-    const left = new Event("beforeunload", { cancelable: true });
-    window.dispatchEvent(left);
-    expect(left.defaultPrevented).toBe(false);
+    expect(createLocalVault).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(linkAccount).toHaveBeenCalledOnce());
   });
 
   it("registration closed: one step that creates the vault", async () => {
@@ -370,25 +407,44 @@ describe("CreateVaultPage", () => {
       "href",
       authPaths.unlock,
     );
+    expect(screen.queryByText(/no account was created/i)).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: /^create vault$/i }));
     expect(createLocalVault).toHaveBeenCalledTimes(1);
   });
 
-  it("linking a vault that didn't open: shows its key, and never links it", async () => {
-    finishLocalVault.mockImplementation(async () => {
-      mockCreateError = "unlock_failed";
-      return "unopened";
-    });
-    renderPage();
-    await toEmailStep();
-    await userEvent.click(screen.getByRole("button", { name: /create account/i }));
+  it.each([false, true])(
+    "linking a vault that didn't open: says no account was created (secret key: %s)",
+    async (secretKey) => {
+      finishLocalVault.mockImplementation(async () => {
+        mockCreateError = "unlock_failed";
+        return "unopened";
+      });
+      renderPage();
+      await toEmailStep("", { secretKey });
+      await userEvent.click(screen.getByRole("button", { name: /create account/i }));
+      await screen.findByText(secretKey ? /save your keys/i : /save your recovery key/i);
+      if (secretKey)
+        await userEvent.click(screen.getByRole("button", { name: /copy secret key/i }));
+      await userEvent.click(
+        screen.getByRole("button", {
+          name: secretKey ? /copy recovery key/i : /copy to clipboard/i,
+        }),
+      );
+      await userEvent.click(screen.getByRole("button", { name: /i saved it/i }));
 
-    await saveRecoveryKey();
-    await userEvent.click(screen.getByRole("button", { name: /create account/i }));
-    expect(createLocalVault).toHaveBeenCalledTimes(1);
-    expect(linkAccount).not.toHaveBeenCalled();
-  });
+      const box = (await screen.findByRole("link", { name: /unlock it with your password/i }))
+        .parentElement;
+      expect(box).toHaveTextContent(/no account was created/i);
+      expect(box).toHaveTextContent(/create it in settings after unlocking/i);
+      if (secretKey) expect(box).toHaveTextContent(/secret key you saved isn.t in use/i);
+      else expect(box).not.toHaveTextContent(/secret key/i);
+
+      await userEvent.click(screen.getByRole("button", { name: /create account/i }));
+      expect(createLocalVault).toHaveBeenCalledTimes(1);
+      expect(linkAccount).not.toHaveBeenCalled();
+    },
+  );
 
   it("Not now, but the write fails: says so and creates again with a new key", async () => {
     finishLocalVault.mockImplementationOnce(async () => {

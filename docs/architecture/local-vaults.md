@@ -12,8 +12,7 @@ registration's keyring with a password wrap in place of the server's) → the re
 local profiles only) and the personal vault atomically, in a new profile database next to any others (optional
 display name). Until then nothing is written: a crash leaves no vault, a failed write makes the shown key worthless
 and a retry draws another. A vault stored but not opened (`StoredVaultNotOpenedError`) is `unlock_failed`, never a
-failed write: its key stays valid. Web "Create a vault" with an account still stores (and opens) the vault first, then shows
-the key. Unlock is password-only (`unlockLocal`), Argon2 rekey happens on the device.
+failed write: its key stays valid. Unlock is password-only (`unlockLocal`), Argon2 rekey happens on the device.
 Where the databases live: web in OPFS (sqlocal, `createWebDriver`); the desktop app (`apps/desktop`) in SQLite
 files of the app, `~/Library/Application Support/com.lutrel.pass.desktop/databases/<name>.db`, through its
 `db_*` commands (`@repo/store` `createIpcDriver`, picked by `apps/web` `useProfileStore` when `isDesktopShell`),
@@ -79,8 +78,10 @@ with a server wrap of its account key made from the registration's `export_key` 
 device, ADR 0007) and logs in; the account must hold the vault's public key and its wrap open to the vault's account key. Then `saveAccount` makes the profile `linked`
 (keeps the login's recovery wrap, drops the verifier) **before** `linkServer` goes online: the first sync pushes the outbox,
 which already holds every local version, so the upload resumes by itself. Repeating a half-done link is safe.
-Web "Create a vault" with an account shows the new vault's recovery key **before** it links (`useCreateVault`,
-ADR 0008 rule 2), so a lost reply can't leave an account whose key was never seen. A failed link says what the key opens.
+Web "Create a vault" with an account shows the new vault's recovery key **before** anything is written
+(`useCreateVault`, ADR 0008 rule 2): once it is confirmed saved the vault is stored and opened (`finishLocalVault`),
+then linked. So neither a crash nor a lost reply can leave a vault or account whose key was never seen. A vault that
+didn't open is not linked. A failed link says what the key opens.
 
 **With a secret key** (ADR 0008 D4 Linking, D6): the link step offers one, preselected (`SecretKeyOption`, web
 `CreateAccountDialog` and "Create a vault"'s email step, mobile `CreateAccountSheet`; one click skips it). `linkAccount(…, "new")` checks the

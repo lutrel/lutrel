@@ -7,7 +7,7 @@ import AuthTextLink from "./AuthTextLink";
 const CREATE_FAILURES = {
   failed: "Creating the vault failed. Please try again.",
   save_failed:
-    "Saving the vault failed. Please try again. If you saved a recovery key just now, it opens nothing.",
+    "Saving the vault failed. Please try again. Any key you saved just now opens nothing.",
 };
 
 /** A new vault that wasn't created, or was created but didn't open (`useCreateLocalVault`). */
