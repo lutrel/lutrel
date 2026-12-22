@@ -97,6 +97,15 @@ describe("desktop shell", () => {
     expect(invoke).toHaveBeenCalledWith("secret_key_delete", { profileId: "p-alice" });
   });
 
+  it("reads a profile's secret key for a login, null without an item", async () => {
+    const secretKey = generateSecretKey();
+    vi.mocked(invoke).mockResolvedValueOnce(toBase64(secretKey)).mockResolvedValueOnce(null);
+
+    await expect(desktopSecretKeys.load("p-alice")).resolves.toEqual(secretKey);
+    expect(invoke).toHaveBeenCalledWith("secret_key_read", { profileId: "p-alice" });
+    await expect(desktopSecretKeys.load("p-bob")).resolves.toBeNull();
+  });
+
   it("is detected by Tauri's window marker", () => {
     expect(isDesktopShell()).toBe(false);
     vi.stubGlobal("isTauri", true);

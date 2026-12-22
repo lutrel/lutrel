@@ -82,7 +82,7 @@ const desktopLoginBundleStorage: LoginBundleStorage = {
 };
 
 /** The profiles' secret keys in the OS keychain, never in their databases (ADR 0008 D4). The quick
- * access panel isn't granted these: its read fails, which the login takes as no stored key. */
+ * access panel is granted the read only, for its server login. */
 export const desktopSecretKeys: SecretKeyStorage = {
   async load(profileId) {
     const encoded = await invoke<string | null>("secret_key_read", { profileId });

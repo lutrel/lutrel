@@ -41,7 +41,7 @@ const TOUCH_ID_COMMANDS = [
   "biometric_remove",
   "biometric_unlock",
 ];
-// The secret key (ADR 0008 D4): the main window only, so the quick access panel can't read it.
+// The secret key (ADR 0008 D4): the quick access panel reads it for its server login, never writes or deletes.
 const SECRET_KEY_COMMANDS = ["secret_key_delete", "secret_key_read", "secret_key_write"];
 const DATABASE_COMMANDS = ["db_close", "db_delete", "db_exists", "db_query"];
 const QUIT_COMMANDS = ["app_quit"];
@@ -70,7 +70,7 @@ const COMMANDS = [
   ...TOUCH_ID_COMMANDS,
 ].sort();
 // What each window's page may call. The quick access panel reads the main window's session and unlocks; it
-// never enrols Touch ID, deletes a database, pairs an extension or quits (apps/desktop/CLAUDE.md, Quick access).
+// never writes or deletes a secret key, enrols Touch ID, deletes a database, pairs an extension or quits (apps/desktop/CLAUDE.md, Quick access).
 const PANEL_ONLY = ["clipboard_clear_after", "quick_access_close", "quick_access_ready"];
 const WINDOW_COMMANDS = {
   main: COMMANDS.filter((command) => !PANEL_ONLY.includes(command)),
@@ -84,6 +84,7 @@ const WINDOW_COMMANDS = {
     "db_query",
     "clipboard_clear_after",
     "device_name",
+    "secret_key_read",
     ...QUICK_ACCESS_COMMANDS,
   ].sort(),
 };

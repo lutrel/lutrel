@@ -40,9 +40,8 @@ is wrong", with a hint to enter the key when none was sent. Mobile's `SignInShee
 of the device) and `ReconnectSheet` have the same field. The popup asks the host whether the email's profile
 stores one (`secretKeyStored`); the typed key goes to the host as text, the stored one never leaves it.
 
-The desktop app's quick access panel can't read the stored key (apps/desktop/CLAUDE.md, Secret keys in the keychain):
-for an account with one, a password unlock there opens the vault on the device, and its server login is refused (one
-throttle attempt). Locking and unlocking in the main window goes online.
+The desktop app's quick access panel reads the stored key but can't write or delete it (apps/desktop/CLAUDE.md, Secret
+keys in the keychain): the server login of its password unlock goes out with the key.
 
 Every base64 field a client sends must be canonical (`canonicalBase64` in `@repo/schema`, over the shared
 `decodeCanonicalBase64` of `@repo/util` that also guards the signature header): OPAQUE messages, key sets, vault keys

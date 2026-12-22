@@ -94,8 +94,8 @@ files. Commands `secret_key_read(profileId)` (`null` without an item), `secret_k
   biometry; needs the signing under Touch ID, not Touch ID itself). It fails: a login keychain item (service
   `com.lutrel.pass.desktop`, account `secret-key:<profileId>`). A data protection write removes the login copy;
   delete clears both.
-- Main window only. The quick access panel's read is refused and counts as no stored key: its password unlock opens
-  the vault on the device, but its server login has no key.
+- Write and delete are the main window's only. The quick access panel reads, so the server login of its password
+  unlock goes out with the key.
 - The logic runs on `SecretKeyKeychains`, so the unit tests never touch a real keychain.
 
 ## Touch ID
@@ -300,8 +300,9 @@ over any app, Spotlight-like; the shortcut again closes it.
   quit close the panel first (`close_quick_access`); the main page's own lock (idle lock, Lock) and its sign-out close
   it with their `session_clear`, which from the main window destroys the panel before it drops the item (`clear_from`
   in `src/session_keychain.rs`): the lock's last step, after the main page's keys are wiped. Capability
-  `capabilities/quick-access.json`: the session, Touch ID unlock / remove, its databases (no delete), device name,
-  `quick_access_ready`, `quick_access_close`, `open_url`, `clipboard_clear_after`; no enrolment, pairing or quit.
+  `capabilities/quick-access.json`: the session, secret key read, Touch ID unlock / remove, its databases (no delete),
+  device name, `quick_access_ready`, `quick_access_close`, `open_url`, `clipboard_clear_after`; no secret key write or
+  delete, enrolment, pairing or quit.
 - Locked (no keychain session): the panel shows `QuickUnlock` (Touch ID, or the password; no recovery or vault
   switch), then the search. Its unlock stores the session; `session_store` from the panel sends the main window
   `lutrel:desktop-session-stored` (`DESKTOP_SESSION_STORED_EVENT`, pinned by the config test), and a locked or offline
