@@ -303,6 +303,80 @@ describe("useChangeSecretKey", () => {
     expect(store.loadSecretKey).not.toHaveBeenCalled();
   });
 
+  describe("when the page is left during the change", () => {
+    /** Holds the request open until `release`, keeping the key buffer it was given. */
+    function holdChange(outcome: () => Promise<void> = async () => {}) {
+      const held: { release: () => void; newKey?: Uint8Array | null } = { release: () => {} };
+      const released = new Promise<void>((resolve) => (held.release = resolve));
+      changeAccountSecretKey.mockImplementationOnce(async (...args: unknown[]) => {
+        held.newKey = (args[4] as Seen).newKey;
+        await released;
+        await outcome();
+      });
+      return held;
+    }
+
+    it.each([
+      ["answered", "on", async () => {}],
+      [
+        "lost",
+        "rotate",
+        async () => {
+          throw new PasswordChangeUnconfirmedError();
+        },
+      ],
+    ] as const)(
+      "logs in with the new key when the answer is %s, then wipes it",
+      async (_name, action, outcome) => {
+        const request = holdChange(outcome);
+        const { result, unmount } = renderChange();
+        let done: Promise<boolean> | undefined;
+        act(() => {
+          done = result.current.changeSecretKey(action, PASSWORD);
+        });
+        await waitFor(() => expect(result.current.kit).not.toBeNull());
+        const secretKey = result.current.kit!.secretKey.slice();
+        act(() => result.current.onKitSaved());
+        await waitFor(() => expect(changeAccountSecretKey).toHaveBeenCalled());
+
+        unmount();
+        request.release();
+
+        expect(await done).toBe(true);
+        expect(connect).toHaveBeenCalledWith(PASSWORD, secretKey);
+        expect(request.newKey?.every((byte) => byte === 0)).toBe(true);
+      },
+    );
+
+    it("sends the kit's keys when left before the request went out", async () => {
+      const seen: Seen = {};
+      recordChange(seen);
+      const { result, unmount } = renderChange();
+      await waitFor(() => expect(result.current.enabled).toBe(false));
+      let loaded = () => {};
+      store.loadSecretKey.mockImplementationOnce(
+        () => new Promise((resolve) => (loaded = () => resolve(null))),
+      );
+      let done: Promise<boolean> | undefined;
+      act(() => {
+        done = result.current.changeSecretKey("on", PASSWORD);
+      });
+      await waitFor(() => expect(result.current.kit).not.toBeNull());
+      const kit = {
+        secretKey: result.current.kit!.secretKey.slice(),
+        recoveryKey: result.current.kit!.recoveryKey.slice(),
+      };
+      await act(async () => result.current.onKitSaved());
+
+      unmount();
+      loaded();
+
+      expect(await done).toBe(true);
+      expect(seen).toMatchObject({ newKey: kit.secretKey, recoveryKey: kit.recoveryKey });
+      expect(connect).toHaveBeenCalledWith(PASSWORD, kit.secretKey);
+    });
+  });
+
   it.each(["throttled", "second_factor"] as const)(
     "says a %s fresh login voids the kit just saved",
     (error) => {

@@ -217,18 +217,23 @@ export function useChangeSecretKey(onSecondFactor?: SecondFactorPrompt) {
 
     // Loaded after the kit: a kit left open by an unmount or lock never settles, nor its finally.
     let currentKey: SecretKey | null = null;
+    let newKey: SecretKey | null = null;
+    let recoveryKey: Uint8Array | undefined;
     try {
       const drawn = action === "off" ? undefined : await saved(target.profile.email);
+      // Copied at once: leaving the page wipes the kit's keys while the change runs on.
+      newKey = drawn?.secretKey.slice() ?? null;
+      recoveryKey = drawn?.recoveryKey.slice();
       if (secretsStore.lockEpoch !== epoch) return "failed";
       currentKey = await chosenSecretKey(store, target.active.entry.profileId);
       const account: ChangedAccount = {
         email: target.profile.email,
         currentKey,
-        newKey: drawn?.secretKey ?? null,
+        newKey,
       };
-      return await changeOnServer(target, account, password, drawn?.recoveryKey);
+      return await changeOnServer(target, account, password, recoveryKey);
     } finally {
-      if (currentKey) wipe(currentKey);
+      for (const key of [currentKey, newKey, recoveryKey]) if (key) wipe(key);
     }
   }
 
