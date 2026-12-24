@@ -1,5 +1,9 @@
 import { normalizeEmail, type SecretKey, wipe } from "@repo/crypto";
+import type { RecoveryKeySchema } from "@repo/schema";
+import { logError } from "@repo/util";
 import { useRef, useState } from "react";
+import { forgetSignUpKit, rememberSignUpKit } from "../account/sign-up-kit";
+import { usePreferences } from "../providers/preferences-context";
 import {
   checkRegistration,
   RegistrationFinishFailedError,
@@ -24,8 +28,13 @@ export function registrationErrorMessage(error: RegistrationError, hasSecretKey:
 /** The first unanswered attempt's password; unset once attempts used different ones. */
 type Unanswered = { account: string; password: string | undefined };
 
+/** The kit of the last attempts; the verifier tells a retry with it from a new kit. */
+type AttemptedKit = { account: string; verifier: string; wraps: RecoveryKeySchema[] };
+
 export function useRegistration() {
   const trpc = useTRPCClient();
+  const preferences = usePreferences();
+  const attemptedKit = useRef<AttemptedKit>(undefined);
   const [registrationError, setRegistrationError] = useState<RegistrationError>();
   // Whether the failed attempt sent a secret key: the message is about that attempt's kit.
   const [failedWithSecretKey, setFailedWithSecretKey] = useState(false);
@@ -46,13 +55,36 @@ export function useRegistration() {
     return "unconfirmed";
   }
 
+  /**
+   * Before the first request: a restart forgets the attempt, the device then still knows its kit.
+   * Each retry makes a new wrap, and an unanswered one before it may be the account's.
+   */
+  function rememberKit(email: string, recovery: RecoveryKeySchema) {
+    const account = normalizeEmail(email);
+    const verifier = recovery.recoveryVerifier;
+    const last = attemptedKit.current;
+    const retried = last?.account === account && last.verifier === verifier;
+    const wraps = [...(retried ? last.wraps : []), recovery];
+    attemptedKit.current = { account, verifier, wraps };
+    try {
+      rememberSignUpKit(preferences, account, wraps);
+    } catch (e) {
+      logError("Remembering the sign-up's kit failed", e);
+    }
+  }
+
   /** Sends the registration; the error when it wasn't answered with success. */
   async function send(
-    ...args: Parameters<typeof registerNewUserCore>
+    email: string,
+    password: string,
+    recoveryKey: Uint8Array,
+    invite: string | undefined,
+    secretKey: SecretKey | undefined,
   ): Promise<RegistrationError | undefined> {
-    const [, email, password] = args;
     try {
-      await registerNewUserCore(...args);
+      await registerNewUserCore(trpc, email, password, recoveryKey, invite, secretKey, (recovery) =>
+        rememberKit(email, recovery),
+      );
       return undefined;
     } catch (err) {
       const account = normalizeEmail(email);
@@ -83,6 +115,7 @@ export function useRegistration() {
     if (check === "refused" && earlier?.account === account && earlier.password !== password)
       return "unconfirmed";
     settle(undefined);
+    forgetSignUpKit(preferences, account);
     return check === "confirmed" ? undefined : "not_in_use";
   }
 
@@ -103,7 +136,7 @@ export function useRegistration() {
     const checkKeys = { recovery: recoveryKey.slice(), secret: key?.slice() };
     try {
       const error =
-        (await send(trpc, email, password, recoveryKey, invite, key)) ??
+        (await send(email, password, recoveryKey, invite, key)) ??
         (await confirm(email, password, checkKeys.recovery, checkKeys.secret));
       if (!error) return "done";
       setFailedWithSecretKey(key !== undefined);

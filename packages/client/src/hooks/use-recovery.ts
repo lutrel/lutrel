@@ -5,11 +5,14 @@ import {
   wipe,
   wrapAccountKeyForServer,
 } from "@repo/crypto";
+import type { RecoveryWrapSchema } from "@repo/schema";
 import type { ProfileEntry } from "@repo/store";
 import { logError } from "@repo/util";
 import { useCallback, useContext, useRef, useState } from "react";
 import { chosenSecretKey } from "../account/secret-key";
+import { expectResetWrap } from "../account/sign-up-kit";
 import { LoginThrottledError } from "../login";
+import { usePreferences } from "../providers/PreferencesProvider";
 import { SessionContext } from "../providers/SessionProvider";
 import { useStore } from "../providers/StoreProvider";
 import {
@@ -108,6 +111,7 @@ async function withKeyCopy<T>(key: Uint8Array, run: (copy: Uint8Array) => Promis
 export function useRecovery() {
   const trpc = useTRPCClient();
   const store = useStore();
+  const preferences = usePreferences();
   const { networkOffline } = useContext(SessionContext);
   const [failure, setFailure] = useState<{ error: RecoveryError; unusedKey?: boolean }>();
   // Once an attempt may have committed the saved keys, a later refusal doesn't say the old key
@@ -232,6 +236,14 @@ export function useRecovery() {
     });
   }
 
+  function rememberResetWrap(email: string, wrap: RecoveryWrapSchema) {
+    try {
+      expectResetWrap(preferences, email, wrap);
+    } catch (err) {
+      logError("Remembering the reset's recovery wrap failed", err);
+    }
+  }
+
   async function resetAccount(
     email: string,
     recoveryKey: string,
@@ -247,7 +259,9 @@ export function useRecovery() {
       return false;
     }
     try {
-      await recoverAccount(trpc, email, recoveryKey, newPassword, newKey, secretKey);
+      await recoverAccount(trpc, email, recoveryKey, newPassword, newKey, secretKey, (wrap) =>
+        rememberResetWrap(email, wrap),
+      );
     } catch (err) {
       if (err instanceof RecoveryKeyInvalidError) failReset("invalid_key", email);
       else if (err instanceof LoginThrottledError) failReset("throttled", email);
@@ -294,6 +308,7 @@ export function useRecovery() {
     if (opened === "server") return opened;
     if (!opened) return false;
     const { profileId, recovered } = opened;
+    rememberResetWrap(email, recovered.recoveryWrap);
 
     // Online, the server learns of it before the device does: a cached wrap
     // the key still opens may be stale (recovered elsewhere since).

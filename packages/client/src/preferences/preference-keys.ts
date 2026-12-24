@@ -19,6 +19,8 @@ export const PREF_KEYS = {
   backupReminderSnoozed: "backup-reminder-snoozed",
   /** Per profile: see `staleDeviceCredentialKey`. */
   staleDeviceCredential: "stale-device-credential",
+  /** Per account email: see `signUpKitKey`. */
+  signUpKit: "sign-up-kit",
   recentRecords: "search.recent-records",
   /** Web categories sidebar, from `lg` up (narrower it is always collapsed). */
   sidebarCollapsed: "lutrel-sidebar-collapsed",
@@ -47,6 +49,11 @@ export function biometricDismissedKey(profileId: string): string {
 /** The server-side device credential of a biometric unlock the OS dropped, until a password unlock removes it. */
 export function staleDeviceCredentialKey(profileId: string): string {
   return `${PREF_KEYS.staleDeviceCredential}:${profileId}`;
+}
+
+/** The kit of a sign-up for this (normalized) email that nothing confirmed yet (`account/sign-up-kit.ts`). */
+export function signUpKitKey(account: string): string {
+  return `${PREF_KEYS.signUpKit}:${account}`;
 }
 
 /** When the user last put off the backup reminder for this profile (ADR 0001 D12). */

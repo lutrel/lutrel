@@ -79,7 +79,8 @@ export function parseRecoveryKey(input: string): Uint8Array {
  * The device's password wrap comes with the next login (ADR 0007 D3).
  *
  * `newRecoveryKey` was saved by the user before this call (ADR 0008 rule 2); it replaces the old
- * one, is never sent to the server, and is the caller's to wipe.
+ * one, is never sent to the server, and is the caller's to wipe. `onRecoveryWrap` gets its wrap
+ * before the finish, whose answer may be lost.
  */
 export async function recoverAccount(
   trpc: RecoveryTRPCClient,
@@ -88,6 +89,7 @@ export async function recoverAccount(
   newPassword: string,
   newRecoveryKey: Uint8Array,
   secretKey?: SecretKey,
+  onRecoveryWrap?: (recovery: RecoveryWrapSchema) => void,
 ): Promise<void> {
   const email = normalizeEmail(rawEmail);
   const recoveryKey = parseRecoveryKey(rawRecoveryKey);
@@ -131,6 +133,7 @@ export async function recoverAccount(
 
     const serverKeyWrap = await wrapAccountKeyForServer(exportKey, accountKey);
     const recovery = await wrapRecovery(accountKey, nextKey);
+    onRecoveryWrap?.(recovery);
 
     try {
       await trpc.recovery.finishRecovery.mutate({

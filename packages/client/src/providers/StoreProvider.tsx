@@ -29,6 +29,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { compareSignUpKit } from "../account/sign-up-kit";
 import { verifyServerKeyring } from "../account/verify-server-keyring";
 import { useLock } from "../hooks/use-lock";
 import {
@@ -607,6 +608,12 @@ function useLiveSync(
   }, [online, networkOffline, syncEnabled, syncManager, trpc, signedOut]);
 }
 
+function entryWithProfile(entry: ProfileEntry, profile: LocalProfile | undefined): ProfileEntry {
+  if (!profile) return entry;
+  const { mode, email, userId } = profile;
+  return { ...entry, mode, email, userId } as ProfileEntry;
+}
+
 /** The active profile's parts, null without one. */
 function activeParts(active: ActiveProfile | null) {
   if (!active)
@@ -701,6 +708,7 @@ export function StoreProvider({
     const { vault } = await profiles.create(profile, (v) =>
       v.setAccountKeyMaterial(material, vaults, { profile, recoveryWrap }),
     );
+    compareSignUpKit(preferences, account.email, recoveryWrap);
     return await activate(profile.profileId, vault);
   }
 
@@ -731,19 +739,13 @@ export function StoreProvider({
     }
     const open = activeRef.current;
     if (open?.entry.profileId !== profileId) return;
-    const entry = nextProfile
-      ? {
-          ...open.entry,
-          mode: nextProfile.mode,
-          email: nextProfile.email,
-          userId: nextProfile.userId,
-        }
-      : open.entry;
+    const profile = nextProfile ?? open.profile;
+    if (recoveryWrap) compareSignUpKit(preferences, profile?.email, recoveryWrap);
     setActive({
       ...open,
-      entry,
+      entry: entryWithProfile(open.entry, nextProfile),
       accountKeyMaterial: material,
-      profile: nextProfile ?? open.profile,
+      profile,
       pendingRecovery: recoveryWrap === undefined && open.pendingRecovery,
     });
   }

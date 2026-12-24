@@ -31,14 +31,22 @@ import {
 
 /** Copies: the registration wipes its own. */
 const exportKeys = vi.hoisted(() => [] as Uint8Array[]);
+/** The registration's own buffers, wiped once it is done. */
+const usedExportKeys = vi.hoisted(() => [] as Uint8Array[]);
+vi.mock("@repo/crypto", async (importActual) => {
+  const actual = await importActual<typeof import("@repo/crypto")>();
+  return {
+    ...actual,
+    wrapAccountKeyForServer: async (exportKey: Uint8Array, accountKey: Uint8Array) => {
+      exportKeys.push(exportKey.slice());
+      usedExportKeys.push(exportKey);
+      return await actual.wrapAccountKeyForServer(exportKey, accountKey);
+    },
+  };
+});
 vi.mock("../src/account/new-keyring", async (importActual) => {
   const actual = await importActual<typeof import("../src/account/new-keyring")>();
-  return {
-    generateAccountKeyring: vi.fn(async (exportKey: Uint8Array, recoveryKey: Uint8Array) => {
-      exportKeys.push(exportKey.slice());
-      return await actual.generateAccountKeyring(exportKey, recoveryKey);
-    }),
-  };
+  return { generateAccountKeyring: vi.fn(actual.generateAccountKeyring) };
 });
 
 type FinishInput = Parameters<
@@ -88,6 +96,7 @@ async function fakeServer() {
 describe("registerNewUser", () => {
   beforeEach(() => {
     exportKeys.length = 0;
+    usedExportKeys.length = 0;
     vi.mocked(generateAccountKeyring).mockClear();
   });
 
@@ -104,15 +113,14 @@ describe("registerNewUser", () => {
     const accountKey = await unwrapServerAccountKey(exportKey!, userKeys);
     expect(Object.keys(userKeys).filter((key) => key.startsWith("passwordKek"))).toEqual([]);
     expect(JSON.stringify(input)).not.toContain(bytesToB64(Array.from(exportKey!)));
-    const [used] = vi.mocked(generateAccountKeyring).mock.calls[0]!;
-    expect(used.every((b) => b === 0)).toBe(true);
+    expect(usedExportKeys[0]!.every((b) => b === 0)).toBe(true);
 
     expect(userKeyPair.keyVersion).toBe(1);
     expect(unwrapUserPrivateKey(accountKey, userKeyPair)).toHaveLength(64);
     expect(unwrapVaultKey(accountKey, personalVault)).toHaveLength(32);
   });
 
-  it("derives no keys when the server refuses the registration", async () => {
+  it("sends no keys and wipes them when the server refuses the registration", async () => {
     const { trpc, finished } = await fakeServer();
     trpc.register.startRegistration.mutate = async () => {
       throw new Error("FORBIDDEN");
@@ -121,8 +129,37 @@ describe("registerNewUser", () => {
     await expect(registerNewUser(trpc, EMAIL, PASSWORD, RECOVERY_KEY.slice())).rejects.toThrow(
       RegistrationStartFailedError,
     );
-    expect(generateAccountKeyring).not.toHaveBeenCalled();
     expect(finished).toHaveLength(0);
+    const keyring = await vi.mocked(generateAccountKeyring).mock.results[0]?.value;
+    expect(keyring?.accountKey).toEqual(new Uint8Array(32));
+  });
+
+  it("hands out the recovery wrap it sends before the first request", async () => {
+    const { trpc, finished } = await fakeServer();
+    const order: string[] = [];
+    const start = trpc.register.startRegistration.mutate;
+    trpc.register.startRegistration.mutate = async (input) => {
+      order.push("start");
+      return await start(input);
+    };
+    let wrap: object | undefined;
+
+    await registerNewUser(
+      trpc,
+      EMAIL,
+      PASSWORD,
+      RECOVERY_KEY.slice(),
+      undefined,
+      undefined,
+      (recovery) => {
+        order.push("wrap");
+        wrap = recovery;
+      },
+    );
+
+    expect(order).toEqual(["wrap", "start"]);
+    expect(wrap).toBeDefined();
+    expect(finished[0]!.userKeys).toMatchObject(wrap!);
   });
 
   it("fails the start on a response that isn't OPAQUE's", async () => {
@@ -145,6 +182,7 @@ describe("registerNewUser", () => {
 
     const keyring = await vi.mocked(generateAccountKeyring).mock.results[0]?.value;
     expect(keyring?.recoveryKey).toEqual(new Uint8Array(RECOVERY_KEY.length));
+    expect(keyring?.accountKey).toEqual(new Uint8Array(32));
     expect(recoveryKey).toEqual(RECOVERY_KEY);
   });
 

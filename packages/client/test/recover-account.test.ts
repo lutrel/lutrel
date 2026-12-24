@@ -131,6 +131,29 @@ describe("recoverAccount", () => {
     expect(newKey).toEqual(saved);
   });
 
+  it("hands out the recovery wrap it sends before the finish", async () => {
+    const order: string[] = [];
+    const { trpc, oldKey, committed } = await account(() => order.push("finish"));
+    let wrap: object | undefined;
+
+    await recoverAccount(
+      trpc,
+      EMAIL,
+      oldKey,
+      "new password",
+      genKey(),
+      undefined,
+      (recovery: object) => {
+        order.push("wrap");
+        wrap = recovery;
+      },
+    );
+
+    expect(order).toEqual(["wrap", "finish"]);
+    expect(wrap).toBeDefined();
+    expect(committed[0]).toMatchObject(wrap!);
+  });
+
   it.each([
     ["a refusal", serverError("UNAUTHORIZED", 401), RecoveryFailedError],
     ["throttling", serverError("TOO_MANY_REQUESTS", 429), LoginThrottledError],

@@ -137,10 +137,10 @@ Registration:
 
 1. Client: `OpaqueClient.registerInit` → sends `registrationRequest` to server
 2. Server: `opaqueServer.registerInit` → returns `registrationResponse`
-3. Client: `registerFinish` → generates `registrationRecord` + key hierarchy: a new account key wrapped twice (the server KEK from the registration's `export_key`, the recovery KEK; ADR 0007), the personal vault (`createVault`: client-generated `vaultId` + vault key wrapped by the account key) and the sharing keypair (`createUserKeyPair`: X-Wing + X25519, private key wrapped by the account key)
+3. Client: `registerFinish` → generates `registrationRecord` + key hierarchy: a new account key wrapped twice (the server KEK from the registration's `export_key`; the recovery KEK, made before step 1 for the remembered kit below; ADR 0007), the personal vault (`createVault`: client-generated `vaultId` + vault key wrapped by the account key) and the sharing keypair (`createUserKeyPair`: X-Wing + X25519, private key wrapped by the account key)
 4. Server: stores `registrationRecord`, the key set, the keypair (`user_key_pairs`) and the personal vault (`vaults` + owner row in `vault_members`) in one transaction
 
-Registration stores nothing on the device: the login that follows makes the device's password wrap.
+Registration stores no key on the device: the login that follows makes the device's password wrap.
 
 The kit is drawn and saved by the user **before** `registerNewUser` (`useRegistrationKit` on `useRecoveryKeyFirst`,
 see Recovery): a new recovery key and, unless the user skips the preselected option (ADR 0008 D6, mobile
@@ -159,7 +159,19 @@ A retry for the same email on the same screen reuses the saved kit; a changed ch
 unconfirmed attempt, which keeps its kit and choice (`mayHaveCreated`). Once `done`, the secret key goes with the
 email to `SignInSheet` (`prefill`), which opens with it filled in; its login stores it (ADR 0008 D4 rule 1).
 
-Web has no sign-up of its own: it creates an account by linking a local vault, whose login already checks that the
+A restart forgets that attempt, so the device remembers its kit (`packages/client/src/account/sign-up-kit.ts`): before
+the first request `useRegistration` writes the email and a SHA-256 of the new recovery wrap
+(`recoveryWrapFingerprint`) to the device preferences (`signUpKitKey`), one per attempt with the same kit, as any
+unanswered one may have made the account; a new kit for the email replaces them. A check that ended (`done`,
+`not_in_use`) deletes the record. A password reset with the recovery key adds its own wrap's fingerprint to an existing
+record before it is sent (`expectResetWrap`): its reply may be lost, and the reset's kit is then the account's. The
+next login to that email that stores the account's recovery wrap (`StoreProvider`: `openAccountProfile`,
+`saveAccount`) compares: a match deletes the record silently, a mismatch leaves only that finding, and the unlocked
+app (mobile, `useSignUpKitNotice`) says that the kit isn't for this account and to keep the one that is: its first, or
+the last to replace it in a reset or secret key change that went through (the newest saved kit may be from one that
+didn't). Reading the notice deletes it. Records of other emails stay.
+
+Web has no sign-up of its own (so no such record): it creates an account by linking a local vault, whose login already checks that the
 account holds this vault's account key and keypair (`registerLocalVault`).
 
 Login:

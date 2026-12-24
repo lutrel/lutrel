@@ -3,8 +3,9 @@ import {
   type SecretKey,
   unwrapAccountKeyWithRecoveryKey,
   wipe,
+  wrapAccountKeyForServer,
 } from "@repo/crypto";
-import type { FinishRegistrationInput } from "@repo/schema";
+import type { FinishRegistrationInput, RecoveryKeySchema } from "@repo/schema";
 import type { AppRouter } from "@repo/types";
 import { logError } from "@repo/util";
 import type { TRPCClient } from "@trpc/client";
@@ -65,6 +66,7 @@ export type RegistrationKeyring = Pick<
  * @param newRecoveryKey saved by the user before this call (ADR 0008 rule 2); never sent to the
  *   server, and left to the caller to wipe
  * @param invite one-time invite code; required when the server has registration disabled
+ * @param onRecoveryWrap gets the new account's recovery wrap before the first request
  */
 export async function registerNewUser(
   trpc: RegistrationTRPCClient,
@@ -73,23 +75,30 @@ export async function registerNewUser(
   newRecoveryKey: Uint8Array,
   invite?: string,
   secretKey?: SecretKey,
+  onRecoveryWrap?: (recovery: RecoveryKeySchema) => void,
 ): Promise<void> {
   const recoveryKey = newRecoveryKey.slice();
   try {
-    await registerAccount(
-      trpc,
-      rawEmail,
-      password,
-      async (exportKey) => {
-        // Only its wraps leave this function.
-        const created = await generateAccountKeyring(exportKey, recoveryKey);
-        wipe(created.accountKey);
-        const { accountKeyWrap, recovery, personalVault, userKeyPair } = created;
-        return { userKeys: { ...recovery, ...accountKeyWrap }, personalVault, userKeyPair };
-      },
-      invite,
-      secretKey,
-    );
+    // Only its wraps leave this function.
+    const created = await generateAccountKeyring(recoveryKey);
+    const { accountKey, recovery, personalVault, userKeyPair } = created;
+    try {
+      onRecoveryWrap?.(recovery);
+      await registerAccount(
+        trpc,
+        rawEmail,
+        password,
+        async (exportKey) => ({
+          userKeys: { ...recovery, ...(await wrapAccountKeyForServer(exportKey, accountKey)) },
+          personalVault,
+          userKeyPair,
+        }),
+        invite,
+        secretKey,
+      );
+    } finally {
+      wipe(accountKey);
+    }
   } finally {
     wipe(recoveryKey);
   }

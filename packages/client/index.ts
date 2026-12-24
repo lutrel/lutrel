@@ -62,6 +62,7 @@ export * from "./src/hooks/use-sessions";
 export * from "./src/hooks/use-setup-code";
 export * from "./src/hooks/use-shortcut";
 export * from "./src/hooks/use-sign-out";
+export * from "./src/hooks/use-sign-up-kit-notice";
 export * from "./src/hooks/use-stored-secret-key";
 export * from "./src/hooks/use-sync-status";
 export * from "./src/hooks/use-tags";

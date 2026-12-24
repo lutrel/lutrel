@@ -1,4 +1,5 @@
 import { equalBytes } from "@noble/ciphers/utils.js";
+import { sha256 } from "@noble/hashes/sha2.js";
 import type {
   EncryptedVaultMeta,
   RecoveryKeySchema,
@@ -242,6 +243,16 @@ export async function generateRecoveryKeys(
     encryptedAccountKeyRecovery,
     accountKeyEncryptionNonceRecovery,
   };
+}
+
+/**
+ * Tells one recovery wrap from another without keeping it: a SHA-256 of the wrap as the server hands it
+ * out (no verifier). It opens nothing, and neither the wrap nor a key can be read back from it.
+ */
+export function recoveryWrapFingerprint(wrap: RecoveryWrapSchema): string {
+  const { recoveryKekSalt, encryptedAccountKeyRecovery, accountKeyEncryptionNonceRecovery } = wrap;
+  const fields = [recoveryKekSalt, encryptedAccountKeyRecovery, accountKeyEncryptionNonceRecovery];
+  return toBase64(sha256(fromString(["lutrel/recovery-wrap/v1", ...fields].join("|"))));
 }
 
 /**

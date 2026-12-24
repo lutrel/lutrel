@@ -1,5 +1,10 @@
 import { SessionContext } from "@repo/client";
 import { generateLocalVault } from "@repo/client/src/account/create-local-vault";
+import {
+  compareSignUpKit,
+  isSignUpKitUnused,
+  rememberSignUpKit,
+} from "@repo/client/src/account/sign-up-kit";
 import { useRecovery } from "@repo/client/src/hooks/use-recovery";
 import { LoginThrottledError, LoginUnreachableError } from "@repo/client/src/login";
 import { RecoveryFailedError, RecoveryUnconfirmedError } from "@repo/client/src/recover";
@@ -7,13 +12,15 @@ import { unwrapAccountKeyWithPassword } from "@repo/client/src/util/derive-passw
 import {
   deriveOpaquePassword,
   deriveRecoveryAuthKey,
+  generateRecoveryKeys,
   generateSecretKey,
+  genKey,
   getPasswordKekParams,
   openPendingRecovery,
   setPasswordKekParams,
   unwrapAccountKeyWithRecoveryKey,
 } from "@repo/crypto";
-import { pendingRecoverySchema } from "@repo/schema";
+import { pendingRecoverySchema, type RecoveryWrapSchema } from "@repo/schema";
 import type { LocalProfile } from "@repo/store";
 import { toBase64 } from "@repo/util";
 import { act, renderHook } from "@testing-library/react";
@@ -54,6 +61,17 @@ vi.mock("@repo/client/src/providers/StoreProvider", async (importActual) => ({
   useStore: () => store,
 }));
 
+const stored = new Map<string, string>();
+const preferences = {
+  get: (key: string) => stored.get(key) ?? null,
+  set: (key: string, value: string) => void stored.set(key, value),
+  remove: (key: string) => void stored.delete(key),
+};
+vi.mock("@repo/client/src/providers/PreferencesProvider", async (importActual) => ({
+  ...(await importActual<object>()),
+  usePreferences: () => preferences,
+}));
+
 const NEW_KEY = new Uint8Array(32).fill(7);
 
 async function recover(email = "Alice@Example.com") {
@@ -63,7 +81,18 @@ async function recover(email = "Alice@Example.com") {
   });
 }
 
+async function newWrap(): Promise<RecoveryWrapSchema> {
+  return await generateRecoveryKeys(genKey());
+}
+
+/** What a sign-in as Alice that returns `wrap` finds: true when the sign-up's kit isn't the account's. */
+const signInFinds = (wrap: RecoveryWrapSchema) => {
+  compareSignUpKit(preferences, ALICE.email, wrap);
+  return isSignUpKitUnused(preferences, ALICE.email);
+};
+
 beforeEach(() => {
+  stored.clear();
   recoverAccount.mockReset().mockResolvedValue(undefined);
   // Bob is active: the recovered account's profile needn't be.
   Object.assign(store, { profiles: [profileEntry(BOB), profileEntry(ALICE)], profile: BOB });
@@ -85,6 +114,58 @@ describe("useRecovery", () => {
     expect(store.countPendingChanges).toHaveBeenCalledWith(ALICE.profileId);
     expect(store.removeProfile).not.toHaveBeenCalled();
     expect(store.forgetQuickUnlock).toHaveBeenCalledWith(ALICE.profileId);
+  });
+
+  describe("with the kit of an unconfirmed sign-up remembered", () => {
+    /** The next reset sends `wrap`, then ends with `error`, or answered. */
+    function resetSends(wrap: RecoveryWrapSchema, error?: Error) {
+      recoverAccount.mockImplementationOnce(async (...args: unknown[]) => {
+        (args[6] as (wrap: RecoveryWrapSchema) => void)(wrap);
+        if (error) throw error;
+      });
+    }
+
+    it.each([
+      ["went through", undefined],
+      ["got no answer", new RecoveryUnconfirmedError()],
+    ])("a sign-in after a reset that %s knows the reset's kit", async (_, error) => {
+      rememberSignUpKit(preferences, ALICE.email, [await newWrap()]);
+      const wrap = await newWrap();
+      resetSends(wrap, error);
+      await recover();
+
+      expect(signInFinds(wrap)).toBe(false);
+      expect(stored.size).toBe(0);
+    });
+
+    it("a sign-in after a reset the server never took still calls out the kit", async () => {
+      rememberSignUpKit(preferences, ALICE.email, [await newWrap()]);
+      resetSends(await newWrap(), new RecoveryUnconfirmedError());
+      await recover();
+
+      expect(signInFinds(await newWrap())).toBe(true);
+    });
+
+    it("keeps a notice that wasn't read yet", async () => {
+      rememberSignUpKit(preferences, ALICE.email, [await newWrap()]);
+      expect(signInFinds(await newWrap())).toBe(true);
+      const wrap = await newWrap();
+      resetSends(wrap);
+      await recover();
+
+      expect(isSignUpKitUnused(preferences, ALICE.email)).toBe(true);
+      expect(signInFinds(wrap)).toBe(true);
+    });
+  });
+
+  it("remembers nothing of a reset without an unconfirmed sign-up", async () => {
+    const wrap = await newWrap();
+    recoverAccount.mockImplementationOnce(async (...args: unknown[]) => {
+      (args[6] as (wrap: RecoveryWrapSchema) => void)(wrap);
+    });
+    await recover();
+
+    expect(stored.size).toBe(0);
   });
 
   it("leaves other accounts' profiles alone", async () => {
@@ -633,6 +714,20 @@ describe("useRecovery — account vault on this device", () => {
     expect(error).toBe("failed");
     expect(store.saveLinkedRecovery).not.toHaveBeenCalled();
     expect(store.forgetQuickUnlock).not.toHaveBeenCalled();
+  });
+
+  it("a sign-in knows the kit of a reset this device failed to store", async () => {
+    rememberSignUpKit(preferences, ALICE.email, [await newWrap()]);
+    finishPendingRecovery.mockResolvedValueOnce(undefined);
+    store.saveLinkedRecovery.mockRejectedValueOnce(new Error("disk full"));
+
+    const { done, error } = await recoverWith(keyring.recoveryKey, false);
+
+    expect({ done, error }).toEqual({ done: false, error: "not_stored" });
+    const pending = finishPendingRecovery.mock.lastCall![3] as {
+      recoveryKeys: RecoveryWrapSchema;
+    };
+    expect(signInFinds(pending.recoveryKeys)).toBe(false);
   });
 
   it("online but unreachable, keeps the reset pending for the next connect", async () => {

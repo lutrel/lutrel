@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
-import { generateSecretKey } from "@repo/crypto";
+import { generateRecoveryKeys, generateSecretKey, genKey } from "@repo/crypto";
+import type { RecoveryKeySchema } from "@repo/schema";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { compareSignUpKit, isSignUpKitUnused } from "../src/account/sign-up-kit";
 import { registrationErrorMessage, useRegistration } from "../src/hooks/use-register";
+import { PreferencesContext } from "../src/providers/preferences-context";
 import { RegistrationFinishFailedError, RegistrationUnconfirmedError } from "../src/register";
 
 const core = vi.hoisted(() => vi.fn());
@@ -18,6 +21,13 @@ vi.mock("../src/util/trpc", () => ({ useTRPCClient: () => trpc }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+const stored = new Map<string, string>();
+const preferences = {
+  get: (key: string) => stored.get(key) ?? null,
+  set: (key: string, value: string) => void stored.set(key, value),
+  remove: (key: string) => void stored.delete(key),
+};
+
 const unmounts: (() => void)[] = [];
 afterEach(() => {
   for (const unmount of unmounts.splice(0)) act(unmount);
@@ -27,6 +37,7 @@ afterEach(() => {
 
 beforeEach(() => {
   check.mockResolvedValue("confirmed");
+  stored.clear();
 });
 
 function renderRegistration() {
@@ -36,7 +47,9 @@ function renderRegistration() {
     return null;
   }
   const root = createRoot(document.createElement("div"));
-  act(() => root.render(createElement(Probe)));
+  act(() =>
+    root.render(createElement(PreferencesContext, { value: preferences }, createElement(Probe))),
+  );
   unmounts.push(() => root.unmount());
   return result;
 }
@@ -85,6 +98,7 @@ describe("useRegistration", () => {
       recoveryKey,
       undefined,
       secretKey,
+      expect.any(Function),
     );
   });
 
@@ -175,6 +189,105 @@ describe("useRegistration checks the new account by signing in", () => {
     );
     check.mockResolvedValueOnce("refused");
     expect(await register(registration, "alice@example.com")).toBe("not_in_use");
+  });
+});
+
+describe("useRegistration remembers the kit until it is known whose it is", () => {
+  const ALICE = "alice@example.com";
+  type OnWrap = (recovery: RecoveryKeySchema) => void;
+
+  /** The next attempt makes `wrap`, then ends with `error`, or answered. */
+  function attempt(wrap: RecoveryKeySchema, error?: Error) {
+    core.mockImplementationOnce(async (...args: unknown[]) => {
+      (args[6] as OnWrap)(wrap);
+      // Before the first request: an app killed from here on still has the record.
+      expect(stored.size).toBeGreaterThan(0);
+      if (error) throw error;
+    });
+  }
+
+  /** What a login to `email` that returns `wrap` finds: true when the kit isn't the account's. */
+  function signInFinds(wrap: RecoveryKeySchema, email = ALICE) {
+    compareSignUpKit(preferences, email, wrap);
+    return isSignUpKitUnused(preferences, email);
+  }
+
+  async function wraps(recoveryKey: Uint8Array, count = 1) {
+    return await Promise.all(
+      Array.from({ length: count }, () => generateRecoveryKeys(genKey(), recoveryKey.slice())),
+    );
+  }
+
+  it("survives an unconfirmed attempt and a restart, holding no key", async () => {
+    const recoveryKey = genKey();
+    const [wrap] = await wraps(recoveryKey);
+    const [other] = await wraps(genKey());
+    attempt(wrap!);
+    check.mockResolvedValueOnce("unchecked");
+    await register(renderRegistration(), "Alice@example.com");
+
+    expect([...stored.keys()]).toEqual(["sign-up-kit:alice@example.com"]);
+    const [value] = [...stored.values()];
+    for (const field of Object.values(wrap!)) expect(value).not.toContain(field);
+    expect(signInFinds(other!)).toBe(true);
+  });
+
+  it.each(["confirmed", "refused", "other_key"])(
+    "is forgotten once checked: %s",
+    async (outcome) => {
+      const [wrap] = await wraps(genKey());
+      attempt(wrap!);
+      check.mockResolvedValueOnce(outcome);
+      await register(renderRegistration(), ALICE);
+
+      expect(stored.size).toBe(0);
+    },
+  );
+
+  it("stays after a refused attempt: the user still holds the kit", async () => {
+    const [wrap] = await wraps(genKey());
+    attempt(wrap!, new RegistrationFinishFailedError());
+    await register(renderRegistration(), ALICE);
+
+    expect(stored.size).toBe(1);
+  });
+
+  it("knows every wrap of a kit that was retried: any may be the account's", async () => {
+    const [first, second] = await wraps(genKey(), 2);
+    const registration = renderRegistration();
+    attempt(first!, new RegistrationUnconfirmedError());
+    await register(registration, ALICE);
+    attempt(second!, new RegistrationUnconfirmedError());
+    await register(registration, ALICE);
+
+    expect(signInFinds(first!)).toBe(false);
+    expect(stored.size).toBe(0);
+  });
+
+  it("replaces an earlier kit's record: the message is about the last kit", async () => {
+    const [first] = await wraps(genKey());
+    const [second] = await wraps(genKey());
+    const registration = renderRegistration();
+    attempt(first!, new RegistrationUnconfirmedError());
+    await register(registration, ALICE);
+    attempt(second!, new RegistrationUnconfirmedError());
+    await register(registration, ALICE);
+
+    expect(signInFinds(first!)).toBe(true);
+  });
+
+  it("leaves another email's record alone", async () => {
+    const [alices] = await wraps(genKey());
+    const [bobs] = await wraps(genKey());
+    const registration = renderRegistration();
+    attempt(alices!, new RegistrationUnconfirmedError());
+    await register(registration, ALICE);
+    attempt(bobs!);
+    await register(registration, "bob@example.com");
+
+    expect([...stored.keys()]).toEqual(["sign-up-kit:alice@example.com"]);
+    expect(signInFinds(bobs!, "bob@example.com")).toBe(false);
+    expect(stored.size).toBe(1);
   });
 });
 

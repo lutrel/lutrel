@@ -5,6 +5,7 @@ import { deriveRecoveryAuthKey, hashRecoveryAuthKey, hkdf } from "../src/hash";
 import {
   createVault,
   generateRecoveryKeys,
+  recoveryWrapFingerprint,
   rotateVaultKey,
   unwrapAccountKey,
   unwrapAccountKeyWithRecoveryKey,
@@ -49,6 +50,27 @@ describe("generateRecoveryKeys", () => {
   it("throws on a wrong recovery key", async () => {
     const keys = await generateRecoveryKeys(genKey());
     await expect(unwrapAccountKeyWithRecoveryKey(genKey(), keys)).rejects.toThrow();
+  });
+});
+
+describe("recoveryWrapFingerprint", () => {
+  it("is the same for the wrap the server returns, which lacks the verifier", async () => {
+    const {
+      recoveryKey: _key,
+      recoveryVerifier: _verifier,
+      ...wrap
+    } = await generateRecoveryKeys(genKey());
+    const sent = { ...wrap, recoveryVerifier: "verifier" };
+    expect(recoveryWrapFingerprint(sent)).toBe(recoveryWrapFingerprint(wrap));
+    expect(fromBase64(recoveryWrapFingerprint(wrap))).toHaveLength(32);
+  });
+
+  it("differs for another wrap, even of the same keys", async () => {
+    const accountKey = genKey();
+    const recoveryKey = genKey();
+    const first = await generateRecoveryKeys(accountKey, recoveryKey.slice());
+    const second = await generateRecoveryKeys(accountKey, recoveryKey.slice());
+    expect(recoveryWrapFingerprint(first)).not.toBe(recoveryWrapFingerprint(second));
   });
 });
 
