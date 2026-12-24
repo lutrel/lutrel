@@ -108,7 +108,9 @@ account (`LinkKit.otherEmail`, `linkKitDescription`). Only once it is saved does
 before the first request. Without a key, the link uses the vault's own recovery key; the old pending link stays until
 the link succeeds. "Create a vault" passes the key of the vault's own kit only for that kit's email, `"new"` for
 another. There the vault's own recovery key is the one printed on the first email's kit, so a link of another email
-without a key shares it with the first account if that one was created unseen (never the secret key).
+without a key shares it with the first account if that one was created unseen (never the secret key). That kit then
+prints the wrong email for an account its recovery key opens: once linked, `useCreateVault`'s `linkedNote` names both
+emails and says to write the new one on it (and to cross out a secret key it holds); no new kit is made.
 Known gap: if the first account A was created unseen (its reply was lost) and the user saved B's kit, A's keys are no
 longer on the device, so going back to A is refused. The way out is recovering A on the server with its kit, choosing
 this vault's password and no secret key, then linking again.

@@ -59,6 +59,9 @@ const SYNC_BENEFITS: { icon: LucideIcon; text: string }[] = [
   { icon: LockIcon, text: "The server never sees your password" },
 ];
 
+/** The note asks for something (keep the new kit, write on the saved one): longer than a toast's default. */
+const LINKED_NOTE_MS = 20_000;
+
 /** The steps and what they create: a local vault, or one with an account (`useCreateVault`). */
 function useCreateVaultFlow() {
   const [searchParams] = useSearchParams();
@@ -88,7 +91,7 @@ function useCreateVaultFlow() {
   const linked = () => {
     holdRedirect(false);
     const note = vaultCreation.linkedNote();
-    if (note) toast.success(note);
+    if (note) toast.success(note, { duration: LINKED_NOTE_MS });
   };
 
   const keepLocal = () => {

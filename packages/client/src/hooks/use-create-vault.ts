@@ -1,7 +1,12 @@
 import { generateSecretKey, normalizeEmail, type SecretKey, wipe } from "@repo/crypto";
 import { useEffect, useRef, useState } from "react";
 import { useCreateLocalVault } from "./use-create-local-vault";
-import { type LinkKit, type LinkSecretKey, useLinkAccount } from "./use-link-account";
+import {
+  LINK_REPLACED_KIT_NOTE,
+  type LinkKit,
+  type LinkSecretKey,
+  useLinkAccount,
+} from "./use-link-account";
 
 /** A recovery key to show once; hand it back to `recoveryKeySaved` afterwards. */
 export type NewRecoveryKey = {
@@ -14,9 +19,20 @@ export type NewRecoveryKey = {
   link?: { email: string; password: string; invite?: string };
 };
 
-/** The email on the vault's own kit, if the link's kit is for another one. */
-function otherEmailOf(kit: LinkKit, vaultKitEmail: string | undefined): string | undefined {
-  return vaultKitEmail === kit.email ? undefined : vaultKitEmail;
+/** The email on the vault's own kit, if the link is for another one. */
+function otherEmailOf(
+  { email }: Pick<LinkKit, "email">,
+  vaultKitEmail: string | undefined,
+): string | undefined {
+  return vaultKitEmail === normalizeEmail(email) ? undefined : vaultKitEmail;
+}
+
+/** The vault's own kit, holding for an account whose email isn't the one on it. */
+type OutdatedKit = { printedEmail: string; email: string; hasSecretKey: boolean };
+
+function outdatedKitNote({ printedEmail, email, hasSecretKey }: OutdatedKit): string {
+  const note = `The emergency kit you saved still names ${printedEmail}. Its recovery key opens this account too: write ${email} on it.`;
+  return hasSecretKey ? `${note} Its secret key isn't for this account: cross it out.` : note;
 }
 
 /**
@@ -37,7 +53,7 @@ export function useCreateVault({ onOpening }: { onOpening?: () => void } = {}) {
     onKitSaved,
     pendingLinkFor,
     pendingNewKit,
-    linkedNote,
+    linkedNote: linkNote,
   } = useLinkAccount();
   const [created, setCreated] = useState(false);
   const [opened, setOpened] = useState(false);
@@ -46,6 +62,8 @@ export function useCreateVault({ onOpening }: { onOpening?: () => void } = {}) {
   // In the kit saved with the vault's recovery key: a retry with its email links with it, no second kit.
   const savedSecretKey = useRef<SecretKey>(undefined);
   const [vaultKitEmail, setVaultKitEmail] = useState<string>();
+  // A ref: read right after the link, before a render.
+  const outdatedKit = useRef<OutdatedKit>(undefined);
 
   useEffect(
     () => () => {
@@ -89,7 +107,16 @@ export function useCreateVault({ onOpening }: { onOpening?: () => void } = {}) {
   ): Promise<NewRecoveryKey | "linked" | undefined> {
     if (opened) {
       const secretKey = withSecretKey ? retrySecretKey(email) : undefined;
-      return (await linkAccount(email, password, invite, secretKey)) ? "linked" : undefined;
+      if (!(await linkAccount(email, password, invite, secretKey))) return;
+      const printedEmail = otherEmailOf({ email }, vaultKitEmail);
+      outdatedKit.current = printedEmail
+        ? {
+            printedEmail,
+            email: normalizeEmail(email),
+            hasSecretKey: savedSecretKey.current !== undefined,
+          }
+        : undefined;
+      return "linked";
     }
     // Stored but never opened: there is nothing to link here.
     if (created) return;
@@ -128,6 +155,14 @@ export function useCreateVault({ onOpening }: { onOpening?: () => void } = {}) {
     }
   }
 
+  /** What to say once the link went through: `useLinkAccount`'s note, and a kit that names another email. */
+  function linkedNote(): string | undefined {
+    const note = linkNote();
+    // That kit is void: nothing to write on it.
+    if (!outdatedKit.current || note === LINK_REPLACED_KIT_NOTE) return note;
+    return `${note ?? "Account created."} ${outdatedKitNote(outdatedKit.current)}`;
+  }
+
   return {
     keepLocal,
     createAccount,
@@ -148,7 +183,6 @@ export function useCreateVault({ onOpening }: { onOpening?: () => void } = {}) {
     pendingLinkFor,
     /** The pending link holds a new recovery key, `useLinkAccount`. */
     pendingNewKit,
-    /** What to say once the link went through, `useLinkAccount`. */
     linkedNote,
   };
 }

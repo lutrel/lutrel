@@ -1,4 +1,4 @@
-import { LINK_REPLACED_KIT_NOTE, type LinkKit } from "@repo/client";
+import { LINK_REPLACED_KIT_NOTE, LINK_REPLACED_RECOVERY_NOTE, type LinkKit } from "@repo/client";
 import { toast } from "@repo/ui";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -42,6 +42,7 @@ vi.mock("@repo/client/src/hooks/use-link-account", async (importActual) => {
     }),
     linkAccountErrorMessage: actual.linkAccountErrorMessage,
     LINK_REPLACED_KIT_NOTE: actual.LINK_REPLACED_KIT_NOTE,
+    LINK_REPLACED_RECOVERY_NOTE: actual.LINK_REPLACED_RECOVERY_NOTE,
     PENDING_LINK_FAILED_NOTE: actual.PENDING_LINK_FAILED_NOTE,
     linkKitDescription: actual.linkKitDescription,
     LINK_SECRET_KEY_OPTION: actual.LINK_SECRET_KEY_OPTION,
@@ -328,7 +329,74 @@ describe("CreateVaultPage", () => {
     await waitFor(() => expect(holdRedirect).toHaveBeenLastCalledWith(false));
     expect(toast.success).toHaveBeenCalledWith(
       expect.stringMatching(/earlier emergency kit is void/i),
+      expect.anything(),
     );
+  });
+
+  describe("linked after a failed link", () => {
+    /** The first link, for new@example.com, fails; the second one, for `email`, works with `note`. */
+    async function linkAgain(
+      email: string,
+      { note, kitSecretKey = false }: { note?: string; kitSecretKey?: boolean } = {},
+    ) {
+      linkAccount.mockImplementationOnce(async () => {
+        mockLinkError = "rejected";
+        return false;
+      });
+      renderPage();
+      await toEmailStep("", { secretKey: kitSecretKey });
+      await userEvent.click(screen.getByRole("button", { name: /create account/i }));
+      if (kitSecretKey) {
+        await screen.findByText(/save your keys/i);
+        await userEvent.click(screen.getByRole("button", { name: /copy secret key/i }));
+        await userEvent.click(screen.getByRole("button", { name: /copy recovery key/i }));
+        await userEvent.click(screen.getByRole("button", { name: /i saved it/i }));
+      } else await saveRecoveryKey();
+      await screen.findByText(/belongs to another account/i);
+
+      const field = screen.getByLabelText("Email");
+      await userEvent.clear(field);
+      await fill(field, email);
+      if (kitSecretKey)
+        await userEvent.click(screen.getByRole("checkbox", { name: /secret key/i }));
+      linkAccount.mockImplementationOnce(async () => {
+        mockNote = note;
+        return true;
+      });
+      await userEvent.click(screen.getByRole("button", { name: /try again/i }));
+      await waitFor(() => expect(holdRedirect).toHaveBeenLastCalledWith(false));
+      expect(linkAccount).toHaveBeenLastCalledWith(email, PASSWORD, undefined, undefined);
+      return vi.mocked(toast.success).mock.calls.map(([text]) => text);
+    }
+
+    const KIT_NOTE =
+      "The emergency kit you saved still names new@example.com. Its recovery key opens this account too: write other@example.com on it.";
+
+    it("with another email: says the saved kit names the old one and still holds", async () => {
+      expect(await linkAgain("Other@example.com")).toEqual([`Account created. ${KIT_NOTE}`]);
+    });
+
+    it("with the kit's email: nothing to say", async () => {
+      expect(await linkAgain("New@example.com")).toEqual([]);
+    });
+
+    it("with another email over another recovery key: says both", async () => {
+      expect(await linkAgain("other@example.com", { note: LINK_REPLACED_RECOVERY_NOTE })).toEqual([
+        `${LINK_REPLACED_RECOVERY_NOTE} ${KIT_NOTE}`,
+      ]);
+    });
+
+    it("with another email and a new kit: only says the earlier kit is void", async () => {
+      expect(await linkAgain("other@example.com", { note: LINK_REPLACED_KIT_NOTE })).toEqual([
+        LINK_REPLACED_KIT_NOTE,
+      ]);
+    });
+
+    it("with another email, without the kit's secret key: says that key isn't for it", async () => {
+      expect(await linkAgain("other@example.com", { kitSecretKey: true })).toEqual([
+        `Account created. ${KIT_NOTE} Its secret key isn't for this account: cross it out.`,
+      ]);
+    });
   });
 
   it("an email taken: the account's message at the email field", async () => {
