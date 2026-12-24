@@ -7,7 +7,7 @@ import {
   useAppConfig,
   useCreateVault,
 } from "@repo/client";
-import { Controller, toast, useForm } from "@repo/ui";
+import { Controller, toast, useForm, useWatch } from "@repo/ui";
 import { Button } from "@repo/ui/components/Button";
 import { Card, CardContent } from "@repo/ui/components/Card";
 import { FieldError, FieldGroup } from "@repo/ui/components/Field";
@@ -202,7 +202,7 @@ export default function CreateVaultPage() {
               loading={flow.loading}
               linkError={flow.linkError}
               keySaved={flow.keySaved}
-              pendingLink={flow.pendingLink}
+              pendingLinkFor={flow.pendingLinkFor}
               newKit={flow.pendingNewKit}
               onEdit={flow.clearLinkError}
               error={createFailure}
@@ -389,14 +389,14 @@ function EmailStep({
   loading,
   linkError,
   keySaved,
-  pendingLink,
+  pendingLinkFor,
   newKit,
   onEdit,
   error,
 }: {
   /** The recovery key was saved before the account could be created. */
   keySaved: boolean;
-  pendingLink: boolean;
+  pendingLinkFor: (email: string) => boolean;
   /** The pending link holds a new recovery key: the saved one is this vault's only. */
   newKit: boolean;
   /** Hidden, not unmounted, on Back: the typed email stays. */
@@ -413,6 +413,7 @@ function EmailStep({
     resolver: zodResolver(emailSchema),
     defaultValues: { email: "", secretKey: true },
   });
+  const email = useWatch({ control, name: "email" });
 
   useEffect(() => {
     if (visible) setFocus("email");
@@ -457,15 +458,11 @@ function EmailStep({
                   <SecretKeyOption
                     checked={field.value}
                     onCheckedChange={field.onChange}
-                    pendingLink={pendingLink}
+                    pendingLink={pendingLinkFor(email)}
                   />
                 )}
               />
-              {linkError && <LinkErrorBox error={linkError} newKit={newKit} />}
-              {linkError &&
-                linkError !== "registration_unconfirmed" &&
-                linkError !== "unfinished" &&
-                keySaved && <SavedKeyNote newKit={newKit} />}
+              <LinkFailure error={linkError} newKit={newKit} keySaved={keySaved} />
               {error}
               <div className="flex flex-col gap-3">
                 <CreateAccountButton retry={!!linkError} loading={loading} />
@@ -489,6 +486,26 @@ function EmailStep({
         </form>
       </CardContent>
     </div>
+  );
+}
+
+function LinkFailure({
+  error,
+  newKit,
+  keySaved,
+}: {
+  error?: LinkAccountError;
+  newKit: boolean;
+  keySaved: boolean;
+}) {
+  if (!error) return null;
+  // These messages say themselves what the saved key opens.
+  const saysWhatKeyOpens = error === "registration_unconfirmed" || error === "unfinished";
+  return (
+    <>
+      <LinkErrorBox error={error} newKit={newKit} />
+      {keySaved && !saysWhatKeyOpens && <SavedKeyNote newKit={newKit} />}
+    </>
   );
 }
 

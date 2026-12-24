@@ -7,7 +7,7 @@ import { useCSSVariable } from "uniwind";
 type SecretKeyOptionProps = {
   checked: boolean;
   onChange: (next: boolean) => void;
-  /** A pending link decides it already (ADR 0008 D4, Linking): its note replaces the option. */
+  /** A pending link for the entered email decides it already (ADR 0008 D4, Linking): its note replaces the option. */
   pendingLink?: boolean;
   /** Set when the choice is kept from an attempt that may have gone through. */
   lockedNote?: string;

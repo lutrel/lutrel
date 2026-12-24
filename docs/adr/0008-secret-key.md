@@ -128,7 +128,9 @@ both back). The key comes from exactly one of four places:
   this way too: mobile `SignInSheet` opens with it filled in, and web `RecoverPage` passes it to `signInToAccount`
   (or fills `AccountLoginPage`'s field when it falls back to it).
 - **A pending link or a pending reset of the profile** (D4 Linking, D7). While one exists, the key sealed in it wins
-  over the stored one: linking's registration and login use the pending link's, a reconnect the pending reset's.
+  over the stored one: linking's registration and login use the pending link's when the entered email is its own
+  (another email's link with a new key writes its own pending link first, one without a key uses none), a reconnect
+  the pending reset's.
 - **Otherwise the stored key**: the unlock card (`useUnlock`'s `reconnectPassword` and its server fallback
   `unlockOnServer`), and the fresh logins of a signed-in device (`freshLogin`: password change,
   account deletion, two-factor).
@@ -175,9 +177,9 @@ login. That is the only cost, in every flow.
   mobile's `CreateAccountSheet` too. With a secret key chosen it makes the key and a **new recovery key** (the device
   holds only the old one's wrap, so a kit with both needs a new one) and saves the kit with both. Nothing replaces
   the local vault's own recovery wrap until the account is proven:
-  1. one transaction writes a **pending link** next to the creation's recovery wrap, which stays: the secret key and
-     the new recovery wrap and verifier, sealed under the account key like the pending reset (D7), so on every
-     platform it lives in the profile database and nothing goes to a keychain yet;
+  1. one transaction writes a **pending link** next to the creation's recovery wrap, which stays: the account's
+     normalized email, the secret key and the new recovery wrap and verifier, sealed under the account key like the
+     pending reset (D7), so on every platform it lives in the profile database and nothing goes to a keychain yet;
   2. `registerAccount` with the local keyring and the pending link's recovery wrap and verifier, its OPAQUE password
      derived with the pending link's key, and the login after it with that key;
   3. after that login is checked, the key goes into the platform's store (rule 1), then `saveAccount` replaces the
@@ -185,11 +187,27 @@ login. That is the only cost, in every flow.
      drops a pending reset. On web and the extension 3 is one transaction.
 
   Refused (invite, email taken, unreachable, a cut anywhere before 3): the profile still has its own recovery wrap,
-  so the earlier kit still holds, and the new kit holds once a link goes through. While a pending link exists, the
-  link step offers no choice and uses it, with its key and recovery wrap: a registration that committed before an
-  interruption is logged in to, never replaced by other keys, and the kit saved before the first attempt stays the
-  one that holds. A cut between the key store and `saveAccount` leaves the same key in both places, and the repeated
-  link finishes. Once linked, the dialog says that the earlier kit is void.
+  so the earlier kit still holds, and the new kit holds once a link goes through. While a pending link exists
+  for the entered email, the link step offers no choice and uses it, with its key and recovery wrap: a registration
+  that committed before an interruption is logged in to, never replaced by other keys, and the kit saved before the
+  first attempt stays the one that holds. A cut between the key store and `saveAccount` leaves the same key in both
+  places, and the repeated link finishes. Once linked, the dialog says that the earlier kit is void.
+
+  **Another email after a failed link** (PB-255) gets new keys and a new kit; the same email keeps reusing the saved
+  one. The saved kit names the first email and can't be printed again (the device keeps only the recovery key's wrap),
+  and two accounts must never share the pending link's secret key and new recovery key. So the link step offers the
+  choice again. With a key, it draws a new secret key and recovery key and shows a kit naming the new email, which says
+  that the kit saved for the first one isn't for this account. The new pending link replaces the old one only once that
+  kit is saved, and before the first request (rule 2). Without a key, the link uses the vault's own recovery key and
+  nothing from the pending link. In "Create a vault" that recovery key is the one printed on the first email's kit (the
+  vault's own), so if the first account was created unseen, both have it; the secret key stays the first one's only.
+
+  Known gap: if account A was created unseen (its reply was lost) and the user saves the kit of B, A's keys are gone
+  from the device and going back to A is refused until A is recovered with its kit (D7), choosing this vault's
+  password and "No secret key"; then the link goes through. This needs a lost reply, a change of email and a change
+  back. Rejected: keeping one pending link per email (more to store and clean up for that rare case), locking the email
+  until the user starts over (an extra step in the common case, a refused email), and keeping the keys with a note to
+  correct the kit by hand (the kit stays wrong, and two accounts can share keys).
 
   **A registration that committed without the key.** A link without a key whose reply was lost, retried with one,
   finds an account that refuses the pending link's key for good. So after a refusal of the login with that key (not
@@ -394,7 +412,8 @@ doesn't add.
 - A key made at registration reaches the first sign-in (mobile `SignInSheet` prefilled) and is stored by it.
 - Linking with a key writes the pending link and keeps the creation's recovery wrap; a refused registration (invite,
   email taken, unreachable) leaves that wrap opening with the earlier recovery key. Repeated after a refusal or after
-  a registration that committed, it reuses the pending link's keys without a new kit and opens the account. Only the
+  a registration that committed, it reuses the pending link's keys without a new kit and opens the account. Another
+  email gets new keys and a kit of its own, or without a key the vault's own recovery key. Only the
   checked login stores the key and replaces the recovery wrap. A local recovery drops the pending link. Over an
   account registered without the key, the retry turns it on with the saved kit, also after a lost or untaken change.
 - Recovery through the server and on the device online hand the key to the sign-in that follows (`RecoverPage`

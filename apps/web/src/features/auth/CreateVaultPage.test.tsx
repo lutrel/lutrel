@@ -1,4 +1,4 @@
-import { LINK_REPLACED_KIT_NOTE } from "@repo/client";
+import { LINK_REPLACED_KIT_NOTE, type LinkKit } from "@repo/client";
 import { toast } from "@repo/ui";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -19,6 +19,8 @@ let mockCreateError: string | undefined;
 let mockLinkError: string | undefined;
 let mockPersistent: boolean | null = true;
 let mockNewKit = false;
+let mockLinkKit: LinkKit | null = null;
+let mockPendingEmail: string | undefined;
 let mockNote: string | undefined;
 
 // The real `useCreateVault` over its two steps.
@@ -32,16 +34,16 @@ vi.mock("@repo/client/src/hooks/use-link-account", async (importActual) => {
       linkAccount,
       linkError: mockLinkError,
       clearLinkError: vi.fn(),
-      kit: null,
+      kit: mockLinkKit,
       onKitSaved: vi.fn(),
-      pendingLink: false,
+      pendingLinkFor: (email: string) => email === mockPendingEmail,
       pendingNewKit: mockNewKit,
       linkedNote: () => mockNote,
     }),
     linkAccountErrorMessage: actual.linkAccountErrorMessage,
     LINK_REPLACED_KIT_NOTE: actual.LINK_REPLACED_KIT_NOTE,
     PENDING_LINK_FAILED_NOTE: actual.PENDING_LINK_FAILED_NOTE,
-    LINK_KIT_DESCRIPTION: actual.LINK_KIT_DESCRIPTION,
+    linkKitDescription: actual.linkKitDescription,
     LINK_SECRET_KEY_OPTION: actual.LINK_SECRET_KEY_OPTION,
     PENDING_LINK_NOTE: actual.PENDING_LINK_NOTE,
   };
@@ -113,6 +115,8 @@ describe("CreateVaultPage", () => {
     mockLinkError = undefined;
     mockPersistent = true;
     mockNewKit = false;
+    mockLinkKit = null;
+    mockPendingEmail = undefined;
     mockNote = undefined;
     vi.mocked(toast.success).mockClear();
     createLocalVault.mockImplementation(async () => new Uint8Array([1, 2, 3]));
@@ -196,6 +200,42 @@ describe("CreateVaultPage", () => {
     expect(secretKey).toBeInstanceOf(Uint8Array);
     // The canonical form is the shown one without its dashes and check character.
     expect(shown?.replaceAll("-", "").slice(0, -1)).toBe(new TextDecoder().decode(secretKey));
+  });
+
+  it("the vault's kit key is only for its email: another one gets a new kit", async () => {
+    // Copies at call time: the hook wipes its own.
+    const keys: unknown[] = [];
+    linkAccount.mockImplementation(async (...[, , , key]: unknown[]) => {
+      keys.push(key instanceof Uint8Array ? key.slice() : key);
+      mockLinkError = "rejected";
+      mockPendingEmail = "new@example.com";
+      // The second link waits for its kit.
+      return keys.length > 1 ? await new Promise<boolean>(() => {}) : false;
+    });
+    renderPage();
+    await toEmailStep("", { secretKey: true });
+    await userEvent.click(screen.getByRole("button", { name: /create account/i }));
+    await screen.findByText(/save your keys/i);
+    await userEvent.click(screen.getByRole("button", { name: /copy secret key/i }));
+    await userEvent.click(screen.getByRole("button", { name: /copy recovery key/i }));
+    await userEvent.click(screen.getByRole("button", { name: /i saved it/i }));
+    await screen.findByText(/belongs to another account/i);
+    expect(screen.queryByRole("checkbox", { name: /secret key/i })).not.toBeInTheDocument();
+
+    const email = screen.getByLabelText("Email");
+    await userEvent.clear(email);
+    await fill(email, "other@example.com");
+    expect(screen.getByRole("checkbox", { name: /secret key/i })).toBeChecked();
+    mockLinkKit = {
+      recoveryKey: new Uint8Array(32).fill(1),
+      secretKey: new TextEncoder().encode("L1ABCDEFGHJKMNPQRSTVWXYZ0123"),
+      email: "other@example.com",
+    };
+    await userEvent.click(screen.getByRole("button", { name: /try again/i }));
+    await waitFor(() => expect(keys).toEqual([expect.any(Uint8Array), "new"]));
+    expect(await screen.findByRole("dialog")).toHaveTextContent(
+      /kit you saved for new@example\.com isn't for this account/i,
+    );
   });
 
   it("passes the invite along to the account", async () => {

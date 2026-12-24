@@ -1,9 +1,9 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
   LINK_ACCOUNT_INTRO,
-  LINK_KIT_DESCRIPTION,
   type LinkKit,
   linkFailureMessage,
+  linkKitDescription,
   useAppConfig,
   useLinkAccount,
 } from "@repo/client";
@@ -19,7 +19,7 @@ import {
   toast,
 } from "@repo/ui-native";
 import { type Ref, useImperativeHandle, useRef } from "react";
-import { Controller, useForm } from "react-hook-form";
+import { Controller, useForm, useWatch } from "react-hook-form";
 import { Text, View } from "react-native";
 import { RecoveryKeyDialog } from "@/features/auth/components/RecoveryKeyDialog";
 import { SecretKeyOption } from "@/features/auth/components/SecretKeyOption";
@@ -34,7 +34,7 @@ function LinkKitDialog({ kit, onDone }: { kit: LinkKit; onDone: () => void }) {
       recoveryKey={kit.recoveryKey}
       secretKey={kit.secretKey}
       email={kit.email}
-      description={LINK_KIT_DESCRIPTION}
+      description={linkKitDescription(kit)}
       onDone={onDone}
     />
   );
@@ -56,6 +56,7 @@ export function CreateAccountSheet({ ref }: { ref: Ref<BottomSheetRef> }) {
     resolver: zodResolver(linkAccountFormSchema),
     defaultValues: DEFAULTS,
   });
+  const pendingLink = link.pendingLinkFor(useWatch({ control, name: "email" }));
 
   useImperativeHandle(ref, () => ({
     triggerShowHide: (show: boolean) => {
@@ -135,7 +136,7 @@ export function CreateAccountSheet({ ref }: { ref: Ref<BottomSheetRef> }) {
               <SecretKeyOption
                 checked={field.value}
                 onChange={field.onChange}
-                pendingLink={link.pendingLink}
+                pendingLink={pendingLink}
               />
             )}
           />
@@ -144,9 +145,7 @@ export function CreateAccountSheet({ ref }: { ref: Ref<BottomSheetRef> }) {
         {linkError && (
           <FieldError
             variant="box"
-            errors={[
-              { message: linkFailureMessage(linkError, link.pendingNewKit, link.pendingLink) },
-            ]}
+            errors={[{ message: linkFailureMessage(linkError, link.pendingNewKit, pendingLink) }]}
           />
         )}
       </BottomSheet>

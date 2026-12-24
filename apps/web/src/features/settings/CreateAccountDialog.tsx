@@ -7,7 +7,7 @@ import {
   useLinkAccount,
 } from "@repo/client";
 import { type LinkAccountFormValues, linkAccountFormSchema } from "@repo/schema";
-import { Controller, toast, useForm } from "@repo/ui";
+import { Controller, toast, useForm, useWatch } from "@repo/ui";
 import { Button } from "@repo/ui/components/Button";
 import {
   Dialog,
@@ -80,7 +80,7 @@ export default function CreateAccountDialog({
 
             <LinkFields
               control={control}
-              pendingLink={link.pendingLink}
+              pendingLinkFor={link.pendingLinkFor}
               newKit={link.pendingNewKit}
               linkError={link.linkError}
             />
@@ -108,16 +108,17 @@ export default function CreateAccountDialog({
 
 function LinkFields({
   control,
-  pendingLink,
+  pendingLinkFor,
   newKit,
   linkError,
 }: {
   control: Control<LinkAccountFormValues>;
-  pendingLink: boolean;
+  pendingLinkFor: (email: string) => boolean;
   newKit: boolean;
   linkError?: LinkAccountError;
 }) {
   const { registrationEnabled } = useAppConfig();
+  const pendingLink = pendingLinkFor(useWatch({ control, name: "email" }));
   return (
     <FieldGroup className="my-4 gap-4">
       <ControlledInput

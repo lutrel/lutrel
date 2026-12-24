@@ -8,7 +8,7 @@ import CreateAccountDialog from "./CreateAccountDialog";
 const linkAccount = vi.fn();
 const onKitSaved = vi.fn();
 let mockKit: LinkKit | null = null;
-let mockPendingLink = false;
+let mockPendingEmail: string | undefined;
 let mockLinkError: string | undefined;
 let mockNewKit = false;
 let mockNote: string | undefined;
@@ -23,7 +23,7 @@ vi.mock("@repo/client", async (importActual) => ({
     linking: false,
     kit: mockKit,
     onKitSaved,
-    pendingLink: mockPendingLink,
+    pendingLinkFor: (email: string) => email === mockPendingEmail,
     pendingNewKit: mockNewKit,
     linkedNote: () => mockNote,
   }),
@@ -45,7 +45,7 @@ async function submit() {
 describe("CreateAccountDialog (ADR 0008 D4, D6)", () => {
   beforeEach(() => {
     mockKit = null;
-    mockPendingLink = false;
+    mockPendingEmail = undefined;
     mockLinkError = undefined;
     mockNewKit = false;
     mockNote = undefined;
@@ -107,21 +107,43 @@ describe("CreateAccountDialog (ADR 0008 D4, D6)", () => {
     expect(screen.getByText(/^L1-/)).toBeInTheDocument();
   });
 
-  it("with a pending link: no choice, and a failure says which kit holds", async () => {
-    mockPendingLink = true;
+  it("for another email than the kit saved before, says that kit isn't for this account", async () => {
+    mockKit = {
+      recoveryKey: new Uint8Array(32).fill(1),
+      secretKey: new TextEncoder().encode("L1ABCDEFGHJKMNPQRSTVWXYZ0123"),
+      email: "bob@example.com",
+      otherEmail: "alice@example.com",
+    };
+    renderWithProviders(<CreateAccountDialog open onOpenChange={vi.fn()} />);
+
+    expect(
+      await screen.findByText(/kit you saved for alice@example\.com isn't for this account/i),
+    ).toBeInTheDocument();
+  });
+
+  it("with a pending link for the email: no choice, and a failure says which kit holds", async () => {
+    mockPendingEmail = "alice@example.com";
     mockLinkError = "registration_failed";
     renderWithProviders(<CreateAccountDialog open onOpenChange={vi.fn()} />);
+    expect(screen.getByRole("checkbox", { name: /secret key/i })).toBeChecked();
+    await fill(screen.getByLabelText("Email"), "alice@example.com");
 
     expect(screen.queryByRole("checkbox", { name: /secret key/i })).not.toBeInTheDocument();
     expect(screen.getByText(/from the emergency kit you saved for it/i)).toBeInTheDocument();
     expect(screen.getByText(/earlier recovery key still opens this vault/i)).toBeInTheDocument();
+
+    // Another email offers the choice again.
+    await userEvent.type(screen.getByLabelText("Email"), ".org");
+    expect(screen.getByRole("checkbox", { name: /secret key/i })).toBeChecked();
+    expect(screen.queryByText(/from the emergency kit you saved for it/i)).not.toBeInTheDocument();
   });
 
-  it("unanswered with a new kit: the earlier key opens only this vault, the kit's is the account's", () => {
-    mockPendingLink = true;
+  it("unanswered with a new kit: the earlier key opens only this vault, the kit's is the account's", async () => {
+    mockPendingEmail = "alice@example.com";
     mockNewKit = true;
     mockLinkError = "registration_unconfirmed";
     renderWithProviders(<CreateAccountDialog open onOpenChange={vi.fn()} />);
+    await fill(screen.getByLabelText("Email"), "alice@example.com");
 
     expect(screen.getByText(/earlier recovery key opens only this vault/i)).toBeInTheDocument();
     expect(screen.queryByText(/still opens this vault/i)).not.toBeInTheDocument();

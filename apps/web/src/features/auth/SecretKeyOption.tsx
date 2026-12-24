@@ -4,7 +4,7 @@ import { KeyRoundIcon } from "lucide-react";
 
 /**
  * The secret key step of a link (ADR 0008 D6): preselected, one click to skip. A pending link
- * decides it already (D4, Linking), so it shows that instead.
+ * for the entered email decides it already (D4, Linking), so it shows that instead.
  */
 export default function SecretKeyOption({
   checked,

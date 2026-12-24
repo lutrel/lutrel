@@ -354,10 +354,13 @@ describe("useLinkAccount with a secret key (ADR 0008 D4, Linking)", () => {
     });
   });
   /** Starts a link with a new key and resolves its kit, before anything was sent. */
-  async function startWithKit(result: ReturnType<typeof renderLink>["result"]) {
+  async function startWithKit(
+    result: ReturnType<typeof renderLink>["result"],
+    email = "alice@example.com",
+  ) {
     let done!: Promise<boolean>;
     act(() => {
-      done = result.current.linkAccount("alice@example.com", PASSWORD, "", "new");
+      done = result.current.linkAccount(email, PASSWORD, "", "new");
     });
     await waitFor(() => expect(result.current.kit).not.toBeNull());
     return { kit: result.current.kit!, done };
@@ -428,6 +431,7 @@ describe("useLinkAccount with a secret key (ADR 0008 D4, Linking)", () => {
     const [sealed] = store.vault.setPendingLink.mock.calls[0]!;
     const opened = JSON.parse(new TextDecoder().decode(openPendingLink(local.accountKey, sealed)));
     const [, , , keyring] = registerLocalVault.mock.calls[0]!;
+    expect(opened.email).toBe("alice@example.com");
     expect(opened.recovery).toEqual(keyring.recovery);
     expect(
       new TextDecoder().decode(Uint8Array.from(atob(opened.secretKey), (c) => c.charCodeAt(0))),
@@ -448,7 +452,7 @@ describe("useLinkAccount with a secret key (ADR 0008 D4, Linking)", () => {
     expect(store.saveAccount).not.toHaveBeenCalled();
     expect(store.saveLocalKeyMaterial).not.toHaveBeenCalled();
 
-    await waitFor(() => expect(result.current.pendingLink).toBe(true));
+    await waitFor(() => expect(result.current.pendingLinkFor(" Alice@Example.com")).toBe(true));
 
     await act(async () => {
       // Without asking for a key: the pending link decides.
@@ -462,6 +466,125 @@ describe("useLinkAccount with a secret key (ADR 0008 D4, Linking)", () => {
     // The refused attempt isn't recorded (`mockRejectedValueOnce`): this is the retry's.
     expect(usedKeys).toEqual([secretKey]);
     expect(storedKeys).toEqual([secretKey]);
+  });
+
+  /** A first link for alice@example.com that saved its kit, then failed with `error`. */
+  async function failFirstLink(result: ReturnType<typeof renderLink>["result"], error: Error) {
+    registerLocalVault.mockRejectedValueOnce(error);
+    const { kit, done } = await startWithKit(result);
+    const keys = { secretKey: kit.secretKey.slice(), recoveryKey: kit.recoveryKey.slice() };
+    await act(async () => {
+      result.current.onKitSaved();
+      expect(await done).toBe(false);
+    });
+    await waitFor(() => expect(result.current.pendingLinkFor("alice@example.com")).toBe(true));
+    return keys;
+  }
+
+  it.each([
+    ["a taken email", new LinkRejectedError(), "rejected"],
+    ["an invite for another email", new RegistrationFinishFailedError(), "registration_failed"],
+    ["a typo, the server unreachable", new Error("offline"), "unreachable"],
+  ])("%s, then another email: new keys in a kit for it", async (_, error, linkError) => {
+    const { result } = renderLink();
+    const first = await failFirstLink(result, error);
+    expect(result.current.linkError).toBe(linkError);
+    expect(result.current.pendingLinkFor("bob@example.com")).toBe(false);
+
+    const { kit, done } = await startWithKit(result, "Bob@Example.com");
+    expect(kit).toMatchObject({ email: "bob@example.com", otherEmail: "alice@example.com" });
+    const secretKey = kit.secretKey.slice();
+    expect(secretKey).not.toEqual(first.secretKey);
+    expect(kit.recoveryKey).not.toEqual(first.recoveryKey);
+    // Until the new kit is saved, the first email's pending link stays and nothing is sent.
+    expect(store.vault.setPendingLink).toHaveBeenCalledTimes(1);
+    expect(registerLocalVault).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      result.current.onKitSaved();
+      expect(await done).toBe(true);
+    });
+
+    const [, email, , keyring] = registerLocalVault.mock.calls[1]!;
+    expect(email).toBe("bob@example.com");
+    expect(await unwrapAccountKeyWithRecoveryKey(kit.recoveryKey, keyring.recovery)).toEqual(
+      local.accountKey,
+    );
+    expect(usedKeys).toEqual([secretKey]);
+    expect(storedKeys).toEqual([secretKey]);
+    const [sealed] = store.vault.setPendingLink.mock.calls[1]!;
+    const opened = JSON.parse(new TextDecoder().decode(openPendingLink(local.accountKey, sealed)));
+    expect(opened).toMatchObject({ email: "bob@example.com", recovery: keyring.recovery });
+    expect(store.vault.setPendingLink.mock.invocationCallOrder[1]).toBeLessThan(
+      registerLocalVault.mock.invocationCallOrder[1]!,
+    );
+  });
+
+  it("after a restart: the same email reuses the saved keys, another one gets new ones", async () => {
+    const before = renderLink();
+    const { secretKey } = await failFirstLink(before.result, new Error("offline"));
+    before.unmount();
+
+    const other = renderLink();
+    await waitFor(() =>
+      expect(other.result.current.pendingLinkFor("alice@example.com")).toBe(true),
+    );
+    const { kit } = await startWithKit(other.result, "bob@example.com");
+    expect(kit.otherEmail).toBe("alice@example.com");
+    expect(kit.secretKey).not.toEqual(secretKey);
+    // Closed before that kit was saved.
+    other.unmount();
+
+    const same = renderLink();
+    await act(async () => {
+      expect(await same.result.current.linkAccount("alice@example.com", PASSWORD, "", "new")).toBe(
+        true,
+      );
+    });
+    expect(same.result.current.kit).toBeNull();
+    expect(usedKeys).toEqual([secretKey]);
+    expect(store.vault.setPendingLink).toHaveBeenCalledTimes(1);
+  });
+
+  it("another email without a key: the vault's own recovery key, none of the first email's keys", async () => {
+    const { result } = renderLink();
+    await failFirstLink(result, new LinkRejectedError());
+
+    await act(async () => {
+      expect(await result.current.linkAccount("bob@example.com", PASSWORD)).toBe(true);
+    });
+
+    expect(result.current.kit).toBeNull();
+    expect(registerLocalVault.mock.calls[1]![3].recovery).toEqual(local.recovery);
+    expect(usedKeys).toEqual([undefined]);
+    expect(storedKeys).toEqual([undefined]);
+    expect(store.vault.setPendingLink).toHaveBeenCalledTimes(1);
+  });
+
+  it("a saved kit whose pending link wasn't written is reused for its email only", async () => {
+    store.vault.setPendingLink.mockRejectedValueOnce(new Error("disk full"));
+    const { result } = renderLink();
+    const first = await startWithKit(result);
+    await act(async () => {
+      result.current.onKitSaved();
+      expect(await first.done).toBe(false);
+    });
+    expect(result.current.linkError).toBe("failed");
+
+    store.vault.setPendingLink.mockRejectedValueOnce(new Error("disk full"));
+    await act(async () => {
+      expect(await result.current.linkAccount("alice@example.com", PASSWORD, "", "new")).toBe(
+        false,
+      );
+    });
+    expect(result.current.kit).toBeNull();
+
+    const { kit, done } = await startWithKit(result, "bob@example.com");
+    expect(kit.otherEmail).toBe("alice@example.com");
+    await act(async () => {
+      result.current.onKitSaved();
+      expect(await done).toBe(true);
+    });
   });
 
   it("links with a key from a kit saved with the vault's own recovery key", async () => {

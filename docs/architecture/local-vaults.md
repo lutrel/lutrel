@@ -88,17 +88,31 @@ didn't open is not linked. A failed link says what the key opens.
 password, then draws the key and a **new recovery key** and shows their kit (`kit` / `onKitSaved`) before anything
 else. "Create a vault" puts the key in the vault's own kit instead (`linkAccount(…, key)`, the creation's recovery
 key, never shown before). Then one transaction writes the **pending link** (`Vault.setPendingLink`, local profiles only:
-the key and the account's recovery wrap + verifier, sealed under the account key, AAD `lutrel/pending-link/v1`,
-`account/pending-link.ts`) next to the creation's recovery wrap, which stays. The registration uploads the pending
-link's recovery wrap and derives with its key, and so does the login. Only after the login is checked does `saveAccount`
-take the key (`secretKey` option: in the same transaction on web and the extension, the platform's store first on
-desktop and mobile), replace the recovery wrap with the server's and drop the pending link. While a pending link
-exists, the link step offers no choice and uses it (`pendingLink`), so a retry after a refusal or an unanswered
-registration never draws other keys. Refused, the creation's recovery wrap still opens with the earlier key
-(`PENDING_LINK_FAILED_NOTE`; while it holds a new recovery key, `pendingNewKit`, a failure says the earlier key opens
-only this vault, `linkAccountErrorMessage`; `linkFailureMessage` adds the note); linked with a new recovery key, the dialog and "Create a vault" say the
-earlier kit is void (`linkedNote`). A local recovery (`setLocalKeyMaterial`) drops the pending link in its transaction. Linking without
-a key writes no pending link.
+the account's normalized email, the key and the account's recovery wrap + verifier, sealed under the account key, AAD
+`lutrel/pending-link/v1`, `account/pending-link.ts`) next to the creation's recovery wrap, which stays. The registration
+uploads the pending link's recovery wrap and derives with its key, and so does the login. Only after the login is
+checked does `saveAccount` take the key (`secretKey` option: in the same transaction on web and the extension, the
+platform's store first on desktop and mobile), replace the recovery wrap with the server's and drop the pending link.
+While the entered email is the pending link's, the link step offers no choice and uses it (`pendingLinkFor(email)`), so
+a retry after a refusal or an unanswered registration never draws other keys, also after a restart. Refused, the
+creation's recovery wrap still opens with the earlier key (`PENDING_LINK_FAILED_NOTE`; while it holds a new recovery
+key, `pendingNewKit`, a failure says the earlier key opens only this vault, `linkAccountErrorMessage`;
+`linkFailureMessage` adds the note); linked with a new recovery key, the dialog and "Create a vault" say the earlier kit
+is void (`linkedNote`). A local recovery (`setLocalKeyMaterial`) drops the pending link in its transaction. Linking
+without a key writes no pending link.
+
+**Another email after a failed link** (taken, an invite for another one, a typo) never gets the pending link's secret
+key or new recovery key. The link step offers the choice again. With a key, `linkAccount` draws a new secret key and
+recovery key and shows a kit naming the new email, which says that the kit saved for the first one isn't for this
+account (`LinkKit.otherEmail`, `linkKitDescription`). Only once it is saved does its pending link replace the old one,
+before the first request. Without a key, the link uses the vault's own recovery key; the old pending link stays until
+the link succeeds. "Create a vault" passes the key of the vault's own kit only for that kit's email, `"new"` for
+another. There the vault's own recovery key is the one printed on the first email's kit, so a link of another email
+without a key shares it with the first account if that one was created unseen (never the secret key).
+Known gap: if the first account A was created unseen (its reply was lost) and the user saved B's kit, A's keys are no
+longer on the device, so going back to A is refused. The way out is recovering A on the server with its kit, choosing
+this vault's password and no secret key, then linking again.
+
 A link without a key whose registration committed but lost its reply can be retried with either choice. With a key, the
 login with it is refused, so `registerLocalVault` tries once without (only after a refusal, not after throttling or a
 network error). If that opens this vault's account (same account key and keypair), it turns the key on there within

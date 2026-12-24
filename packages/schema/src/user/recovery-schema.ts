@@ -60,9 +60,12 @@ export type SealedPendingRecovery = z.infer<typeof sealedPendingRecoverySchema>;
 /**
  * A local vault's link with a secret key, written before its registration (ADR 0008 D4, Linking):
  * the key and the new recovery wrap + verifier the account gets. Kept encrypted under the account
- * key (`sealedPendingLinkSchema`) until a checked login stores them, or a local recovery drops them.
+ * key (`sealedPendingLinkSchema`) until a checked login stores them, a local recovery drops them, or
+ * a link with another email replaces them.
  */
 export const pendingLinkSchema = z.object({
+  /** The account's normalized email. Not `emailSchema`: a refusal here would block every later link. */
+  email: z.string(),
   /** Base64 of the key's canonical ASCII. */
   secretKey: canonicalBase64().length(40),
   recovery: recoveryKeySchema,

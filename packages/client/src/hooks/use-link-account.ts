@@ -1,5 +1,5 @@
 import { generateSecretKey, genKey, normalizeEmail, type SecretKey, wipe } from "@repo/crypto";
-import type { AccountKeyMaterial, RecoveryKeySchema } from "@repo/schema";
+import type { AccountKeyMaterial, RecoveryKeySchema, SealedPendingLink } from "@repo/schema";
 import { type LocalProfile, secretsStore } from "@repo/store";
 import { logError } from "@repo/util";
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
@@ -95,7 +95,7 @@ export function linkAccountErrorMessage(error: LinkAccountError, newKit: boolean
 }
 
 /**
- * What a failed link says in its form: with a pending link (`pendingLink`) it adds which kit holds,
+ * What a failed link says in its form: with a pending link for the entered email (`pendingLink`) it adds which kit holds,
  * unless the message says it already.
  */
 export function linkFailureMessage(
@@ -122,10 +122,16 @@ export const LINK_ACCOUNT_INTRO =
   "Your vault keeps its password. With a secret key you get a new emergency kit that replaces the one you saved; without, your recovery key stays the same. Once the account exists, everything in the vault syncs, end-to-end encrypted.";
 
 /** What the kit dialog of a link says before the account is created (ADR 0008 rule 2). */
-export const LINK_KIT_DESCRIPTION =
+const LINK_KIT_DESCRIPTION =
   "Save these keys before the account is created. The new recovery key replaces this vault's current one once the account exists, so keep the old one until then. Neither is ever sent to the server.";
 
-/** A pending link offers no choice: it holds the keys of the kit saved before (ADR 0008 D4). */
+/** What the kit dialog of a link says, with another email's kit saved before: that one isn't for this account. */
+export function linkKitDescription({ otherEmail }: Pick<LinkKit, "otherEmail">): string {
+  if (!otherEmail) return LINK_KIT_DESCRIPTION;
+  return `${LINK_KIT_DESCRIPTION} The emergency kit you saved for ${otherEmail} isn't for this account.`;
+}
+
+/** A pending link for the entered email offers no choice: it holds the keys of its saved kit (ADR 0008 D4). */
 export const PENDING_LINK_NOTE =
   "This account gets the secret key and recovery key from the emergency kit you saved for it.";
 
@@ -149,10 +155,17 @@ export const LINK_REPLACED_RECOVERY_NOTE =
 export type LinkSecretKey = "new" | SecretKey;
 
 /** A link's kit to show and save before its first request; the dialog wipes `recoveryKey`. */
-export type LinkKit = { recoveryKey: Uint8Array; secretKey: SecretKey; email: string };
+export type LinkKit = {
+  recoveryKey: Uint8Array;
+  secretKey: SecretKey;
+  email: string;
+  /** The email of a kit saved before for another account. */
+  otherEmail?: string;
+};
 
 type HeldKit = {
   profileId: string;
+  email: string;
   secretKey: SecretKey;
   recoveryKey: Uint8Array;
   saved: boolean;
@@ -178,7 +191,7 @@ export function useLinkAccount() {
   const heldKit = useRef<HeldKit>(undefined);
   const note = useRef<string>(undefined);
   const linkedNote = useCallback(() => note.current, []);
-  const pendingLink = usePendingLinkFlag(linking);
+  const pendingLinkFor = usePendingLinkFor(linking);
 
   const discardKit = useCallback(() => {
     const held = heldKit.current;
@@ -192,7 +205,7 @@ export function useLinkAccount() {
 
   /**
    * `invite`: needed when the server has registration disabled. `secretKey`: see `LinkSecretKey`;
-   * a pending link of the profile wins over it. Resolves whether it worked.
+   * a pending link of the profile for the same email wins over it. Resolves whether it worked.
    */
   async function linkAccount(
     email: string,
@@ -273,8 +286,8 @@ export function useLinkAccount() {
   }
 
   /**
-   * The keys the link registers: the pending link's, else the `wanted` ones, written as a pending
-   * link first; `null` without a key. The caller wipes `secretKey`.
+   * The keys the link registers: the pending link's if it is for `email`, else the `wanted` ones,
+   * written as a pending link first; `null` without a key. The caller wipes `secretKey`.
    */
   async function linkKeys(
     active: ActiveProfile,
@@ -284,13 +297,15 @@ export function useLinkAccount() {
     wanted: LinkSecretKey | undefined,
   ): Promise<LinkKeys | null | "failed"> {
     const pending = await readPendingLink(active, epoch);
-    if (pending !== null || wanted === undefined) return pending;
+    if (pending === "failed" || pending?.email === email) return pending;
+    if (pending) wipe(pending.secretKey);
+    if (wanted === undefined) return null;
     // ADR 0008 rule 2: the kit with both new keys is saved before the first request.
-    const source = wanted === "new" ? await savedKit(active, email) : wanted;
+    const source = wanted === "new" ? await savedKit(active, email, pending?.email) : wanted;
     if (secretsStore.lockEpoch !== epoch) return "failed";
     const accountKey = secretsStore.exportAccountKey();
     try {
-      return await writePendingLink(active, accountKey, creationRecovery, source);
+      return await writePendingLink(active, accountKey, email, creationRecovery, source);
     } finally {
       wipe(accountKey);
     }
@@ -350,15 +365,25 @@ export function useLinkAccount() {
     }
   }
 
-  /** Shows a kit with a new secret key and recovery key, and resolves them once it is saved. */
-  async function savedKit(active: ActiveProfile, email: string): Promise<HeldKit> {
+  /**
+   * Shows a kit with a new secret key and recovery key, and resolves them once it is saved.
+   * `pendingEmail`: the other email a pending link is for.
+   */
+  async function savedKit(
+    active: ActiveProfile,
+    email: string,
+    pendingEmail: string | undefined,
+  ): Promise<HeldKit> {
     const { profileId } = active.entry;
     const held = heldKit.current;
     // Saved for this vault already: a retry whose pending link wasn't written keeps that kit.
-    if (held?.saved && held.profileId === profileId) return held;
+    const saved = held?.saved && held.profileId === profileId ? held : undefined;
+    if (saved?.email === email) return saved;
+    const otherEmail = saved?.email ?? pendingEmail;
     discardKit();
     const next: HeldKit = {
       profileId,
+      email,
       secretKey: generateSecretKey(),
       recoveryKey: genKey(),
       saved: false,
@@ -366,7 +391,12 @@ export function useLinkAccount() {
     heldKit.current = next;
     await new Promise<void>((resolve) => {
       next.onSaved = resolve;
-      setKit({ recoveryKey: next.recoveryKey.slice(), secretKey: next.secretKey, email });
+      setKit({
+        recoveryKey: next.recoveryKey.slice(),
+        secretKey: next.secretKey,
+        email,
+        otherEmail,
+      });
     });
     return next;
   }
@@ -384,6 +414,7 @@ export function useLinkAccount() {
   async function writePendingLink(
     active: ActiveProfile,
     accountKey: Uint8Array,
+    email: string,
     creationRecovery: RecoveryKeySchema,
     source: HeldKit | SecretKey,
   ): Promise<LinkKeys | "failed"> {
@@ -391,10 +422,11 @@ export function useLinkAccount() {
     try {
       const keys: LinkKeys = drawn
         ? {
+            email,
             secretKey: drawn.secretKey.slice(),
             recovery: await wrapRecovery(accountKey, drawn.recoveryKey),
           }
-        : { secretKey: (source as SecretKey).slice(), recovery: creationRecovery };
+        : { email, secretKey: (source as SecretKey).slice(), recovery: creationRecovery };
       try {
         await active.vault.setPendingLink(sealLinkKeys(accountKey, keys));
       } catch (e) {
@@ -482,8 +514,8 @@ export function useLinkAccount() {
     /** A kit to show and save (`onKitSaved`) before the link goes on. */
     kit,
     onKitSaved,
-    /** The profile has a pending link: the next link uses its keys, so it offers no choice. */
-    pendingLink,
+    /** The profile has a pending link for this email: linking it uses those keys, so it offers no choice. */
+    pendingLinkFor,
     /** The last attempt's pending link holds a new recovery key: the earlier one opens only this vault. */
     pendingNewKit: failure?.newKit === true,
     /** What to say once the last link went through, if it voided a recovery key. */
@@ -535,25 +567,39 @@ function wipeOwnKey(key: LinkSecretKey | undefined) {
   if (ArrayBuffer.isView(key)) wipe(key);
 }
 
-/** Whether the active local profile holds a pending link; read again after each attempt. */
-function usePendingLinkFlag(linking: boolean): boolean {
+/** Whether the active local profile's pending link is for an email; read again after each attempt. */
+function usePendingLinkFor(linking: boolean): (email: string) => boolean {
   const store = useStore();
   const active = store.active;
   const vault = active?.profile?.mode === "local" ? active.vault : null;
   const material = active?.accountKeyMaterial;
-  const [pending, setPending] = useState(false);
+  const [pending, setPending] = useState<string | null>(null);
   useEffect(() => {
     if (!vault || linking) return;
     let live = true;
-    void vault.getPendingLink().then(
-      (sealed) => live && setPending(sealed !== null),
-      (e: unknown) => logError("Reading the pending link failed", e),
-    );
+    void vault
+      .getPendingLink()
+      .then((sealed) => live && setPending(sealed && pendingLinkEmail(sealed)))
+      .catch((e: unknown) => logError("Reading the pending link failed", e));
     return () => {
       live = false;
     };
   }, [vault, material, linking]);
-  return vault ? pending : false;
+  const pendingEmail = vault ? pending : null;
+  return useCallback((email) => pendingEmail === normalizeEmail(email), [pendingEmail]);
+}
+
+/** The email in a sealed pending link; `null` while the vault is locked. */
+function pendingLinkEmail(sealed: SealedPendingLink): string | null {
+  if (!secretsStore.isVaultUnlocked) return null;
+  const accountKey = secretsStore.exportAccountKey();
+  try {
+    const { email, secretKey } = openLinkKeys(accountKey, sealed);
+    wipe(secretKey);
+    return email;
+  } finally {
+    wipe(accountKey);
+  }
 }
 
 /** The unlocked local profile to link, with its key material. */

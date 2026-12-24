@@ -1,7 +1,7 @@
-import { generateSecretKey, type SecretKey, wipe } from "@repo/crypto";
+import { generateSecretKey, normalizeEmail, type SecretKey, wipe } from "@repo/crypto";
 import { useEffect, useRef, useState } from "react";
 import { useCreateLocalVault } from "./use-create-local-vault";
-import { useLinkAccount } from "./use-link-account";
+import { type LinkKit, type LinkSecretKey, useLinkAccount } from "./use-link-account";
 
 /** A recovery key to show once; hand it back to `recoveryKeySaved` afterwards. */
 export type NewRecoveryKey = {
@@ -13,6 +13,11 @@ export type NewRecoveryKey = {
   /** The account to link the open vault to, only once the key is saved (ADR 0008 rule 2). */
   link?: { email: string; password: string; invite?: string };
 };
+
+/** The email on the vault's own kit, if the link's kit is for another one. */
+function otherEmailOf(kit: LinkKit, vaultKitEmail: string | undefined): string | undefined {
+  return vaultKitEmail === kit.email ? undefined : vaultKitEmail;
+}
 
 /**
  * Create a vault, optionally with an account to sync it. Nothing is written until its recovery key
@@ -30,7 +35,7 @@ export function useCreateVault({ onOpening }: { onOpening?: () => void } = {}) {
     clearLinkError,
     kit,
     onKitSaved,
-    pendingLink,
+    pendingLinkFor,
     pendingNewKit,
     linkedNote,
   } = useLinkAccount();
@@ -38,8 +43,9 @@ export function useCreateVault({ onOpening }: { onOpening?: () => void } = {}) {
   const [opened, setOpened] = useState(false);
   const [accountSkipped, setAccountSkipped] = useState<{ secretKey: boolean }>();
   const recoveryKey = useRef<Uint8Array>(undefined);
-  // In the kit saved with the vault's recovery key: a retry links with it, no second kit.
+  // In the kit saved with the vault's recovery key: a retry with its email links with it, no second kit.
   const savedSecretKey = useRef<SecretKey>(undefined);
+  const [vaultKitEmail, setVaultKitEmail] = useState<string>();
 
   useEffect(
     () => () => {
@@ -62,11 +68,17 @@ export function useCreateVault({ onOpening }: { onOpening?: () => void } = {}) {
     return key && { recoveryKey: key };
   }
 
+  /** The key in the vault's own kit, only for the email on it. */
+  function retrySecretKey(email: string): LinkSecretKey {
+    const inVaultKit = vaultKitEmail === normalizeEmail(email);
+    return (inVaultKit && savedSecretKey.current) || "new";
+  }
+
   /**
    * The key is shown before anything is created. With the vault open already (linking failed), this
    * links at once and resolves "linked". `undefined`: nothing to show, `linkError` / `createError`
-   * say why. `withSecretKey` puts a secret key in that kit (ADR 0008 D6); after it, a new one comes
-   * with a kit of its own.
+   * say why. `withSecretKey` puts a secret key in that kit (ADR 0008 D6); after it, a new one or one
+   * for another email comes with a kit of its own.
    */
   async function createAccount(
     password: string,
@@ -76,7 +88,7 @@ export function useCreateVault({ onOpening }: { onOpening?: () => void } = {}) {
     withSecretKey = false,
   ): Promise<NewRecoveryKey | "linked" | undefined> {
     if (opened) {
-      const secretKey = withSecretKey ? (savedSecretKey.current ?? "new") : undefined;
+      const secretKey = withSecretKey ? retrySecretKey(email) : undefined;
       return (await linkAccount(email, password, invite, secretKey)) ? "linked" : undefined;
     }
     // Stored but never opened: there is nothing to link here.
@@ -86,6 +98,7 @@ export function useCreateVault({ onOpening }: { onOpening?: () => void } = {}) {
     if (savedSecretKey.current) wipe(savedSecretKey.current);
     savedSecretKey.current = withSecretKey ? generateSecretKey() : undefined;
     const secretKey = savedSecretKey.current;
+    setVaultKitEmail(normalizeEmail(email));
     return { recoveryKey: key, email, secretKey, link: { email, password, invite } };
   }
 
@@ -128,11 +141,11 @@ export function useCreateVault({ onOpening }: { onOpening?: () => void } = {}) {
     accountSkipped,
     linkError,
     clearLinkError,
-    /** A link's own kit (a secret key chosen after the vault's kit was saved), `useLinkAccount`. */
-    linkKit: kit,
+    /** A link's own kit (a secret key chosen after the vault's kit was saved, or another email), `useLinkAccount`. */
+    linkKit: kit && { ...kit, otherEmail: kit.otherEmail ?? otherEmailOf(kit, vaultKitEmail) },
     onLinkKitSaved: onKitSaved,
-    /** A pending link decides the secret key: no choice to offer. */
-    pendingLink,
+    /** A pending link for this email decides the secret key: no choice to offer. */
+    pendingLinkFor,
     /** The pending link holds a new recovery key, `useLinkAccount`. */
     pendingNewKit,
     /** What to say once the link went through, `useLinkAccount`. */
