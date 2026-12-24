@@ -132,6 +132,8 @@ recovery above), `registerLocalVault` replaces the account's wrap and verifier w
 (`changeKeysInLoginSession`, keeping the secret key the login used, or none). The vault's recovery key then holds on the
 device and for the account; any other recovery key, from a server recovery or another device, stops working. After such
 a link without a new kit, web and mobile say so (`replacedRecovery`, `LINK_REPLACED_RECOVERY_NOTE`; with a new kit
-the "earlier kit is void" note covers it). Equal wraps send nothing. A failed or
+the "earlier kit is void" note covers it). Both changes in the login's session (this one and turning the key on) are a
+password change, so the account's other sessions and device logins are revoked, and the note says those devices have
+to sign in again (`changedKeys`). Equal wraps send nothing. A failed or
 unanswered change links nothing and keeps the device's wrap (`unfinished`); the next link finishes it. A retry after
-a change whose reply was lost sees equal wraps and shows no note, so the `unfinished` message says it too.
+a change whose reply was lost sees equal wraps and shows no note, so the `unfinished` message says both too.

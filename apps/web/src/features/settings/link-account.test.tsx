@@ -23,6 +23,7 @@ import {
   RegistrationUnconfirmedError,
 } from "@repo/client/src/register";
 import {
+  generateSecretKey,
   getPasswordKekParams,
   openPendingLink,
   setPasswordKekParams,
@@ -52,6 +53,8 @@ vi.mock("@repo/client/src/account/link-local-vault", async (importActual) => ({
 }));
 
 const PASSWORD = "hunter2hunter2";
+const SIGNED_OUT =
+  "Any other device signed in to the account was signed out and has to sign in again.";
 const linkServer = vi.fn(async () => undefined);
 const session = { linkServer } as unknown as ContextType<typeof SessionContext>;
 
@@ -246,6 +249,37 @@ describe("useLinkAccount", () => {
     expect(result.current.linkedNote()).toBe(note);
   });
 
+  it("says other devices were signed out when the link replaced the recovery wrap", () => {
+    expect(LINK_REPLACED_RECOVERY_NOTE).toContain(SIGNED_OUT);
+    expect(LINK_ACCOUNT_ERROR_MESSAGES.unfinished).toContain(
+      "other devices signed in to the account have to sign in again",
+    );
+  });
+
+  it.each([
+    [true, `Account created. ${SIGNED_OUT}`],
+    [false, undefined],
+  ])(
+    "turned the vault kit's secret key on: %s, notes the sign-out only then",
+    async (changed, note) => {
+      const registered = registerLocalVault.getMockImplementation()!;
+      registerLocalVault.mockImplementationOnce(async () => ({
+        ...(await registered()),
+        replacedRecovery: false,
+        changedKeys: changed,
+      }));
+      const { result } = renderLink();
+
+      await act(async () => {
+        expect(
+          await result.current.linkAccount("alice@example.com", PASSWORD, "", generateSecretKey()),
+        ).toBe(true);
+      });
+
+      expect(result.current.linkedNote()).toBe(note);
+    },
+  );
+
   it("wipes the session key when attaching it fails", async () => {
     const sessionKey = new Uint8Array(32).fill(5);
     registerLocalVault.mockImplementationOnce(async () => ({
@@ -417,6 +451,24 @@ describe("useLinkAccount with a secret key (ADR 0008 D4, Linking)", () => {
     });
 
     expect(result.current.linkedNote()).toBe(LINK_REPLACED_KIT_NOTE);
+  });
+
+  it("says both when a new kit's link changed an existing account's keys", async () => {
+    const registered = registerLocalVault.getMockImplementation()!;
+    registerLocalVault.mockImplementation(async (...args: unknown[]) => ({
+      ...(await registered(...args)),
+      replacedRecovery: true,
+      changedKeys: true,
+    }));
+    const { result } = renderLink();
+    const { done } = await startWithKit(result);
+
+    await act(async () => {
+      result.current.onKitSaved();
+      expect(await done).toBe(true);
+    });
+
+    expect(result.current.linkedNote()).toBe(`${LINK_REPLACED_KIT_NOTE} ${SIGNED_OUT}`);
   });
 
   it("seals the key and the new recovery wrap in the pending link, under the account key", async () => {

@@ -407,9 +407,10 @@ describe("registerLocalVault over an account registered without the key", () => 
   }, async () => {
     const { trpc, accounts, calls, recovery, secretKey, link } = await stuck();
 
-    const { info, session, replacedRecovery } = await link();
+    const { info, session, replacedRecovery, changedKeys } = await link();
 
     expect(replacedRecovery).toBe(true);
+    expect(changedKeys).toBe(true);
     // The refused login with the key and the one without it: the change logs in no third time.
     expect(calls.startLogin).toBe(2);
     expect(accounts.get(EMAIL)!.userKeys).toMatchObject(recovery);
@@ -443,6 +444,16 @@ describe("registerLocalVault over an account registered without the key", () => 
       expect(accounts.get(EMAIL)!.userKeys).toMatchObject(recovery);
     },
   );
+
+  it("changes the keys when only the secret key has to be turned on", {
+    timeout: 30_000,
+  }, async () => {
+    const { trpc, keyring, accountKey, secretKey } = await stuck();
+
+    await expect(
+      registerLocalVault(trpc, EMAIL, PASSWORD, keyring, accountKey, undefined, secretKey),
+    ).resolves.toMatchObject({ replacedRecovery: false, changedKeys: true });
+  });
 
   it("never changes an account holding another vault's keys", { timeout: 30_000 }, async () => {
     const { trpc, calls, accountKey, secretKey } = await stuck();
@@ -583,7 +594,7 @@ describe("registerLocalVault after a local recovery", () => {
     const { calls, link } = await recovered();
     await link();
 
-    await expect(link()).resolves.toMatchObject({ replacedRecovery: false });
+    await expect(link()).resolves.toMatchObject({ replacedRecovery: false, changedKeys: false });
 
     expect(calls.finishPasswordChange).toBe(1);
   });

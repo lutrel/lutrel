@@ -159,7 +159,7 @@ export function useCreateVault({ onOpening }: { onOpening?: () => void } = {}) {
   function linkedNote(): string | undefined {
     const note = linkNote();
     // That kit is void: nothing to write on it.
-    if (!outdatedKit.current || note === LINK_REPLACED_KIT_NOTE) return note;
+    if (!outdatedKit.current || note?.startsWith(LINK_REPLACED_KIT_NOTE)) return note;
     return `${note ?? "Account created."} ${outdatedKitNote(outdatedKit.current)}`;
   }
 

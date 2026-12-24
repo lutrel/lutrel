@@ -61,6 +61,8 @@ export type LinkedAccount = {
   session: Parameters<LoginSessionFn>;
   /** The account held another recovery wrap: it has the vault's now, so another key is void. */
   replacedRecovery: boolean;
+  /** The link changed the account's keys, which signs out its other devices. */
+  changedKeys: boolean;
 };
 
 /** What linking uploads besides the server's wrap of the account key, which the registration makes. */
@@ -265,7 +267,8 @@ export async function registerLocalVault(
       throw new LinkAccountMismatchError(session);
 
     const replacedRecovery = !sameRecoveryWrap(info.recoveryKeys, recovery);
-    if (!keyless && !replacedRecovery) return { info, session, replacedRecovery };
+    const changedKeys = keyless || replacedRecovery;
+    if (!changedKeys) return { info, session, replacedRecovery, changedKeys };
     const recoveryKeys = await changeAfterLogin(
       trpc,
       session,
@@ -273,7 +276,7 @@ export async function registerLocalVault(
       { newKey: key, recoveryKeys: recovery },
     );
     // The login's recovery wrap is the one just replaced.
-    return { info: { ...info, recoveryKeys }, session, replacedRecovery };
+    return { info: { ...info, recoveryKeys }, session, replacedRecovery, changedKeys };
   } finally {
     if (key) wipe(key);
   }

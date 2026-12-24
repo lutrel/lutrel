@@ -60,7 +60,7 @@ export type LinkAccountError =
 
 /** Part of `unfinished`: a retry after a lost reply finds equal wraps and shows no note of its own. */
 const UNFINISHED_RECOVERY_NOTE =
-  "Once it has, recovery keys for the account from a server recovery or another device no longer work.";
+  "Once it has, recovery keys for the account from a server recovery or another device no longer work, and other devices signed in to the account have to sign in again.";
 
 export const LINK_ACCOUNT_ERROR_MESSAGES: Record<LinkAccountError, string> = {
   demo: "A demo vault can't be linked to an account.",
@@ -143,9 +143,12 @@ export const PENDING_LINK_FAILED_NOTE =
 export const LINK_REPLACED_KIT_NOTE =
   "Account created. Your earlier emergency kit is void: keep the new one.";
 
+/** A password change revokes every other session and device login (docs/architecture/auth.md). */
+const LINK_SIGNED_OUT_NOTE =
+  "Any other device signed in to the account was signed out and has to sign in again.";
+
 /** Linked over another recovery wrap (`replacedRecovery`) without a new kit. */
-export const LINK_REPLACED_RECOVERY_NOTE =
-  "Account created. This vault's recovery key now opens the account too. Any other recovery key for the account (from a recovery on the server or another device) no longer works.";
+export const LINK_REPLACED_RECOVERY_NOTE = `Account created. This vault's recovery key now opens the account too. Any other recovery key for the account (from a recovery on the server or another device) no longer works. ${LINK_SIGNED_OUT_NOTE}`;
 
 /**
  * How a link uses a secret key (ADR 0008 D4, Linking):
@@ -518,7 +521,7 @@ export function useLinkAccount() {
     pendingLinkFor,
     /** The last attempt's pending link holds a new recovery key: the earlier one opens only this vault. */
     pendingNewKit: failure?.newKit === true,
-    /** What to say once the last link went through, if it voided a recovery key. */
+    /** What to say once the last link went through, if it voided a recovery key or signed devices out. */
     linkedNote,
   };
 }
@@ -535,14 +538,19 @@ function sameRecovery(a: RecoveryKeySchema, b: RecoveryKeySchema): boolean {
   return a.recoveryVerifier === b.recoveryVerifier;
 }
 
-/** A new kit's note covers a replaced wrap too: never both. */
+/** A new kit's note covers a replaced wrap too, not the sign-out. */
 function successNote(
   keys: LinkKeys | null,
   creationRecovery: RecoveryKeySchema,
-  { replacedRecovery }: LinkedAccount,
+  { replacedRecovery, changedKeys }: LinkedAccount,
 ): string | undefined {
-  if (holdsNewKit(keys, creationRecovery)) return LINK_REPLACED_KIT_NOTE;
-  return replacedRecovery ? LINK_REPLACED_RECOVERY_NOTE : undefined;
+  if (holdsNewKit(keys, creationRecovery))
+    return changedKeys
+      ? `${LINK_REPLACED_KIT_NOTE} ${LINK_SIGNED_OUT_NOTE}`
+      : LINK_REPLACED_KIT_NOTE;
+  if (replacedRecovery) return LINK_REPLACED_RECOVERY_NOTE;
+  // Only the secret key was turned on, on an account registered without it.
+  return changedKeys ? `Account created. ${LINK_SIGNED_OUT_NOTE}` : undefined;
 }
 
 /** `newKit`: the attempt's pending link holds a new recovery key. */

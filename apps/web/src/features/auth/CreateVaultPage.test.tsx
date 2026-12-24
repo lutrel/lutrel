@@ -392,6 +392,11 @@ describe("CreateVaultPage", () => {
       ]);
     });
 
+    it("with another email, a new kit and a sign-out: leaves the void kit unmentioned", async () => {
+      const note = `${LINK_REPLACED_KIT_NOTE} Any other device was signed out.`;
+      expect(await linkAgain("other@example.com", { note })).toEqual([note]);
+    });
+
     it("with another email, without the kit's secret key: says that key isn't for it", async () => {
       expect(await linkAgain("other@example.com", { kitSecretKey: true })).toEqual([
         `Account created. ${KIT_NOTE} Its secret key isn't for this account: cross it out.`,
