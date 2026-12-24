@@ -221,7 +221,9 @@ own lock when it drops the item). Unlocked in the panel (no item), it stores the
 `offline`, reloads to restore it (`lutrel:desktop-session-stored`); opening the panel on an `offline` session stores
 nothing, so it never reloads the main window.
 Mobile: a restored session has no password in memory, so once it expires the vault stays unlocked `offline` until the
-user signs in again in `ReconnectSheet` (only attaches server auth). Its welcome screen lists the device's profiles
+user signs in again in `ReconnectSheet` (only attaches server auth). Connects run one at a time (`useConnectServer`):
+the automatic ones (unlock, `useAutoReconnect`) join one in flight, a typed password waits for it and logs in only if it
+didn't get online. Mobile's welcome screen lists the device's profiles
 (`ProfileList`: each a shortcut to its unlock, Remove all) from two profiles on; a single one is the Unlock button's.
 
 Browser extension (`apps/extension`, a client of its own): the same providers run without a UI in Chrome's offscreen

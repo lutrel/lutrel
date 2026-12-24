@@ -120,8 +120,8 @@ export function useConnectServer(onSecondFactor?: SecondFactorPrompt) {
    * OPAQUE password the kept one is, with the key kept with it (ADR 0008 D4). The login stores
    * that key (rule 1). Never throws.
    *
-   * A connect in flight is joined, except with a `secretKey` given: that one runs after it, and
-   * logs in only if it didn't get online.
+   * An OPAQUE password joins a connect in flight. A typed one may differ from what that connect
+   * uses: it runs after it, and logs in only if it didn't get online.
    */
   function connect(
     credential: string | Uint8Array,
@@ -129,8 +129,8 @@ export function useConnectServer(onSecondFactor?: SecondFactorPrompt) {
   ): Promise<ConnectResult> {
     // A copy: the connect may start after awaits, and the caller wipes its own.
     const key = secretKey?.slice() ?? secretKey;
-    const chosen = typeof credential === "string" && secretKey !== undefined;
-    const joined = join((epoch) => attachPassword(credential, epoch, key), chosen);
+    const typed = typeof credential === "string";
+    const joined = join((epoch) => attachPassword(credential, epoch, key), typed);
     if (!joined.started && key) wipe(key);
     if (!joined.started && credential instanceof Uint8Array) wipe(credential);
     return joined.result;

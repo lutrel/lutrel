@@ -720,8 +720,8 @@ describe("useConnectServer", () => {
     let outcomes: ConnectResult[] = [];
     await act(async () => {
       outcomes = await Promise.all([
-        result.current.unlock.connect("pw"),
-        result.current.reconnect.connect("pw"),
+        result.current.unlock.connect(genKey()),
+        result.current.reconnect.connect(genKey()),
       ]);
     });
 

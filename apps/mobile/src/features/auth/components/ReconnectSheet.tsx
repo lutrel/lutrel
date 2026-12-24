@@ -99,8 +99,7 @@ export function ReconnectSheet({ ref }: ReconnectSheetProps) {
   const { request: secondFactorRequest } = secondFactor;
   const { connect } = useConnectServer(secondFactor.prompt);
   const [loading, setLoading] = useState(false);
-  // Why the last attempt failed; the result is shared with any connect
-  // already running (e.g. the auto-reconnect), so it's the real outcome.
+  // The typed password's own result: it waits for a connect already running, never shares its failure.
   const [failure, setFailure] = useState<Exclude<ConnectResult, "online">>();
 
   const clearFailure = useCallback(() => setFailure(undefined), []);

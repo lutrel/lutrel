@@ -663,7 +663,28 @@ describe("useConnectServer — the secret key", () => {
     expect(loginWithOpaquePassword).toHaveBeenCalledTimes(2);
   });
 
-  it("sends no second login when the reconnect in flight got online", async () => {
+  it("tries a password typed without a key after the reconnect in flight failed, with the stored key", async () => {
+    loginWorks();
+    const seen = recordDerivations();
+    const stored = generateSecretKey();
+    store.loadSecretKey.mockImplementation(async () => stored.slice());
+    const { connect } = renderConnect();
+    const auto = heldReconnect(connect, new OpaqueLoginFailedError());
+
+    const second = connect(PASSWORD);
+    await vi.waitFor(() => expect(loginWithOpaquePassword).toHaveBeenCalledOnce());
+    expect(seen).toEqual([]);
+    await auto.finish();
+
+    expect(await Promise.all([auto.result, second])).toEqual(["rejected", "online"]);
+    expect(seen).toEqual([stored]);
+    expect(loginWithOpaquePassword).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["with a typed key", generateSecretKey()],
+    ["without a key", undefined],
+  ])("sends no second login %s when the reconnect in flight got online", async (_, secretKey) => {
     const seen = recordDerivations();
     attachServer.mockImplementation(async (sessionId, sessionKey, authSalt) =>
       secretsStore.unlockSession(sessionId, sessionKey, authSalt),
@@ -671,7 +692,7 @@ describe("useConnectServer — the secret key", () => {
     const { connect } = renderConnect();
     const auto = heldReconnect(connect, null);
 
-    const second = connect(PASSWORD, generateSecretKey());
+    const second = connect(PASSWORD, secretKey);
     await auto.finish();
 
     expect(await Promise.all([auto.result, second])).toEqual(["online", "online"]);
