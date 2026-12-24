@@ -22,6 +22,7 @@ let mockNewKit = false;
 let mockLinkKit: LinkKit | null = null;
 let mockPendingEmail: string | undefined;
 let mockNote: string | undefined;
+let mockLinkedKit: { unusedEmail?: string; usedSecretKey: boolean } | undefined;
 
 // The real `useCreateVault` over its two steps.
 vi.mock("@repo/client/src/hooks/use-create-local-vault", () => ({
@@ -38,8 +39,12 @@ vi.mock("@repo/client/src/hooks/use-link-account", async (importActual) => {
       onKitSaved: vi.fn(),
       pendingLinkFor: (email: string) => email === mockPendingEmail,
       pendingNewKit: mockNewKit,
-      linkedNote: () => mockNote,
+      accountNote: () => mockNote,
+      linkedKit: () => mockLinkedKit,
     }),
+    outdatedKitNote: actual.outdatedKitNote,
+    unusedKitNote: actual.unusedKitNote,
+    CROSS_OUT_SECRET_KEY_NOTE: actual.CROSS_OUT_SECRET_KEY_NOTE,
     linkAccountErrorMessage: actual.linkAccountErrorMessage,
     LINK_REPLACED_KIT_NOTE: actual.LINK_REPLACED_KIT_NOTE,
     LINK_REPLACED_RECOVERY_NOTE: actual.LINK_REPLACED_RECOVERY_NOTE,
@@ -119,6 +124,7 @@ describe("CreateVaultPage", () => {
     mockLinkKit = null;
     mockPendingEmail = undefined;
     mockNote = undefined;
+    mockLinkedKit = undefined;
     vi.mocked(toast.success).mockClear();
     createLocalVault.mockImplementation(async () => new Uint8Array([1, 2, 3]));
     finishLocalVault.mockResolvedValue("opened");
@@ -352,7 +358,11 @@ describe("CreateVaultPage", () => {
     /** The first link, for new@example.com, fails; the second one, for `email`, works with `note`. */
     async function linkAgain(
       email: string,
-      { note, kitSecretKey = false }: { note?: string; kitSecretKey?: boolean } = {},
+      {
+        note,
+        kitSecretKey = false,
+        linkedKit,
+      }: { note?: string; kitSecretKey?: boolean; linkedKit?: typeof mockLinkedKit } = {},
     ) {
       linkAccount.mockImplementationOnce(async () => {
         mockLinkError = "rejected";
@@ -376,6 +386,7 @@ describe("CreateVaultPage", () => {
         await userEvent.click(screen.getByRole("checkbox", { name: /secret key/i }));
       linkAccount.mockImplementationOnce(async () => {
         mockNote = note;
+        mockLinkedKit = linkedKit;
         return true;
       });
       await userEvent.click(screen.getByRole("button", { name: /try again/i }));
@@ -410,6 +421,31 @@ describe("CreateVaultPage", () => {
     it("with another email, a new kit and a sign-out: leaves the void kit unmentioned", async () => {
       const note = `${LINK_REPLACED_KIT_NOTE} Any other device was signed out.`;
       expect(await linkAgain("other@example.com", { note })).toEqual([note]);
+    });
+
+    const FIRST_HOLDS =
+      "The first emergency kit you saved, for new@example.com, is the one that holds.";
+    const BOB_UNUSED = "The emergency kit you saved for bob@example.com isn't for this account.";
+    const bobsKit = { unusedEmail: "bob@example.com", usedSecretKey: false };
+
+    it("back to the kit's email after another email's kit: says which one holds", async () => {
+      expect(await linkAgain("new@example.com", { linkedKit: bobsKit })).toEqual([
+        `Account created. ${FIRST_HOLDS} ${BOB_UNUSED}`,
+      ]);
+    });
+
+    it("back to the kit's email without its secret key: says to cross it out", async () => {
+      expect(
+        await linkAgain("new@example.com", { linkedKit: bobsKit, kitSecretKey: true }),
+      ).toEqual([
+        `Account created. ${FIRST_HOLDS} Its secret key isn't for this account: cross it out. ${BOB_UNUSED}`,
+      ]);
+    });
+
+    it("a third email after another email's kit: names both kits", async () => {
+      expect(await linkAgain("other@example.com", { linkedKit: bobsKit })).toEqual([
+        `Account created. ${KIT_NOTE} ${BOB_UNUSED}`,
+      ]);
     });
 
     it("with another email, without the kit's secret key: says that key isn't for it", async () => {

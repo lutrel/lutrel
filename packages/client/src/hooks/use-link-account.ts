@@ -138,10 +138,24 @@ export const LINK_ACCOUNT_INTRO =
 const LINK_KIT_DESCRIPTION =
   "Save these keys before the account is created. The new recovery key replaces this vault's current one once the account exists, so keep the old one until then. Neither is ever sent to the server.";
 
+export function unusedKitNote(email: string): string {
+  return `The emergency kit you saved for ${email} isn't for this account.`;
+}
+
+/** The vault's own kit, holding for an account whose email isn't the one on it. */
+type OutdatedKit = { printedEmail: string; email: string; hasSecretKey: boolean };
+
+export const CROSS_OUT_SECRET_KEY_NOTE = "Its secret key isn't for this account: cross it out.";
+
+export function outdatedKitNote({ printedEmail, email, hasSecretKey }: OutdatedKit): string {
+  const note = `The emergency kit you saved still names ${printedEmail}. Its recovery key opens this account too: write ${email} on it.`;
+  return hasSecretKey ? `${note} ${CROSS_OUT_SECRET_KEY_NOTE}` : note;
+}
+
 /** What the kit dialog of a link says, with another email's kit saved before: that one isn't for this account. */
 export function linkKitDescription({ otherEmail }: Pick<LinkKit, "otherEmail">): string {
   if (!otherEmail) return LINK_KIT_DESCRIPTION;
-  return `${LINK_KIT_DESCRIPTION} The emergency kit you saved for ${otherEmail} isn't for this account.`;
+  return `${LINK_KIT_DESCRIPTION} ${unusedKitNote(otherEmail)}`;
 }
 
 /** A pending link for the entered email offers no choice: it holds the keys of its saved kit (ADR 0008 D4). */
@@ -208,8 +222,7 @@ export function useLinkAccount(onSecondFactor?: SecondFactorPrompt) {
   const unanswered = useRef<string>(undefined);
   const [kit, setKit] = useState<LinkKit | null>(null);
   const { heldKit, discardKit } = useHeldKit();
-  const note = useRef<string>(undefined);
-  const linkedNote = useCallback(() => note.current, []);
+  const { savedKits, linked, linkedNote, accountNote, linkedKit } = useLinkedNotes();
   const pendingLinkFor = usePendingLinkFor(linking);
 
   /**
@@ -226,7 +239,7 @@ export function useLinkAccount(onSecondFactor?: SecondFactorPrompt) {
     const wanted = ownKey(secretKey);
     const attempt = { newKit: false };
     setFailure(undefined);
-    note.current = undefined;
+    linked.current = undefined;
     setLinking(true);
     try {
       const error = await link(
@@ -305,7 +318,7 @@ export function useLinkAccount(onSecondFactor?: SecondFactorPrompt) {
     creationRecovery: RecoveryKeySchema,
     wanted: LinkSecretKey | undefined,
   ): Promise<LinkKeys | null | "failed"> {
-    const pending = await readPendingLink(active, epoch);
+    const pending = await readPendingLink(active, epoch, creationRecovery);
     if (pending === "failed" || pending?.email === email) return pending;
     if (pending) wipe(pending.secretKey);
     if (wanted === undefined) return null;
@@ -327,9 +340,9 @@ export function useLinkAccount(onSecondFactor?: SecondFactorPrompt) {
     keys: LinkKeys | null,
   ): Promise<LinkAccountError | undefined> {
     const { email } = target;
-    let linked: LinkedAccount;
+    let account: LinkedAccount;
     try {
-      linked = await registerLocalVault(
+      account = await registerLocalVault(
         trpc,
         email,
         password,
@@ -344,20 +357,21 @@ export function useLinkAccount(onSecondFactor?: SecondFactorPrompt) {
       return attemptFailure(email, e);
     }
 
-    const session = HeldSession.of(linked.session);
+    const session = HeldSession.of(account.session);
     try {
-      const error = await adoptAccount(target, linked.info, session, keys?.secretKey);
-      if (!error) note.current = successNote(keys, target.creationRecovery, linked);
+      const error = await adoptAccount(target, account.info, session, keys?.secretKey);
+      if (!error) linked.current = linkResult(savedKits.current, keys, target, account);
       return error;
     } finally {
       session.release();
     }
   }
 
-  /** The profile's pending link, opened; `null` without one. */
+  /** The profile's pending link, opened and its kit remembered; `null` without one. */
   async function readPendingLink(
     active: ActiveProfile,
     epoch: number,
+    creationRecovery: RecoveryKeySchema,
   ): Promise<LinkKeys | null | "failed"> {
     try {
       const sealed = await active.vault.getPendingLink();
@@ -365,7 +379,9 @@ export function useLinkAccount(onSecondFactor?: SecondFactorPrompt) {
       if (secretsStore.lockEpoch !== epoch) return "failed";
       const accountKey = secretsStore.exportAccountKey();
       try {
-        return openLinkKeys(accountKey, sealed);
+        const keys = openLinkKeys(accountKey, sealed);
+        rememberKit(savedKits.current, keys, creationRecovery);
+        return keys;
       } finally {
         wipe(accountKey);
       }
@@ -417,8 +433,9 @@ export function useLinkAccount(onSecondFactor?: SecondFactorPrompt) {
     const held = heldKit.current;
     if (!held) return;
     held.saved = true;
+    savedKits.current.drawn = held.email;
     held.onSaved?.();
-  }, [heldKit]);
+  }, [heldKit, savedKits]);
 
   /** Writes the link's keys (ADR 0008 D4, Linking 1) and resolves them, a copy the caller wipes. */
   async function writePendingLink(
@@ -528,8 +545,12 @@ export function useLinkAccount(onSecondFactor?: SecondFactorPrompt) {
     pendingLinkFor,
     /** The last attempt's pending link holds a new recovery key: the earlier one opens only this vault. */
     pendingNewKit: failure?.newKit === true,
-    /** What to say once the last link went through, if it voided a recovery key or signed devices out. */
+    /** What to say once the last link went through: `accountNote`, and which saved kit holds. */
     linkedNote,
+    /** The note about the account alone, for a caller that knows the vault's own kit. */
+    accountNote,
+    /** The last link's kits, for the same caller. */
+    linkedKit,
   };
 }
 
@@ -558,6 +579,64 @@ function successNote(
   if (replacedRecovery) return LINK_REPLACED_RECOVERY_NOTE;
   // Only the secret key was turned on, on an account registered without it.
   return changedKeys ? `Account created. ${LINK_SIGNED_OUT_NOTE}` : undefined;
+}
+
+/** The emails on the kits saved for links so far: a new one, and the vault's own. */
+type SavedKits = { drawn?: string; own?: string };
+
+function rememberKit(kits: SavedKits, keys: LinkKeys, creationRecovery: RecoveryKeySchema) {
+  kits[holdsNewKit(keys, creationRecovery) ? "drawn" : "own"] = keys.email;
+}
+
+/** `unusedEmail`: a new kit was saved for it, and the account linked without its keys. */
+export type LinkedKit = { unusedEmail?: string; usedSecretKey: boolean };
+
+type LinkResult = { accountNote?: string; note?: string; kit: LinkedKit };
+
+function linkResult(
+  kits: SavedKits,
+  keys: LinkKeys | null,
+  { email, creationRecovery }: AdoptTarget,
+  account: LinkedAccount,
+): LinkResult {
+  const accountNote = successNote(keys, creationRecovery, account);
+  const usedSecretKey = keys !== null;
+  // A new kit voids every earlier one, which its note says.
+  if (holdsNewKit(keys, creationRecovery))
+    return { accountNote, note: accountNote, kit: { usedSecretKey } };
+  const unusedEmail = kits.drawn === email ? undefined : kits.drawn;
+  const kitNote = heldKitNote(email, kits.own, unusedEmail, usedSecretKey);
+  const note = kitNote ? `${accountNote ?? "Account created."} ${kitNote}` : accountNote;
+  return { accountNote, note, kit: { unusedEmail, usedSecretKey } };
+}
+
+/** Which saved kit holds, when the vault's own recovery key opens the account. */
+function heldKitNote(
+  email: string,
+  ownEmail: string | undefined,
+  unusedEmail: string | undefined,
+  usedSecretKey: boolean,
+): string | undefined {
+  if (ownEmail && ownEmail !== email) {
+    const outdated = outdatedKitNote({
+      printedEmail: ownEmail,
+      email,
+      hasSecretKey: !usedSecretKey,
+    });
+    return unusedEmail ? `${outdated} ${unusedKitNote(unusedEmail)}` : outdated;
+  }
+  if (!unusedEmail) return;
+  return `The emergency kit you saved for ${unusedEmail} isn't for this account: your vault's original emergency kit still holds.`;
+}
+
+function useLinkedNotes() {
+  const savedKits = useRef<SavedKits>({});
+  const linked = useRef<LinkResult>(undefined);
+  // Refs: read right after the link, before a render.
+  const linkedNote = useCallback(() => linked.current?.note, []);
+  const accountNote = useCallback(() => linked.current?.accountNote, []);
+  const linkedKit = useCallback(() => linked.current?.kit, []);
+  return { savedKits, linked, linkedNote, accountNote, linkedKit };
 }
 
 /** `newKit`: the attempt's pending link holds a new recovery key. */

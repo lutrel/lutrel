@@ -2,9 +2,13 @@ import { generateSecretKey, normalizeEmail, type SecretKey, wipe } from "@repo/c
 import { useEffect, useRef, useState } from "react";
 import { useCreateLocalVault } from "./use-create-local-vault";
 import {
+  CROSS_OUT_SECRET_KEY_NOTE,
   LINK_REPLACED_KIT_NOTE,
+  type LinkedKit,
   type LinkKit,
   type LinkSecretKey,
+  outdatedKitNote,
+  unusedKitNote,
   useLinkAccount,
 } from "./use-link-account";
 
@@ -27,12 +31,38 @@ function otherEmailOf(
   return vaultKitEmail === normalizeEmail(email) ? undefined : vaultKitEmail;
 }
 
-/** The vault's own kit, holding for an account whose email isn't the one on it. */
-type OutdatedKit = { printedEmail: string; email: string; hasSecretKey: boolean };
+/** What a retry says about the kits saved before it. */
+type RetryKits = {
+  email: string;
+  vaultKitEmail: string | undefined;
+  vaultKitHasSecretKey: boolean;
+  linked: LinkedKit | undefined;
+};
 
-function outdatedKitNote({ printedEmail, email, hasSecretKey }: OutdatedKit): string {
-  const note = `The emergency kit you saved still names ${printedEmail}. Its recovery key opens this account too: write ${email} on it.`;
-  return hasSecretKey ? `${note} Its secret key isn't for this account: cross it out.` : note;
+function retryKitNote({ email, vaultKitEmail, ...kits }: RetryKits): string | undefined {
+  if (!vaultKitEmail) return;
+  const { unusedEmail, usedSecretKey } = kits.linked ?? {};
+  const unused =
+    unusedEmail && unusedEmail !== vaultKitEmail ? unusedKitNote(unusedEmail) : undefined;
+  const crossOut = kits.vaultKitHasSecretKey;
+  if (vaultKitEmail !== email) {
+    const outdated = outdatedKitNote({
+      printedEmail: vaultKitEmail,
+      email,
+      hasSecretKey: crossOut,
+    });
+    return joinNotes(outdated, unused);
+  }
+  if (!unused) return;
+  return joinNotes(
+    `The first emergency kit you saved, for ${vaultKitEmail}, is the one that holds.`,
+    crossOut && !usedSecretKey ? CROSS_OUT_SECRET_KEY_NOTE : undefined,
+    unused,
+  );
+}
+
+function joinNotes(...notes: (string | undefined)[]): string {
+  return notes.filter(Boolean).join(" ");
 }
 
 /**
@@ -53,7 +83,8 @@ export function useCreateVault({ onOpening }: { onOpening?: () => void } = {}) {
     onKitSaved,
     pendingLinkFor,
     pendingNewKit,
-    linkedNote: linkNote,
+    accountNote,
+    linkedKit,
   } = useLinkAccount();
   const [created, setCreated] = useState(false);
   const [opened, setOpened] = useState(false);
@@ -63,7 +94,7 @@ export function useCreateVault({ onOpening }: { onOpening?: () => void } = {}) {
   const savedSecretKey = useRef<SecretKey>(undefined);
   const [vaultKitEmail, setVaultKitEmail] = useState<string>();
   // A ref: read right after the link, before a render.
-  const outdatedKit = useRef<OutdatedKit>(undefined);
+  const kitNote = useRef<string>(undefined);
 
   useEffect(
     () => () => {
@@ -108,14 +139,12 @@ export function useCreateVault({ onOpening }: { onOpening?: () => void } = {}) {
     if (opened) {
       const secretKey = withSecretKey ? retrySecretKey(email) : undefined;
       if (!(await linkAccount(email, password, invite, secretKey))) return;
-      const printedEmail = otherEmailOf({ email }, vaultKitEmail);
-      outdatedKit.current = printedEmail
-        ? {
-            printedEmail,
-            email: normalizeEmail(email),
-            hasSecretKey: savedSecretKey.current !== undefined,
-          }
-        : undefined;
+      kitNote.current = retryKitNote({
+        email: normalizeEmail(email),
+        vaultKitEmail,
+        vaultKitHasSecretKey: savedSecretKey.current !== undefined,
+        linked: linkedKit(),
+      });
       return "linked";
     }
     // Stored but never opened: there is nothing to link here.
@@ -155,12 +184,12 @@ export function useCreateVault({ onOpening }: { onOpening?: () => void } = {}) {
     }
   }
 
-  /** What to say once the link went through: `useLinkAccount`'s note, and a kit that names another email. */
+  /** What to say once the link went through: the account's note, and which saved kit holds. */
   function linkedNote(): string | undefined {
-    const note = linkNote();
-    // That kit is void: nothing to write on it.
-    if (!outdatedKit.current || note?.startsWith(LINK_REPLACED_KIT_NOTE)) return note;
-    return `${note ?? "Account created."} ${outdatedKitNote(outdatedKit.current)}`;
+    const note = accountNote();
+    // Every earlier kit is void: nothing to say about them.
+    if (!kitNote.current || note?.startsWith(LINK_REPLACED_KIT_NOTE)) return note;
+    return `${note ?? "Account created."} ${kitNote.current}`;
   }
 
   return {

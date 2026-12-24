@@ -675,6 +675,79 @@ describe("useLinkAccount with a secret key (ADR 0008 D4, Linking)", () => {
     expect(store.vault.setPendingLink).toHaveBeenCalledTimes(1);
   });
 
+  const ORIGINAL_HOLDS =
+    "Account created. The emergency kit you saved for alice@example.com isn't for this account: your vault's original emergency kit still holds.";
+
+  it("another email without a key: says the first email's kit isn't for it", async () => {
+    const { result } = renderLink();
+    await failFirstLink(result, new LinkRejectedError());
+
+    await act(async () => {
+      expect(await result.current.linkAccount("bob@example.com", PASSWORD)).toBe(true);
+    });
+    expect(result.current.linkedNote()).toBe(ORIGINAL_HOLDS);
+  });
+
+  it("another email without a key, after a restart: says the same", async () => {
+    const before = renderLink();
+    await failFirstLink(before.result, new Error("offline"));
+    before.unmount();
+
+    const { result } = renderLink();
+    await act(async () => {
+      expect(await result.current.linkAccount("bob@example.com", PASSWORD)).toBe(true);
+    });
+    expect(result.current.linkedNote()).toBe(ORIGINAL_HOLDS);
+  });
+
+  /** A link with the key of the vault's own kit ("Create a vault") that fails. */
+  async function failVaultKitLink(
+    result: ReturnType<typeof renderLink>["result"],
+    secretKey: Uint8Array,
+  ) {
+    registerLocalVault.mockRejectedValueOnce(new LinkRejectedError());
+    await act(async () => {
+      expect(await result.current.linkAccount("alice@example.com", PASSWORD, "", secretKey)).toBe(
+        false,
+      );
+    });
+  }
+
+  it("another email after the vault's own kit: says that kit names the old email and holds", async () => {
+    const { result } = renderLink();
+    await failVaultKitLink(result, new TextEncoder().encode("L1ABCDEFGHJKMNPQRSTVWXYZ0123"));
+
+    await act(async () => {
+      expect(await result.current.linkAccount("bob@example.com", PASSWORD)).toBe(true);
+    });
+    expect(result.current.linkedNote()).toBe(
+      "Account created. The emergency kit you saved still names alice@example.com. Its recovery key opens this account too: write bob@example.com on it. Its secret key isn't for this account: cross it out.",
+    );
+  });
+
+  it("back to the vault kit's email after another email's kit: names that kit as unused", async () => {
+    const secretKey = new TextEncoder().encode("L1ABCDEFGHJKMNPQRSTVWXYZ0123");
+    const { result } = renderLink();
+    await failVaultKitLink(result, secretKey);
+
+    registerLocalVault.mockRejectedValueOnce(new LinkRejectedError());
+    const { done } = await startWithKit(result, "bob@example.com");
+    await act(async () => {
+      result.current.onKitSaved();
+      expect(await done).toBe(false);
+    });
+
+    // Its pending link replaces bob's and fails once: bob's kit is still remembered.
+    await failVaultKitLink(result, secretKey);
+    await act(async () => {
+      expect(await result.current.linkAccount("alice@example.com", PASSWORD)).toBe(true);
+    });
+    expect(result.current.linkedKit()).toEqual({
+      unusedEmail: "bob@example.com",
+      usedSecretKey: true,
+    });
+  });
+
   it("a saved kit whose pending link wasn't written is reused for its email only", async () => {
     store.vault.setPendingLink.mockRejectedValueOnce(new Error("disk full"));
     const { result } = renderLink();

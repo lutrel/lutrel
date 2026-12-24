@@ -114,6 +114,11 @@ another. There the vault's own recovery key is the one printed on the first emai
 without a key shares it with the first account if that one was created unseen (never the secret key). That kit then
 prints the wrong email for an account its recovery key opens: once linked, `useCreateVault`'s `linkedNote` names both
 emails and says to write the new one on it (and to cross out a secret key it holds); no new kit is made.
+When a link ends on the vault's own recovery key after a new kit was saved for another email, the note says which kit
+holds: "Create a vault", back on the first kit's email, that the first kit does; Settings, that the other kit isn't for
+this account and the vault's original one holds. Settings reads the old email from a pending link with the vault's own
+recovery wrap and then says the same as "Create a vault" (without a secret key there is no pending link to read it
+from). The emails of saved kits are held in memory or read from the pending link; nothing else is stored.
 Known gap: if the first account A was created unseen (its reply was lost) and the user saved B's kit, A's keys are no
 longer on the device, so going back to A is refused. The way out is recovering A on the server with its kit, choosing
 this vault's password and no secret key, then linking again.
