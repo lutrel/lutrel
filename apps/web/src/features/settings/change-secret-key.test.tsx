@@ -16,6 +16,7 @@ import {
 import {
   deriveOpaquePassword,
   generateSecretKey,
+  genKey,
   getPasswordKekParams,
   setPasswordKekParams,
 } from "@repo/crypto";
@@ -26,6 +27,14 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { createFakeStore, profileEntry } from "@/test/fake-store";
 
 // Real hook and kit; the store, the session and the server are replaced.
+vi.mock("@repo/crypto", async (importActual) => {
+  const actual = await importActual<typeof import("@repo/crypto")>();
+  return {
+    ...actual,
+    generateSecretKey: vi.fn(actual.generateSecretKey),
+    genKey: vi.fn(actual.genKey),
+  };
+});
 const store = createFakeStore();
 vi.mock("@repo/client/src/providers/StoreProvider", async (importActual) => ({
   ...(await importActual<object>()),
@@ -70,7 +79,7 @@ type Seen = {
   recoveryKey?: Uint8Array;
 };
 
-function renderChange(mode: SessionMode = "online", networkOffline = false) {
+function renderChange(mode: SessionMode = "online", networkOffline = false, strict = false) {
   const session = {
     mode,
     networkOffline,
@@ -81,6 +90,7 @@ function renderChange(mode: SessionMode = "online", networkOffline = false) {
     wrapper: ({ children }: { children: ReactNode }) => (
       <SessionContext.Provider value={session}>{children}</SessionContext.Provider>
     ),
+    reactStrictMode: strict,
   });
 }
 
@@ -301,6 +311,38 @@ describe("useChangeSecretKey", () => {
     expect(changeAccountSecretKey).not.toHaveBeenCalled();
     // A copy read before the kit would never be wiped: its change never settles.
     expect(store.loadSecretKey).not.toHaveBeenCalled();
+  });
+
+  it.each(["on", "rotate"] as const)(
+    "draws no kit for %s when the page is left during the password check",
+    async (action) => {
+      const { result, unmount } = renderChange();
+      await waitFor(() => expect(result.current.enabled).toBe(false));
+      vi.mocked(generateSecretKey).mockClear();
+      vi.mocked(genKey).mockClear();
+      let done: Promise<boolean> | undefined;
+      act(() => {
+        done = result.current.changeSecretKey(action, PASSWORD);
+      });
+
+      unmount();
+
+      expect(await done).toBe(false);
+      expect(generateSecretKey).not.toHaveBeenCalled();
+      expect(genKey).not.toHaveBeenCalled();
+      expect(changeAccountSecretKey).not.toHaveBeenCalled();
+      expect(connect).not.toHaveBeenCalled();
+    },
+  );
+
+  it("shows the kit and changes the key under strict mode's double effects", async () => {
+    recordChange({});
+    const { result } = renderChange("online", false, true);
+
+    const { ok, kit } = await changeWithKit(result, "on");
+
+    expect(ok).toBe(true);
+    expect(connect).toHaveBeenCalledWith(PASSWORD, kit.secretKey);
   });
 
   describe("when the page is left during the change", () => {

@@ -117,6 +117,7 @@ type HeldKit = {
 function useSecretKeyKit() {
   const [kit, setKit] = useState<SecretKeyKit | null>(null);
   const held = useRef<HeldKit>(undefined);
+  const mounted = useRef(true);
 
   const discard = useCallback(() => {
     const kit = held.current;
@@ -124,10 +125,21 @@ function useSecretKeyKit() {
     held.current = undefined;
     setKit(null);
   }, []);
-  useEffect(() => discard, [discard]);
+  useEffect(() => {
+    // Strict mode runs the cleanup and the effect again on a page that stays.
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      discard();
+    };
+  }, [discard]);
 
-  /** Resolves the kit's keys, not the caller's to wipe, once the user saved it. */
-  function saved(email: string): Promise<HeldKit> {
+  /**
+   * Resolves the kit's keys, not the caller's to wipe, once the user saved it; `undefined`, with
+   * no kit drawn, when the page was left: its cleanup already ran, so nothing would wipe them.
+   */
+  function saved(email: string): Promise<HeldKit | undefined> {
+    if (!mounted.current) return Promise.resolve(undefined);
     discard();
     const next: HeldKit = { secretKey: generateSecretKey(), recoveryKey: genKey() };
     held.current = next;
@@ -205,6 +217,17 @@ export function useChangeSecretKey(onSecondFactor?: SecondFactorPrompt) {
     }
   }
 
+  /** The keys the change sets, the caller's to wipe; `undefined` when the page was left. */
+  async function nextKeys(
+    action: SecretKeyAction,
+    email: string,
+  ): Promise<{ newKey: SecretKey | null; recoveryKey?: Uint8Array } | undefined> {
+    if (action === "off") return { newKey: null };
+    const drawn = await saved(email);
+    // Copied at once: leaving the page wipes the kit's keys while the change runs on.
+    return drawn && { newKey: drawn.secretKey.slice(), recoveryKey: drawn.recoveryKey.slice() };
+  }
+
   async function change(
     action: SecretKeyAction,
     password: string,
@@ -217,13 +240,10 @@ export function useChangeSecretKey(onSecondFactor?: SecondFactorPrompt) {
 
     // Loaded after the kit: a kit left open by an unmount or lock never settles, nor its finally.
     let currentKey: SecretKey | null = null;
-    let newKey: SecretKey | null = null;
-    let recoveryKey: Uint8Array | undefined;
+    const next = await nextKeys(action, target.profile.email);
+    if (!next) return "failed";
+    const { newKey, recoveryKey } = next;
     try {
-      const drawn = action === "off" ? undefined : await saved(target.profile.email);
-      // Copied at once: leaving the page wipes the kit's keys while the change runs on.
-      newKey = drawn?.secretKey.slice() ?? null;
-      recoveryKey = drawn?.recoveryKey.slice();
       if (secretsStore.lockEpoch !== epoch) return "failed";
       currentKey = await chosenSecretKey(store, target.active.entry.profileId);
       const account: ChangedAccount = {
