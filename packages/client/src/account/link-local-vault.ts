@@ -16,6 +16,7 @@ import {
   loginUser,
   OpaqueLoginFailedError,
   type PasswordLogin,
+  type SecondFactorPrompt,
 } from "../login";
 import {
   RegistrationFinishFailedError,
@@ -23,6 +24,7 @@ import {
   RegistrationStartFailedError,
   registerAccount,
 } from "../register";
+import { isSecondFactorUnfinished } from "../second-factor";
 import { changeKeysInLoginSession } from "./change-password";
 import { endUnusedSession } from "./end-unused-session";
 
@@ -150,6 +152,7 @@ async function logInToRegistered(
   email: string,
   password: string,
   key: SecretKey | undefined,
+  onSecondFactor: SecondFactorPrompt | undefined,
 ): Promise<FirstLogin> {
   let session: FirstLogin["session"];
   const logIn = (withKey?: SecretKey) =>
@@ -160,7 +163,7 @@ async function logInToRegistered(
       },
       email,
       password,
-      undefined,
+      onSecondFactor,
       withKey,
     );
   try {
@@ -219,10 +222,13 @@ async function changeAfterLogin(
  *
  * `accountKey`: the vault's, for the server's wrap. It is not wiped.
  *
+ * `onSecondFactor` is asked for a code when the account exists already with two-factor on.
+ *
  * Throws `RegistrationStartFailedError` / `RegistrationFinishFailedError`
  * (registration failed and there is no account to log in to),
- * `LinkRejectedError`, `LinkAccountMismatchError`, `LoginThrottledError`, a
- * login error, `PasswordChangeFailedError` or `PasswordChangeUnconfirmedError`.
+ * `LinkRejectedError`, `LinkAccountMismatchError`, `LoginThrottledError`,
+ * `SecondFactorCancelledError`, `SecondFactorExpiredError`, a login error,
+ * `PasswordChangeFailedError` or `PasswordChangeUnconfirmedError`.
  */
 export async function registerLocalVault(
   trpc: LinkTRPCClient,
@@ -232,6 +238,7 @@ export async function registerLocalVault(
   accountKey: Uint8Array,
   invite?: string,
   secretKey?: SecretKey,
+  onSecondFactor?: SecondFactorPrompt,
 ): Promise<LinkedAccount> {
   // A copy: the login runs after the registration's awaits, and a caller unmounting wipes its own.
   const key = secretKey?.slice();
@@ -249,9 +256,9 @@ export async function registerLocalVault(
 
     let first: FirstLogin;
     try {
-      first = await logInToRegistered(trpc, email, password, key);
+      first = await logInToRegistered(trpc, email, password, key, onSecondFactor);
     } catch (e) {
-      if (e instanceof LoginThrottledError) throw e;
+      if (e instanceof LoginThrottledError || isSecondFactorUnfinished(e)) throw e;
       // No account to log in to: the registration's failure is the one to report.
       if (registerFailed) throw registerFailed;
       if (e instanceof OpaqueLoginFailedError) throw new LinkRejectedError();

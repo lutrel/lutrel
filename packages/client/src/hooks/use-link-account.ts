@@ -19,7 +19,8 @@ import {
   registerLocalVault,
 } from "../account/link-local-vault";
 import { type LinkKeys, openLinkKeys, sealLinkKeys } from "../account/pending-link";
-import { LoginThrottledError } from "../login";
+import { LoginThrottledError, type SecondFactorPrompt } from "../login";
+import { useSecondFactorPrompt } from "../providers/SecondFactorPromptProvider";
 import { SessionContext } from "../providers/SessionProvider";
 import { type ActiveProfile, useStore } from "../providers/StoreProvider";
 import { wrapRecovery } from "../recover";
@@ -28,6 +29,7 @@ import {
   RegistrationStartFailedError,
   RegistrationUnconfirmedError,
 } from "../register";
+import { isSecondFactorUnfinished } from "../second-factor";
 import { persistSession } from "../util/persist-session";
 import { useTRPCClient } from "../util/trpc";
 
@@ -39,6 +41,8 @@ import { useTRPCClient } from "../util/trpc";
  *   it may exist, linking again finishes it
  * - `rejected`: the email belongs to another account
  * - `throttled`: too many login attempts, retry later
+ * - `second_factor`: the account exists with two-factor on, and the code prompt was closed (or ran
+ *   out); linking again asks again
  * - `unreachable`: the login after the registration didn't get through; the account may
  *   exist, linking again finishes it
  * - `unfinished`: the account exists, but changing its keys for this vault (secret key, recovery
@@ -54,9 +58,21 @@ export type LinkAccountError =
   | "registration_unconfirmed"
   | "rejected"
   | "throttled"
+  | "second_factor"
   | "unreachable"
   | "unfinished"
   | "failed";
+
+/** Which key opens what while the account exists but isn't connected. */
+const RECOVERY_KEY_UNTIL_CONNECTED =
+  "Your recovery key still opens this vault; don't count on it for the account until connecting has finished.";
+
+/** The same while the pending link holds a new recovery key (`pendingNewKit`). */
+const NEW_KIT_UNTIL_CONNECTED =
+  "Your earlier recovery key still opens this vault; the emergency kit you saved for the account holds once connecting has finished.";
+
+const SECOND_FACTOR_UNFINISHED =
+  "The account asks for a two-factor code, and that step didn't finish. Try again to get a new code prompt.";
 
 /** Part of `unfinished`: a retry after a lost reply finds equal wraps and shows no note of its own. */
 const UNFINISHED_RECOVERY_NOTE =
@@ -71,27 +87,23 @@ export const LINK_ACCOUNT_ERROR_MESSAGES: Record<LinkAccountError, string> = {
     "We couldn't tell whether the account was created. Try again: if it was, that finishes connecting it. Your recovery key still opens this vault; don't count on it for an account until connecting has finished.",
   rejected: "This email belongs to another account. Use another email.",
   throttled: "Too many attempts. Wait a few minutes and try again.",
+  second_factor: `${SECOND_FACTOR_UNFINISHED} ${RECOVERY_KEY_UNTIL_CONNECTED}`,
   unreachable: "The server couldn't be reached. Try again; nothing on this device was changed.",
-  unfinished:
-    "The account exists, but connecting this vault to it didn't finish. Try again to finish. Your recovery key still opens this vault; don't count on it for the account until connecting has finished. " +
-    UNFINISHED_RECOVERY_NOTE,
+  unfinished: `The account exists, but connecting this vault to it didn't finish. Try again to finish. ${RECOVERY_KEY_UNTIL_CONNECTED} ${UNFINISHED_RECOVERY_NOTE}`,
   failed: "Creating the account failed. Try again.",
 };
 
-/** `registration_unconfirmed` while the pending link holds a new recovery key (`pendingNewKit`). */
-const REGISTRATION_UNCONFIRMED_NEW_KIT =
-  "We couldn't tell whether the account was created. Try again: if it was, that finishes connecting it. Your earlier recovery key opens only this vault; don't count on the emergency kit you saved for the account until connecting has finished.";
-
-/** `unfinished` while the pending link holds a new recovery key (`pendingNewKit`). */
-const UNFINISHED_NEW_KIT =
-  "The account exists, but connecting this vault to it didn't finish. Try again to finish. Your earlier recovery key still opens this vault; the emergency kit you saved for the account holds once connecting has finished. " +
-  UNFINISHED_RECOVERY_NOTE;
+/** The messages that differ while the pending link holds a new recovery key (`pendingNewKit`). */
+const NEW_KIT_ERROR_MESSAGES: Partial<Record<LinkAccountError, string>> = {
+  registration_unconfirmed:
+    "We couldn't tell whether the account was created. Try again: if it was, that finishes connecting it. Your earlier recovery key opens only this vault; don't count on the emergency kit you saved for the account until connecting has finished.",
+  second_factor: `${SECOND_FACTOR_UNFINISHED} ${NEW_KIT_UNTIL_CONNECTED}`,
+  unfinished: `The account exists, but connecting this vault to it didn't finish. Try again to finish. ${NEW_KIT_UNTIL_CONNECTED} ${UNFINISHED_RECOVERY_NOTE}`,
+};
 
 /** What a failed link says; `newKit`: the hook's `pendingNewKit`. */
 export function linkAccountErrorMessage(error: LinkAccountError, newKit: boolean): string {
-  if (newKit && error === "registration_unconfirmed") return REGISTRATION_UNCONFIRMED_NEW_KIT;
-  if (newKit && error === "unfinished") return UNFINISHED_NEW_KIT;
-  return LINK_ACCOUNT_ERROR_MESSAGES[error];
+  return (newKit && NEW_KIT_ERROR_MESSAGES[error]) || LINK_ACCOUNT_ERROR_MESSAGES[error];
 }
 
 /**
@@ -106,6 +118,7 @@ export function linkFailureMessage(
   const message = linkAccountErrorMessage(error, newKit);
   const saysWhichKitHolds =
     error === "wrong_password" ||
+    error === "second_factor" ||
     error === "unfinished" ||
     (error === "registration_unconfirmed" && newKit);
   return pendingLink && !saysWhichKitHolds ? `${message} ${PENDING_LINK_FAILED_NOTE}` : message;
@@ -181,30 +194,23 @@ type HeldKit = {
  * recovery key stays valid. The profile becomes `linked` and goes online; its
  * first sync uploads every vault's records with their history (the outbox
  * holds all of it), and an interrupted upload resumes with the next sync.
+ *
+ * `onSecondFactor` defaults to `SecondFactorPromptProvider`.
  */
-export function useLinkAccount() {
+export function useLinkAccount(onSecondFactor?: SecondFactorPrompt) {
   const [failure, setFailure] = useState<LinkFailure>();
   const [linking, setLinking] = useState(false);
   const { linkServer } = useContext(SessionContext);
   const store = useStore();
   const trpc = useTRPCClient();
+  const prompt = useSecondFactorPrompt(onSecondFactor);
   // An unanswered attempt may have created the account: a later failure can't deny it.
   const unanswered = useRef<string>(undefined);
   const [kit, setKit] = useState<LinkKit | null>(null);
-  const heldKit = useRef<HeldKit>(undefined);
+  const { heldKit, discardKit } = useHeldKit();
   const note = useRef<string>(undefined);
   const linkedNote = useCallback(() => note.current, []);
   const pendingLinkFor = usePendingLinkFor(linking);
-
-  const discardKit = useCallback(() => {
-    const held = heldKit.current;
-    if (held) {
-      wipe(held.secretKey);
-      wipe(held.recoveryKey);
-    }
-    heldKit.current = undefined;
-  }, []);
-  useEffect(() => discardKit, [discardKit]);
 
   /**
    * `invite`: needed when the server has registration disabled. `secretKey`: see `LinkSecretKey`;
@@ -331,6 +337,7 @@ export function useLinkAccount() {
         accountKey,
         invite,
         keys?.secretKey,
+        prompt,
       );
     } catch (e) {
       if (e instanceof LinkAccountMismatchError) await endUnusedSession(trpc, e.session);
@@ -411,7 +418,7 @@ export function useLinkAccount() {
     if (!held) return;
     held.saved = true;
     held.onSaved?.();
-  }, []);
+  }, [heldKit]);
 
   /** Writes the link's keys (ADR 0008 D4, Linking 1) and resolves them, a copy the caller wipes. */
   async function writePendingLink(
@@ -575,6 +582,21 @@ function wipeOwnKey(key: LinkSecretKey | undefined) {
   if (ArrayBuffer.isView(key)) wipe(key);
 }
 
+/** The kit drawn for a link, its keys wiped once discarded or on unmount. */
+function useHeldKit() {
+  const heldKit = useRef<HeldKit>(undefined);
+  const discardKit = useCallback(() => {
+    const held = heldKit.current;
+    if (held) {
+      wipe(held.secretKey);
+      wipe(held.recoveryKey);
+    }
+    heldKit.current = undefined;
+  }, []);
+  useEffect(() => discardKit, [discardKit]);
+  return { heldKit, discardKit };
+}
+
 /** Whether the active local profile's pending link is for an email; read again after each attempt. */
 function usePendingLinkFor(linking: boolean): (email: string) => boolean {
   const store = useStore();
@@ -620,8 +642,15 @@ function linkTarget(
   return active.entry.demo ? "demo" : { active, material };
 }
 
-function linkFailure(e: unknown): LinkAccountError {
+/** A login the server stopped before it could tell whose account it is. */
+function stoppedLogin(e: unknown): LinkAccountError | undefined {
   if (e instanceof LoginThrottledError) return "throttled";
+  return isSecondFactorUnfinished(e) ? "second_factor" : undefined;
+}
+
+function linkFailure(e: unknown): LinkAccountError {
+  const stopped = stoppedLogin(e);
+  if (stopped) return stopped;
   // Before its parent class, which says the server refused.
   if (e instanceof RegistrationUnconfirmedError) return "registration_unconfirmed";
   if (e instanceof RegistrationStartFailedError || e instanceof RegistrationFinishFailedError)

@@ -14,7 +14,7 @@ const SecondFactorForm = lazyPreload(() => import("./SecondFactorForm"));
 /**
  * Asks for the two-factor code of logins outside the login form: reconnecting
  * after an offline unlock, the fresh login of a password change, account
- * deletion or a two-factor change. A dialog over whatever is open.
+ * deletion or a two-factor change, linking a local vault. A dialog over whatever is open.
  */
 export function SecondFactorPromptRoot({ children }: { children: ReactNode }) {
   const { request, prompt, submit, cancel } = useSecondFactorRequest();

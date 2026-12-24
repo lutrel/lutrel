@@ -503,7 +503,8 @@ function LinkFailure({
 }) {
   if (!error) return null;
   // These messages say themselves what the saved key opens.
-  const saysWhatKeyOpens = error === "registration_unconfirmed" || error === "unfinished";
+  const saysWhatKeyOpens =
+    error === "registration_unconfirmed" || error === "second_factor" || error === "unfinished";
   return (
     <>
       <LinkErrorBox error={error} newKit={newKit} />

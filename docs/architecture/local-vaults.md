@@ -78,6 +78,9 @@ with a server wrap of its account key made from the registration's `export_key` 
 device, ADR 0007) and logs in; the account must hold the vault's public key and its wrap open to the vault's account key. Then `saveAccount` makes the profile `linked`
 (keeps the login's recovery wrap, drops the verifier) **before** `linkServer` goes online: the first sync pushes the outbox,
 which already holds every local version, so the upload resumes by itself. Repeating a half-done link is safe.
+If the account exists already with two-factor on, that login asks for the code (web: the `SecondFactorPromptRoot` dialog
+over the link step, mobile: in `CreateAccountSheet`). A closed or expired prompt links nothing and says so
+(`second_factor`), also when the repeated registration was refused; the next try asks again.
 Web "Create a vault" with an account shows the new vault's recovery key **before** anything is written
 (`useCreateVault`, ADR 0008 rule 2): once it is confirmed saved the vault is stored and opened (`finishLocalVault`),
 then linked. So neither a crash nor a lost reply can leave a vault or account whose key was never seen. A vault that

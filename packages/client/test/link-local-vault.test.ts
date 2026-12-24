@@ -20,7 +20,7 @@ import {
   unwrapVaultKey,
   wipe,
 } from "@repo/crypto";
-import type { MemberVault } from "@repo/schema";
+import { type MemberVault, SECOND_FACTOR_EXPIRED } from "@repo/schema";
 import { secretsStore } from "@repo/store";
 import { TRPCClientError } from "@trpc/client";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -38,16 +38,24 @@ import {
   localVaultKeyring,
   registerLocalVault,
 } from "../src/account/link-local-vault";
-import { loginUser, OpaqueLoginFailedError } from "../src/login";
+import {
+  loginUser,
+  OpaqueLoginFailedError,
+  SecondFactorCancelledError,
+  SecondFactorExpiredError,
+  type SecondFactorPrompt,
+} from "../src/login";
 import { b64ToBytes, bytesToB64 } from "../src/opaque";
 import { wrapRecovery } from "../src/recover";
 import { RegistrationFinishFailedError } from "../src/register";
+import { trpcError } from "./fixtures/login-answers";
 
 type FinishInput = Parameters<LinkTRPCClient["register"]["finishRegistration"]["mutate"]>[0];
 type Change = Parameters<LinkTRPCClient["user"]["finishPasswordChange"]["mutate"]>[0];
 
 const PASSWORD = "correct horse battery staple";
 const EMAIL = "alice@example.com";
+const CODE = "123456";
 
 // `register` + `login` on a real in-process OPAQUE server; like the real one, a second
 // registration of an email changes nothing.
@@ -60,7 +68,12 @@ async function fakeServer() {
   const accounts = new Map<string, FinishInput & { userId: string }>();
   const attempts = new Map<string, { email: string; expected: string }>();
   const finished: FinishInput[] = [];
-  const state = { refuseFinish: false, changeReply: "ok" as "ok" | "lost" | "not_taken" };
+  const state = {
+    refuseFinish: false,
+    changeReply: "ok" as "ok" | "lost" | "not_taken",
+    twoFactor: false,
+  };
+  const challenges = new Map<string, unknown>();
   const changes = new Map<string, string>();
   const calls = { startLogin: 0, finishPasswordChange: 0, logout: 0 };
 
@@ -180,7 +193,7 @@ async function fakeServer() {
             { ...personalVault, kind: "personal", role: "owner" },
             ...vaults.map((v) => ({ ...v, kind: "shared" as const, role: "owner" as const })),
           ];
-          return {
+          const success = {
             sessionId: "s-1",
             userId: account.userId,
             serverKeyWrap,
@@ -192,6 +205,16 @@ async function fakeServer() {
             vaultKeys,
             userKeyPair,
           };
+          if (!state.twoFactor) return success;
+          const challengeId = crypto.randomUUID();
+          challenges.set(challengeId, success);
+          return { secondFactorRequired: true, challengeId };
+        },
+      },
+      verifySecondFactor: {
+        mutate: async ({ challengeId, code }: { challengeId: string; code: string }) => {
+          if (code !== CODE) throw trpcError("UNAUTHORIZED", 401, SECOND_FACTOR_EXPIRED);
+          return challenges.get(challengeId);
         },
       },
     },
@@ -657,5 +680,78 @@ describe("registerLocalVault after a local recovery", () => {
     expect(accounts.get(EMAIL)!.userKeys).toMatchObject(recovery);
     await expect(login(trpc, secretKey)).resolves.toBeDefined();
     await expect(login(trpc)).rejects.toThrow(OpaqueLoginFailedError);
+  });
+});
+
+// PB-253: the vault's account exists already and has two-factor on.
+describe("registerLocalVault to an account with two-factor on", () => {
+  /** The account was registered with a secret key or without; the retry's invite is spent. */
+  async function twoFactorAccount({ registeredWithKey = true } = {}) {
+    const server = await fakeServer();
+    const [keyring, accountKey] = await localKeyring();
+    const secretKey = generateSecretKey();
+    const link = (key: Uint8Array | undefined, prompt?: SecondFactorPrompt) =>
+      registerLocalVault(server.trpc, EMAIL, PASSWORD, keyring, accountKey, "invite", key, prompt);
+    await link(registeredWithKey ? secretKey : undefined);
+    Object.assign(server.state, { refuseFinish: true, twoFactor: true });
+    server.calls.startLogin = 0;
+    return { ...server, link: (prompt: SecondFactorPrompt) => link(secretKey, prompt) };
+  }
+
+  it("asks for the code and finishes", { timeout: 30_000 }, async () => {
+    const { calls, link } = await twoFactorAccount();
+    const prompt = vi.fn<SecondFactorPrompt>(async () => CODE);
+
+    const { session, changedKeys } = await link(prompt);
+
+    expect(prompt).toHaveBeenCalledExactlyOnceWith({ invalid: false });
+    expect(session[0]).toBe("s-1");
+    expect(changedKeys).toBe(false);
+    expect(calls.startLogin).toBe(1);
+  });
+
+  it.each([
+    ["closed", null, SecondFactorCancelledError],
+    ["expired", "000000", SecondFactorExpiredError],
+  ])(
+    "a %s prompt wins over the refused registration, with no try without the key",
+    { timeout: 30_000 },
+    async (_how, code, error) => {
+      const { calls, link } = await twoFactorAccount();
+
+      await expect(link(async () => code)).rejects.toThrow(error);
+
+      expect(calls.startLogin).toBe(1);
+      expect(secretsStore.hasServerSession).toBe(false);
+    },
+  );
+
+  it("asks once and turns the key on when the account was registered without it", {
+    timeout: 30_000,
+  }, async () => {
+    const { calls, link } = await twoFactorAccount({ registeredWithKey: false });
+    const prompt = vi.fn<SecondFactorPrompt>(async () => CODE);
+
+    await expect(link(prompt)).resolves.toMatchObject({ changedKeys: true });
+
+    expect(prompt).toHaveBeenCalledOnce();
+    expect(calls.startLogin).toBe(2);
+    expect(calls.finishPasswordChange).toBe(1);
+  });
+
+  it("changes nothing when the vault is locked while the prompt is open", {
+    timeout: 30_000,
+  }, async () => {
+    const { calls, link } = await twoFactorAccount({ registeredWithKey: false });
+
+    const linking = link(async () => {
+      secretsStore.lock();
+      return CODE;
+    });
+
+    await expect(linking).rejects.toThrow(PasswordChangeFailedError);
+    expect(calls.finishPasswordChange).toBe(0);
+    expect(calls.logout).toBe(1);
+    expect(secretsStore.hasServerSession).toBe(false);
   });
 });

@@ -276,6 +276,21 @@ describe("CreateVaultPage", () => {
     expect(finishLocalVault).toHaveBeenCalledTimes(1);
   });
 
+  it("a closed two-factor prompt has its own message, which says what the saved key opens", async () => {
+    linkAccount.mockImplementation(async () => {
+      mockLinkError = "second_factor";
+      return false;
+    });
+    renderPage();
+    await toEmailStep();
+    await userEvent.click(screen.getByRole("button", { name: /create account/i }));
+    await saveRecoveryKey();
+
+    expect(await screen.findByText(/two-factor code/i)).toBeInTheDocument();
+    expect(screen.queryByText(/couldn't reach the server/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/once one is created/i)).not.toBeInTheDocument();
+  });
+
   it("trying again and getting through releases the held redirect", async () => {
     linkAccount.mockImplementationOnce(async () => {
       mockLinkError = "unreachable";

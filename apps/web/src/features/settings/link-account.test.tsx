@@ -3,6 +3,8 @@ import {
   LINK_REPLACED_KIT_NOTE,
   LINK_REPLACED_RECOVERY_NOTE,
   linkAccountErrorMessage,
+  type SecondFactorPrompt,
+  SecondFactorPromptProvider,
   SessionContext,
   useLinkAccount,
 } from "@repo/client";
@@ -22,6 +24,10 @@ import {
   RegistrationFinishFailedError,
   RegistrationUnconfirmedError,
 } from "@repo/client/src/register";
+import {
+  SecondFactorCancelledError,
+  SecondFactorExpiredError,
+} from "@repo/client/src/second-factor";
 import {
   generateSecretKey,
   getPasswordKekParams,
@@ -58,10 +64,14 @@ const SIGNED_OUT =
 const linkServer = vi.fn(async () => undefined);
 const session = { linkServer } as unknown as ContextType<typeof SessionContext>;
 
-function renderLink() {
-  return renderHook(() => useLinkAccount(), {
+const appPrompt = vi.fn<SecondFactorPrompt>(async () => "123456");
+
+function renderLink(ownPrompt?: SecondFactorPrompt) {
+  return renderHook(() => useLinkAccount(ownPrompt), {
     wrapper: ({ children }: { children: ReactNode }) => (
-      <SessionContext.Provider value={session}>{children}</SessionContext.Provider>
+      <SessionContext.Provider value={session}>
+        <SecondFactorPromptProvider prompt={appPrompt}>{children}</SecondFactorPromptProvider>
+      </SessionContext.Provider>
     ),
   });
 }
@@ -340,6 +350,58 @@ describe("useLinkAccount", () => {
     expect(result.current.linkError).toBe("failed");
     expect(store.saveAccount).not.toHaveBeenCalled();
     expect(linkServer).not.toHaveBeenCalled();
+  });
+
+  it.each([new SecondFactorCancelledError(), new SecondFactorExpiredError()])(
+    "says the code step didn't finish (%o), not that the server couldn't be reached",
+    async (error) => {
+      registerLocalVault.mockRejectedValueOnce(error);
+      const { result } = renderLink();
+
+      await act(async () => {
+        expect(await result.current.linkAccount("alice@example.com", PASSWORD)).toBe(false);
+      });
+
+      expect(result.current.linkError).toBe("second_factor");
+      expect(store.saveAccount).not.toHaveBeenCalled();
+      expect(linkServer).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([undefined, vi.fn<SecondFactorPrompt>()])(
+    "asks for a code with its own prompt, else the app's",
+    async (ownPrompt) => {
+      const { result } = renderLink(ownPrompt);
+
+      await act(async () => {
+        await result.current.linkAccount("alice@example.com", PASSWORD);
+      });
+
+      expect(registerLocalVault.mock.calls[0]![7]).toBe(ownPrompt ?? appPrompt);
+    },
+  );
+
+  it("locked while the code prompt is open: attaches nothing and wipes the session key", async () => {
+    const sessionKey = new Uint8Array(32).fill(5);
+    const registered = registerLocalVault.getMockImplementation()!;
+    registerLocalVault.mockImplementationOnce(async (...args: unknown[]) => {
+      await (args[7] as SecondFactorPrompt)({ invalid: false });
+      return { ...(await registered()), session: ["s-1", sessionKey, new Uint8Array(32)] };
+    });
+    appPrompt.mockImplementationOnce(async () => {
+      secretsStore.lock();
+      return "123456";
+    });
+    const { result } = renderLink();
+
+    await act(async () => {
+      expect(await result.current.linkAccount("alice@example.com", PASSWORD)).toBe(false);
+    });
+
+    expect(store.saveAccount).not.toHaveBeenCalled();
+    expect(linkServer).not.toHaveBeenCalled();
+    expect(secretsStore.hasServerSession).toBe(false);
+    expect(sessionKey.every((b) => b === 0)).toBe(true);
   });
 
   it("refuses a profile that isn't local", async () => {

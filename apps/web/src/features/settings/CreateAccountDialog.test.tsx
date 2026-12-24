@@ -1,8 +1,14 @@
-import { LINK_REPLACED_RECOVERY_NOTE, type LinkKit } from "@repo/client";
+import {
+  LINK_REPLACED_RECOVERY_NOTE,
+  type LinkKit,
+  type SecondFactorPrompt,
+  useSecondFactorPrompt,
+} from "@repo/client";
 import { toast } from "@repo/ui";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fill, renderWithProviders, screen, waitFor } from "@/test/render";
+import { SecondFactorPromptRoot } from "@/features/auth";
+import { act, fill, renderWithProviders, screen, waitFor } from "@/test/render";
 import CreateAccountDialog from "./CreateAccountDialog";
 
 const linkAccount = vi.fn();
@@ -12,6 +18,7 @@ let mockPendingEmail: string | undefined;
 let mockLinkError: string | undefined;
 let mockNewKit = false;
 let mockNote: string | undefined;
+let mockLinking = false;
 
 vi.mock("@repo/client", async (importActual) => ({
   ...(await importActual<object>()),
@@ -20,7 +27,7 @@ vi.mock("@repo/client", async (importActual) => ({
     linkAccount,
     linkError: mockLinkError,
     clearLinkError: vi.fn(),
-    linking: false,
+    linking: mockLinking,
     kit: mockKit,
     onKitSaved,
     pendingLinkFor: (email: string) => email === mockPendingEmail,
@@ -49,6 +56,7 @@ describe("CreateAccountDialog (ADR 0008 D4, D6)", () => {
     mockLinkError = undefined;
     mockNewKit = false;
     mockNote = undefined;
+    mockLinking = false;
     vi.mocked(toast.success).mockClear();
     linkAccount.mockResolvedValue(true);
   });
@@ -148,5 +156,50 @@ describe("CreateAccountDialog (ADR 0008 D4, D6)", () => {
     expect(screen.getByText(/earlier recovery key opens only this vault/i)).toBeInTheDocument();
     expect(screen.queryByText(/still opens this vault/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/account's key too/i)).not.toBeInTheDocument();
+  });
+
+  describe("the two-factor code of a link in progress", () => {
+    /** The app's code dialog, asked over the open link dialog. */
+    async function askForCode() {
+      mockLinking = true;
+      let prompt!: SecondFactorPrompt;
+      function Capture() {
+        prompt = useSecondFactorPrompt();
+        return null;
+      }
+      const onOpenChange = vi.fn();
+      renderWithProviders(
+        <SecondFactorPromptRoot>
+          <Capture />
+          <CreateAccountDialog open onOpenChange={onOpenChange} />
+        </SecondFactorPromptRoot>,
+      );
+      let answer!: Promise<string | null>;
+      act(() => {
+        answer = prompt({ invalid: false });
+      });
+      return { answer, onOpenChange, field: await screen.findByLabelText("Authentication code") };
+    }
+
+    it("can be entered over the link dialog", async () => {
+      const { answer, onOpenChange, field } = await askForCode();
+
+      await userEvent.type(field, "123456");
+      await userEvent.click(screen.getByRole("button", { name: "Verify" }));
+
+      expect(await answer).toBe("123456");
+      expect(onOpenChange).not.toHaveBeenCalled();
+    });
+
+    it("closes on Escape alone, the link dialog stays", async () => {
+      const { answer, onOpenChange, field } = await askForCode();
+
+      await userEvent.type(field, "{Escape}");
+
+      expect(await answer).toBeNull();
+      await waitFor(() => expect(field).not.toBeInTheDocument());
+      expect(onOpenChange).not.toHaveBeenCalled();
+      expect(screen.getByLabelText("Email")).toBeInTheDocument();
+    });
   });
 });

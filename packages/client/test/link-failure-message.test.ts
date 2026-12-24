@@ -28,6 +28,18 @@ describe("linkFailureMessage (ADR 0008 D4, Linking)", () => {
     );
   });
 
+  it("after an unfinished code step, says so and which key opens what", () => {
+    for (const newKit of [false, true]) {
+      const message = linkFailureMessage("second_factor", newKit, true);
+      expect(message).toBe(linkAccountErrorMessage("second_factor", newKit));
+      expect(message).toMatch(/two-factor/);
+      expect(message).toMatch(/recovery key still opens this vault/);
+      expect(message).not.toMatch(/couldn't be reached/);
+    }
+    expect(linkFailureMessage("second_factor", false, false)).not.toMatch(/emergency kit/);
+    expect(linkFailureMessage("second_factor", true, true)).toMatch(/emergency kit/);
+  });
+
   it("after an unfinished link, says other recovery keys stop working, with or without a new kit", () => {
     for (const newKit of [false, true])
       expect(linkAccountErrorMessage("unfinished", newKit)).toMatch(

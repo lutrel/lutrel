@@ -11,6 +11,11 @@ export class SecondFactorExpiredError extends Error {
   override message = "SecondFactorExpiredError";
 }
 
+/** The login stopped at its code step (closed or ran out): the password was right, so there is an account. */
+export function isSecondFactorUnfinished(e: unknown): boolean {
+  return e instanceof SecondFactorCancelledError || e instanceof SecondFactorExpiredError;
+}
+
 /**
  * Asks the user for a second-factor code (TOTP or backup code) when the
  * account has two-factor on. `invalid`: the last code was wrong. Resolves the
