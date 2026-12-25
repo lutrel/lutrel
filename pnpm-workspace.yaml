@@ -228,6 +228,10 @@ overrides:
   "glob@>=9 <14.0.6": "^14.0.6"
   "minimatch@>=7 <11.0.8": "^11.0.8"
   css-what: "^8.1.0"
+  # domutils <=4.0.2 (GHSA-42h4-gpjh-8xhf, -67qx-9g9r-35qr and others), via css-select 5.
+  # Not a global domutils override: cheerio's css-select 5 needs helpers that domutils 4 dropped.
+  "react-native-svg>css-select": "^7.0.0"
+  "domutils@4": "^4.1.2"
 
 patchedDependencies:
   # Awaits the OPAQUE KSF, so the web client can run Argon2id in a worker (opaque-ksf.ts).
