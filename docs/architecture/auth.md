@@ -337,7 +337,8 @@ Settings → Security → Secret key (ADR 0008 D6; `useChangeSecretKey`, web `Se
 and `SecretKeySheet`; `linked` and `online` only): "On" when the profile stores a key. Turning it on, rotating it ("New
 secret key") and turning it off are each a password change with the same password (`changeAccountSecretKey`): the
 password is checked against the device's wrap first, then on and rotate draw a new secret key and a new recovery key and
-show the kit (`RecoveryKeyDialog`; none is drawn when the page was left during the check), and only once it is saved
+show the kit (`RecoveryKeyDialog`). Leaving the page during the check stops all three, turning it off included, and a
+kit left unsaved is dropped with its keys wiped: nothing is sent either way. Only once the kit is saved
 (rule 2) does the fresh login run, with the stored key, followed by `startPasswordChange` with the new key (or none)
 and `finishPasswordChange` with the new recovery wrap + verifier (`recoveryKeys`; off sends none and keeps the
 recovery key). The device's password wrap stays. As after a password change, every session is revoked, the quick unlocks

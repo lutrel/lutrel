@@ -106,7 +106,8 @@ type HeldKit = {
   recoveryKey: Uint8Array;
   /** The dialog's copy, wiped here too: a kit dropped unconfirmed never reaches the dialog's wipe. */
   shownRecoveryKey?: Uint8Array;
-  onSaved?: () => void;
+  /** Settles `saved`: the kit once the user saved it, `undefined` once it is dropped. */
+  settle?: (saved: HeldKit | undefined) => void;
 };
 
 /**
@@ -123,6 +124,7 @@ function useSecretKeyKit() {
     const kit = held.current;
     for (const key of [kit?.secretKey, kit?.recoveryKey, kit?.shownRecoveryKey]) if (key) wipe(key);
     held.current = undefined;
+    kit?.settle?.(undefined);
     setKit(null);
   }, []);
   useEffect(() => {
@@ -134,29 +136,30 @@ function useSecretKeyKit() {
     };
   }, [discard]);
 
+  const left = useCallback(() => !mounted.current, []);
+
   /**
-   * Resolves the kit's keys, not the caller's to wipe, once the user saved it; `undefined`, with
-   * no kit drawn, when the page was left: its cleanup already ran, so nothing would wipe them.
+   * Resolves the kit's keys, not the caller's to wipe, once the user saved it; `undefined` when it
+   * is dropped unsaved. Not to be called after `left`: nothing would wipe the keys.
    */
   function saved(email: string): Promise<HeldKit | undefined> {
-    if (!mounted.current) return Promise.resolve(undefined);
     discard();
     const next: HeldKit = { secretKey: generateSecretKey(), recoveryKey: genKey() };
     held.current = next;
     next.shownRecoveryKey = next.recoveryKey.slice();
     const shown = next.shownRecoveryKey;
     return new Promise((resolve) => {
-      next.onSaved = () => resolve(next);
+      next.settle = resolve;
       setKit({ recoveryKey: shown, secretKey: next.secretKey, email });
     });
   }
 
   const onKitSaved = useCallback(() => {
     setKit(null);
-    held.current?.onSaved?.();
+    held.current?.settle?.(held.current);
   }, []);
 
-  return { kit, onKitSaved, saved, discard };
+  return { kit, onKitSaved, saved, discard, left };
 }
 
 type Target = {
@@ -196,7 +199,7 @@ export function useChangeSecretKey(onSecondFactor?: SecondFactorPrompt) {
   const store = useStore();
   const trpc = useTRPCClient();
   const linkedChange = useLinkedChange(onSecondFactor);
-  const { kit, onKitSaved, saved, discard } = useSecretKeyKit();
+  const { kit, onKitSaved, saved, discard, left } = useSecretKeyKit();
   const linked = store.profile?.mode === "linked" ? store.profile : undefined;
   /** Whether the profile stores a key (Settings' "On"); undefined while it is read. */
   const enabled = useStoredSecretKey(linked?.email ?? "", revision);
@@ -217,7 +220,7 @@ export function useChangeSecretKey(onSecondFactor?: SecondFactorPrompt) {
     }
   }
 
-  /** The keys the change sets, the caller's to wipe; `undefined` when the page was left. */
+  /** The keys the change sets, the caller's to wipe; `undefined` when the kit was dropped unsaved. */
   async function nextKeys(
     action: SecretKeyAction,
     email: string,
@@ -238,7 +241,10 @@ export function useChangeSecretKey(onSecondFactor?: SecondFactorPrompt) {
     // Checked here first: a kit saved for a login that can't work would only confuse.
     if (!(await opensPasswordWrap(password, target.material))) return "wrong_password";
 
-    // Loaded after the kit: a kit left open by an unmount or lock never settles, nor its finally.
+    // Nobody is left to see the result: nothing is sent, turning it off included.
+    if (left()) return "failed";
+
+    // Loaded after the kit, so no copy is held while it is open.
     let currentKey: SecretKey | null = null;
     const next = await nextKeys(action, target.profile.email);
     if (!next) return "failed";

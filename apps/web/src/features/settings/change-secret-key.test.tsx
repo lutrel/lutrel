@@ -295,29 +295,39 @@ describe("useChangeSecretKey", () => {
     expect(result.current.kit).toBeNull();
   });
 
-  it("wipes the shown recovery key when the kit is dropped unsaved", async () => {
-    const { result, unmount } = renderChange();
-    await waitFor(() => expect(result.current.enabled).toBe(false));
-    store.loadSecretKey.mockClear();
-    act(() => {
-      void result.current.changeSecretKey("on", PASSWORD);
-    });
-    await waitFor(() => expect(result.current.kit).not.toBeNull());
-    const shown = result.current.kit!.recoveryKey;
+  it.each([false, true])(
+    "settles the change and wipes the kit's keys when it is left unsaved (strict mode: %s)",
+    async (strict) => {
+      const { result, unmount } = renderChange("online", false, strict);
+      await waitFor(() => expect(result.current.enabled).toBe(false));
+      store.loadSecretKey.mockClear();
+      let done: Promise<boolean> | undefined;
+      act(() => {
+        done = result.current.changeSecretKey("on", PASSWORD);
+      });
+      await waitFor(() => expect(result.current.kit).not.toBeNull());
+      const { secretKey, recoveryKey: shown } = result.current.kit!;
+      const drawn = vi.mocked(genKey).mock.results.at(-1)!.value as Uint8Array;
 
-    unmount();
+      unmount();
 
-    expect(shown.every((byte) => byte === 0)).toBe(true);
-    expect(changeAccountSecretKey).not.toHaveBeenCalled();
-    // A copy read before the kit would never be wiped: its change never settles.
-    expect(store.loadSecretKey).not.toHaveBeenCalled();
-  });
+      expect(await done).toBe(false);
+      for (const key of [secretKey, shown, drawn]) {
+        expect(key.every((byte) => byte === 0)).toBe(true);
+      }
+      expect(changeAccountSecretKey).not.toHaveBeenCalled();
+      expect(connect).not.toHaveBeenCalled();
+      // No key is read from the device for a kit nobody saved.
+      expect(store.loadSecretKey).not.toHaveBeenCalled();
+    },
+  );
 
-  it.each(["on", "rotate"] as const)(
-    "draws no kit for %s when the page is left during the password check",
+  it.each(["on", "rotate", "off"] as const)(
+    "stops %s when the page is left during the password check",
     async (action) => {
       const { result, unmount } = renderChange();
       await waitFor(() => expect(result.current.enabled).toBe(false));
+      store.loadSecretKey.mockClear();
       vi.mocked(generateSecretKey).mockClear();
       vi.mocked(genKey).mockClear();
       let done: Promise<boolean> | undefined;
@@ -332,8 +342,24 @@ describe("useChangeSecretKey", () => {
       expect(genKey).not.toHaveBeenCalled();
       expect(changeAccountSecretKey).not.toHaveBeenCalled();
       expect(connect).not.toHaveBeenCalled();
+      // No device is signed out, and nothing on this one changes.
+      expect(detachServer).not.toHaveBeenCalled();
+      expect(persistSession).not.toHaveBeenCalled();
+      expect(store.forgetQuickUnlock).not.toHaveBeenCalled();
+      expect(store.loadSecretKey).not.toHaveBeenCalled();
     },
   );
+
+  it("turns it off under strict mode's double effects", async () => {
+    recordChange({});
+    const { result } = renderChange("online", false, true);
+
+    await act(async () => {
+      expect(await result.current.changeSecretKey("off", PASSWORD)).toBe(true);
+    });
+
+    expect(connect).toHaveBeenCalledWith(PASSWORD, null);
+  });
 
   it("shows the kit and changes the key under strict mode's double effects", async () => {
     recordChange({});
