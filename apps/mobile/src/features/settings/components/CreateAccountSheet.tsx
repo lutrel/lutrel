@@ -26,9 +26,7 @@ import { RecoveryKeyDialog } from "@/features/auth/components/RecoveryKeyDialog"
 import { SecondFactorStep } from "@/features/auth/components/SecondFactorStep";
 import { SecretKeyOption } from "@/features/auth/components/SecretKeyOption";
 import { useHideSheetForKit } from "./use-hide-sheet-for-kit";
-
-/** The native sheet drops a show that comes before it has finished closing. */
-const SHEET_CLOSE_MS = 500;
+import { useShowSheetOnError } from "./use-show-sheet-on-error";
 
 const DEFAULTS: LinkAccountFormValues = { email: "", password: "", invite: "", secretKey: true };
 
@@ -128,7 +126,7 @@ export function CreateAccountSheet({ ref }: { ref: Ref<BottomSheetRef> }) {
   const { clearLinkError, linkError, linking, kit } = link;
   const forKit = useHideSheetForKit(sheetRef, kit);
 
-  const { handleSubmit, control, reset } = useForm<LinkAccountFormValues>({
+  const { handleSubmit, control, reset, getValues } = useForm<LinkAccountFormValues>({
     resolver: zodResolver(linkAccountFormSchema),
     defaultValues: DEFAULTS,
   });
@@ -136,7 +134,7 @@ export function CreateAccountSheet({ ref }: { ref: Ref<BottomSheetRef> }) {
   useImperativeHandle(ref, () => ({
     triggerShowHide: (show: boolean) => {
       if (show) clearLinkError();
-      else reset();
+      else reset(DEFAULTS);
       sheetRef.current?.triggerShowHide(show);
     },
   }));
@@ -146,12 +144,7 @@ export function CreateAccountSheet({ ref }: { ref: Ref<BottomSheetRef> }) {
     if (secondFactorRequest) sheetRef.current?.triggerShowHide(true);
   }, [secondFactorRequest]);
 
-  // Swiped away meanwhile: the failure says which kit holds, so show it. A lock unmounts this first.
-  useEffect(() => {
-    if (!linkError) return;
-    const timer = setTimeout(() => sheetRef.current?.triggerShowHide(true), SHEET_CLOSE_MS);
-    return () => clearTimeout(timer);
-  }, [linkError]);
+  useShowSheetOnError(sheetRef, linkError);
 
   const onKitSaved = () => {
     forKit.show();
@@ -160,7 +153,7 @@ export function CreateAccountSheet({ ref }: { ref: Ref<BottomSheetRef> }) {
 
   const onSubmit = async ({ email, password, invite, secretKey }: LinkAccountFormValues) => {
     if (!(await link.linkAccount(email, password, invite, secretKey ? "new" : undefined))) return;
-    reset();
+    reset(DEFAULTS);
     sheetRef.current?.triggerShowHide(false);
     const note = link.linkedNote();
     if (note) toast.success(note);
@@ -177,7 +170,8 @@ export function CreateAccountSheet({ ref }: { ref: Ref<BottomSheetRef> }) {
         onDismiss={() => {
           if (forKit.hidden.current) return;
           secondFactor.cancel();
-          reset();
+          // The email stays: a failure needs it to say which kit holds (`pendingLinkFor`).
+          reset({ ...DEFAULTS, email: getValues("email") }, { keepDefaultValues: true });
         }}
         className="gap-6 px-6 pt-7 pb-6"
         footer={

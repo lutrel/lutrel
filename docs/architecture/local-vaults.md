@@ -80,7 +80,9 @@ device, ADR 0007) and logs in; the account must hold the vault's public key and 
 which already holds every local version, so the upload resumes by itself. Repeating a half-done link is safe.
 If the account exists already with two-factor on, that login asks for the code (web: the `SecondFactorPromptRoot` dialog
 over the link step, mobile: in `CreateAccountSheet`). A closed or expired prompt links nothing and says so
-(`second_factor`), also when the repeated registration was refused; the next try asks again.
+(`second_factor`), also when the repeated registration was refused; the next try asks again. A lock closes the web
+dialog. A refused registration is only reported (`registration_failed`) once the login is refused too: a login or code
+check that doesn't get through says the account may exist (`registration_unconfirmed`).
 Web "Create a vault" with an account shows the new vault's recovery key **before** anything is written
 (`useCreateVault`, ADR 0008 rule 2): once it is confirmed saved the vault is stored and opened (`finishLocalVault`),
 then linked. So neither a crash nor a lost reply can leave a vault or account whose key was never seen. A vault that

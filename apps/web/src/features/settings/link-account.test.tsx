@@ -20,6 +20,7 @@ import {
   LinkAccountMismatchError,
   LinkLoginAgainError,
   LinkRejectedError,
+  LinkUnconfirmedError,
 } from "@repo/client/src/account/link-local-vault";
 import {
   RegistrationFinishFailedError,
@@ -210,6 +211,24 @@ describe("useLinkAccount", () => {
 
     await attempt();
     expect(result.current.linkError).toBe("registration_unconfirmed");
+  });
+
+  it("reads a refused registration with an unanswered login as unconfirmed, a later refusal as it is", async () => {
+    registerLocalVault
+      .mockRejectedValueOnce(new LinkUnconfirmedError())
+      .mockRejectedValueOnce(new RegistrationFinishFailedError());
+    const { result } = renderLink();
+    const attempt = () =>
+      act(async () => {
+        expect(await result.current.linkAccount("alice@example.com", PASSWORD)).toBe(false);
+      });
+
+    await attempt();
+    expect(result.current.linkError).toBe("registration_unconfirmed");
+
+    // Nothing of this attempt went unanswered at the registration: the refusal stands.
+    await attempt();
+    expect(result.current.linkError).toBe("registration_failed");
   });
 
   it("ends the session of another account behind the email, and never attaches it", async () => {

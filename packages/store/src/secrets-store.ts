@@ -123,6 +123,7 @@ class SecretsStore {
   // Bumped on every lock: work started before a lock (a background server
   // connect) compares it to tell that its unlock is gone.
   private epoch = 0;
+  private readonly lockListeners = new Set<() => void>();
 
   /**
    * Attach server auth (ADR 0001 D2): derive the request-signing key from a
@@ -382,6 +383,12 @@ class SecretsStore {
     this.clearOpaquePassword();
   }
 
+  /** Calls `listener` at every vault lock; returns the unsubscribe. */
+  onLock(listener: () => void): () => void {
+    this.lockListeners.add(listener);
+    return () => void this.lockListeners.delete(listener);
+  }
+
   /** Changes whenever the vault is locked; see `epoch`. */
   get lockEpoch(): number {
     return this.epoch;
@@ -394,6 +401,7 @@ class SecretsStore {
     this.accountKey = undefined;
     this.wipeVaultKeys();
     this.wipeUserKeyPair();
+    for (const listener of this.lockListeners) listener();
   }
 
   async signRequest(message: string) {

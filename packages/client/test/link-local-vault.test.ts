@@ -35,6 +35,7 @@ import {
   LinkRejectedError,
   type LinkTRPCClient,
   LinkUnavailableError,
+  LinkUnconfirmedError,
   type LocalVaultKeyring,
   localVaultKeyring,
   registerLocalVault,
@@ -73,6 +74,7 @@ async function fakeServer() {
     refuseFinish: false,
     changeReply: "ok" as "ok" | "lost" | "not_taken",
     twoFactor: false,
+    offline: undefined as "login" | "code" | undefined,
   };
   const challenges = new Map<string, unknown>();
   const changes = new Map<string, string>();
@@ -139,7 +141,7 @@ async function fakeServer() {
       },
       finishRegistration: {
         mutate: async (input: FinishInput) => {
-          if (state.refuseFinish) throw new Error("FORBIDDEN");
+          if (state.refuseFinish) throw trpcError("FORBIDDEN", 403, "FORBIDDEN");
           finished.push(input);
           if (!accounts.has(input.email))
             accounts.set(input.email, { ...input, userId: crypto.randomUUID() });
@@ -161,8 +163,10 @@ async function fakeServer() {
           startLoginRequest: string;
         }) => {
           calls.startLogin += 1;
+          if (state.offline === "login") throw new Error("network");
           const account = accounts.get(email);
-          if (!account) throw new Error("no such account (the real server fakes a KE2)");
+          // The real server fakes a KE2, which the client refuses like a wrong password.
+          if (!account) return { loginResponse: "AAAA", attemptId: crypto.randomUUID() };
           const ke1 = KE1.deserialize(cfg, b64ToBytes(startLoginRequest));
           const record = RegistrationRecord.deserialize(
             cfg,
@@ -214,6 +218,7 @@ async function fakeServer() {
       },
       verifySecondFactor: {
         mutate: async ({ challengeId, code }: { challengeId: string; code: string }) => {
+          if (state.offline === "code") throw new Error("network");
           if (code !== CODE) throw trpcError("UNAUTHORIZED", 401, SECOND_FACTOR_EXPIRED);
           return challenges.get(challengeId);
         },
@@ -724,6 +729,17 @@ describe("registerLocalVault to an account with two-factor on", () => {
 
       expect(calls.startLogin).toBe(1);
       expect(secretsStore.hasServerSession).toBe(false);
+    },
+  );
+
+  it.each(["login", "code"] as const)(
+    "can't tell whether the account exists when the %s check gets no answer",
+    { timeout: 30_000 },
+    async (offline) => {
+      const { state, link } = await twoFactorAccount();
+      state.offline = offline;
+
+      await expect(link(async () => CODE)).rejects.toThrow(LinkUnconfirmedError);
     },
   );
 

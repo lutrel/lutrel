@@ -22,6 +22,7 @@ import {
   RegistrationFinishFailedError,
   type RegistrationKeyring,
   RegistrationStartFailedError,
+  RegistrationUnconfirmedError,
   registerAccount,
 } from "../register";
 import { isSecondFactorUnfinished } from "../second-factor";
@@ -36,6 +37,14 @@ export type LinkTRPCClient = Pick<TRPCClient<AppRouter>, "register" | "login" | 
  */
 export class LinkUnavailableError extends Error {
   override message = "LinkUnavailableError";
+}
+
+/**
+ * The registration was refused, but the login to see whether the account exists already didn't go
+ * through: it may, and linking again finishes it.
+ */
+export class LinkUnconfirmedError extends Error {
+  override message = "LinkUnconfirmedError";
 }
 
 /** The login refused the password: the email belongs to another account. */
@@ -152,6 +161,14 @@ async function registerUnlessRefused(
       return e;
     throw e;
   }
+}
+
+/** Only a refused login says there is no account, and the registration failed for good. */
+function failureToReport(registerFailed: Error, loginError: unknown): Error {
+  if (loginError instanceof OpaqueLoginFailedError) return registerFailed;
+  // Unanswered stays as it is: the caller remembers it for later attempts.
+  if (registerFailed instanceof RegistrationUnconfirmedError) return registerFailed;
+  return new LinkUnconfirmedError();
 }
 
 /** A password login with its session held back. */
@@ -279,7 +296,7 @@ async function logInAgain(
  * `onSecondFactor` is asked for a code when the account exists already with two-factor on.
  *
  * Throws `RegistrationStartFailedError` / `RegistrationFinishFailedError`
- * (registration failed and there is no account to log in to),
+ * (registration failed and there is no account to log in to), `LinkUnconfirmedError`,
  * `LinkRejectedError`, `LinkAccountMismatchError`, `LoginThrottledError`,
  * `SecondFactorCancelledError`, `SecondFactorExpiredError`, a login error,
  * `PasswordChangeFailedError`, `PasswordChangeUnconfirmedError` or `LinkLoginAgainError`.
@@ -313,8 +330,7 @@ export async function registerLocalVault(
       first = await logInToRegistered(trpc, email, password, key, onSecondFactor);
     } catch (e) {
       if (e instanceof LoginThrottledError || isSecondFactorUnfinished(e)) throw e;
-      // No account to log in to: the registration's failure is the one to report.
-      if (registerFailed) throw registerFailed;
+      if (registerFailed) throw failureToReport(registerFailed, e);
       if (e instanceof OpaqueLoginFailedError) throw new LinkRejectedError();
       throw e;
     }

@@ -15,6 +15,7 @@ import {
   type LinkedAccount,
   LinkLoginAgainError,
   LinkRejectedError,
+  LinkUnconfirmedError,
   type LocalVaultKeyring,
   localVaultKeyring,
   registerLocalVault,
@@ -37,9 +38,9 @@ import { useTRPCClient } from "../util/trpc";
 /**
  * - `wrong_password`: the password doesn't open this vault
  * - `registration_failed`: the server refused the account (e.g. registration
- *   needs an invite) or couldn't be reached
- * - `registration_unconfirmed`: no answer about the account and no login to it:
- *   it may exist, linking again finishes it
+ *   needs an invite) and the login to it too
+ * - `registration_unconfirmed`: no answer about the account (e.g. the server couldn't be
+ *   reached) and no login to it: it may exist, linking again finishes it
  * - `rejected`: the email belongs to another account
  * - `throttled`: too many login attempts, retry later
  * - `second_factor`: the account exists with two-factor on, and the code prompt was closed (or ran
@@ -740,7 +741,8 @@ function linkFailure(e: unknown): LinkAccountError {
   const stopped = stoppedLogin(e);
   if (stopped) return stopped;
   // Before its parent class, which says the server refused.
-  if (e instanceof RegistrationUnconfirmedError) return "registration_unconfirmed";
+  if (e instanceof RegistrationUnconfirmedError || e instanceof LinkUnconfirmedError)
+    return "registration_unconfirmed";
   if (e instanceof RegistrationStartFailedError || e instanceof RegistrationFinishFailedError)
     return "registration_failed";
   if (e instanceof LinkRejectedError || e instanceof LinkAccountMismatchError) return "rejected";

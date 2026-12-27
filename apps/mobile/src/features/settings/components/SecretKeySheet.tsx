@@ -23,6 +23,7 @@ import { Text, View } from "react-native";
 import { RecoveryKeyDialog } from "@/features/auth/components/RecoveryKeyDialog";
 import { SecondFactorStep } from "@/features/auth/components/SecondFactorStep";
 import { useHideSheetForKit } from "./use-hide-sheet-for-kit";
+import { useShowSheetOnError } from "./use-show-sheet-on-error";
 
 /** One state for the section and the sheet, so "On" is read again after a change. */
 export function useSecretKeyChange() {
@@ -141,17 +142,15 @@ export function SecretKeySheet({
     if (secondFactorRequest) sheetRef.current?.triggerShowHide(true);
   }, [secondFactorRequest]);
 
+  useShowSheetOnError(sheetRef, change.error);
+
   const onKitSaved = () => {
     forKit.show();
     change.onKitSaved();
   };
 
   const onSubmit = handleSubmit(async ({ password }) => {
-    if (!(await change.changeSecretKey(action, password))) {
-      // Swiped away meanwhile: the failure says which kit holds, so show it.
-      sheetRef.current?.triggerShowHide(true);
-      return;
-    }
+    if (!(await change.changeSecretKey(action, password))) return;
     reset();
     sheetRef.current?.triggerShowHide(false);
     toast.success(SECRET_KEY_ACTION_COPY[action].done);

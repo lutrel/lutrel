@@ -1,4 +1,5 @@
 import { SecondFactorPromptProvider, useSecondFactorRequest } from "@repo/client";
+import { secretsStore } from "@repo/store";
 import {
   Dialog,
   DialogContent,
@@ -6,7 +7,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@repo/ui/components/Dialog";
-import { type ReactNode, Suspense } from "react";
+import { type ReactNode, Suspense, useEffect } from "react";
 import { lazyPreload } from "@/lib/lazy-preload";
 
 const SecondFactorForm = lazyPreload(() => import("./SecondFactorForm"));
@@ -18,6 +19,9 @@ const SecondFactorForm = lazyPreload(() => import("./SecondFactorForm"));
  */
 export function SecondFactorPromptRoot({ children }: { children: ReactNode }) {
   const { request, prompt, submit, cancel } = useSecondFactorRequest();
+
+  // Not every lock reloads the page (signed out elsewhere), and none may leave a prompt open.
+  useEffect(() => secretsStore.onLock(cancel), [cancel]);
 
   return (
     <SecondFactorPromptProvider prompt={prompt}>

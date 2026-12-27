@@ -1,4 +1,6 @@
 import { useSecondFactorPrompt } from "@repo/client/src/providers/SecondFactorPromptProvider";
+import { secretsStore } from "@repo/store";
+import { act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it } from "vitest";
@@ -58,6 +60,17 @@ describe("SecondFactorPromptRoot", () => {
     await userEvent.type(screen.getByLabelText("Authentication code"), "654321");
     await userEvent.click(screen.getByRole("button", { name: "Verify" }));
     expect(await screen.findByRole("status")).toHaveTextContent("654321");
+  });
+
+  it("a lock closes the dialog and cancels", async () => {
+    renderRoot();
+    await userEvent.click(screen.getByRole("button", { name: "Ask" }));
+    await screen.findByLabelText("Authentication code");
+
+    act(() => secretsStore.lockVault());
+
+    expect(await screen.findByRole("status")).toHaveTextContent("null");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   it("closing the dialog cancels (null)", async () => {
