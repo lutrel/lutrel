@@ -6,5 +6,6 @@ export default [
   "packages/db",
   "apps/server",
   "apps/web",
+  "apps/mobile",
   "apps/extension",
 ];

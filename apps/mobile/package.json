@@ -13,7 +13,9 @@
     "prebuild:dev": "APP_VARIANT=development expo prebuild --clean",
     "ios:dev": "APP_VARIANT=development expo run:ios",
     "android:dev": "APP_VARIANT=development expo run:android",
-    "web": "expo start --web"
+    "web": "expo start --web",
+    "test": "vitest run",
+    "test:watch": "vitest"
   },
   "dependencies": {
     "@bacons/apple-targets": "5.0.0",
@@ -66,9 +68,13 @@
   },
   "devDependencies": {
     "@repo/typescript-config": "workspace:*",
+    "@testing-library/react": "^16.3.2",
     "@types/react": "catalog:",
+    "@vitejs/plugin-react": "catalog:",
+    "jsdom": "^29.1.1",
     "oxlint": "catalog:",
-    "typescript": "catalog:"
+    "typescript": "catalog:",
+    "vitest": "catalog:"
   },
   "private": true
 }

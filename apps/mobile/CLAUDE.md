@@ -45,6 +45,12 @@ compile in the Metro transform via `withUniwindConfig` (`apps/mobile/metro.confi
   `className` prop augmentations come from `uniwind/types` (referenced in the
   `*-env.d.ts` files).
 
+## Tests
+
+`pnpm --filter mobile test`: Vitest in jsdom, no React Native renderer. A test mocks `react-native`,
+`@repo/ui-native` and the other native modules with DOM stand-ins, so it covers form and state logic, never layout or
+native behaviour.
+
 ## Scroll title and sticky labels
 
 Scroll title (`hooks/use-scroll-title.tsx`): the screen renders its big title in the content; once that has scrolled

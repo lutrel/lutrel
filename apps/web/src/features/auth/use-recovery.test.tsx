@@ -253,6 +253,23 @@ describe("useRecovery — a finish without an answer", () => {
     expect(result.current.recoveryError).toBe("unconfirmed");
   });
 
+  it("knows the account again when the retry spells its email differently", async () => {
+    recoverAccount
+      .mockRejectedValueOnce(new RecoveryUnconfirmedError())
+      .mockRejectedValueOnce(new RecoveryFailedError());
+    const { result } = renderHook(() => useRecovery());
+    const attempt = (email: string) =>
+      act(async () => {
+        await result.current.recover(email, "recovery-key", "new password", NEW_KEY);
+      });
+
+    await attempt(ALICE.email);
+    await attempt("Alice@Example.com");
+
+    expect(result.current.recoveryError).toBe("unconfirmed");
+    expect(result.current.recoveryErrorMessage).not.toMatch(/old one still holds/i);
+  });
+
   it("keeps the saved keys held for that account, a later throttle too", async () => {
     recoverAccount
       .mockRejectedValueOnce(new RecoveryUnconfirmedError())

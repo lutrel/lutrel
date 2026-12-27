@@ -280,6 +280,27 @@ describe("useLinkAccount", () => {
     expect(result.current.linkedNote()).toBe(note);
   });
 
+  it("still notes the replaced wrap on the retry after the profile couldn't be saved", async () => {
+    const registered = registerLocalVault.getMockImplementation()!;
+    // The retry finds the wraps equal, so it replaces nothing.
+    registerLocalVault.mockImplementationOnce(async () => ({
+      ...(await registered()),
+      replacedRecovery: true,
+    }));
+    store.saveAccount.mockRejectedValueOnce(new Error("disk full"));
+    const { result } = renderLink();
+    const attempt = () =>
+      act(async () => {
+        await result.current.linkAccount("alice@example.com", PASSWORD);
+      });
+
+    await attempt();
+    expect(result.current.linkError).toBe("failed");
+
+    await attempt();
+    expect(result.current.linkedNote()).toBe(LINK_REPLACED_RECOVERY_NOTE);
+  });
+
   it("says other devices were signed out when the link replaced the recovery wrap", () => {
     expect(LINK_REPLACED_RECOVERY_NOTE).toContain(SIGNED_OUT);
     expect(LINK_ACCOUNT_ERROR_MESSAGES.unfinished).toContain(

@@ -36,9 +36,9 @@ pnpm --filter desktop dev      # Tauri desktop app (macOS, needs Rust + tauri-cl
 
 ### Testing
 
-Tests use **Vitest** (`pnpm --filter <name> test`, or `test:watch`). Configured in `server`, `web`, `extension`, and
-packages `crypto`, `schema`, `db`, `store`, `ui`, `ui-shared`. Test files live in `test/` dirs or alongside source as
-`*.test.ts`.
+Tests use **Vitest** (`pnpm --filter <name> test`, or `test:watch`). Configured in `server`, `web`, `extension`,
+`mobile` and packages `crypto`, `schema`, `db`, `store`, `ui`, `ui-shared`. Test files live in `test/` dirs or alongside
+source as `*.test.ts`.
 Web E2E (Playwright): `pnpm --filter web e2e`, see `apps/web/CLAUDE.md`. Extension E2E (Chromium only):
 `pnpm --filter extension e2e`, see `apps/extension/CLAUDE.md`.
 CI runs the macOS `desktop` job and both E2E suites only for a `v*` tag or a manual `workflow_dispatch`, not on

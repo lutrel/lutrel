@@ -37,7 +37,8 @@ recovery of its own):
 | Mobile | shared hooks; UI by hand | shared hooks; `native-secret-keys`; UI and camera by hand | shared hooks; UI by hand | shared hooks; UI by hand | shared hooks; UI by hand |
 | Extension | — | `Popup`, `host-api`, `sign-in` | `Popup`, `host-api` | — | — |
 
-`apps/mobile` has no test runner, so its screens are checked by hand on a device.
+`apps/mobile` tests run in jsdom with the native modules mocked (no React Native renderer), so they cover form and
+state logic only; its screens are checked by hand on a device.
 
 ## Argon2id in tests
 
@@ -416,7 +417,7 @@ After implementation:
 
 ## Out of scope (deferred)
 
-- Mobile (Expo) test suite — revisit when mobile reaches feature parity.
+- A mobile screen suite on a React Native renderer — revisit when mobile reaches feature parity.
 - Load/performance testing (k6) — separate plan when first prod tenants land.
 - Penetration test by external party — recommend after Layer 1–4 land.
 

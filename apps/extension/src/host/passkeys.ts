@@ -345,7 +345,7 @@ export function passkeyAccount(record: SigningPasskey): PasskeyAccount {
 function derInteger(bytes: Uint8Array): number[] {
   let start = 0;
   while (start < bytes.length - 1 && bytes[start] === 0) start += 1;
-  const value = [...bytes.slice(start)];
+  const value = Array.from(bytes.subarray(start));
   if ((value[0] ?? 0) & 0x80) value.unshift(0);
   return [0x02, value.length, ...value];
 }

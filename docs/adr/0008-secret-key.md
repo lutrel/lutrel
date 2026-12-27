@@ -232,13 +232,14 @@ login. That is the only cost, in every flow.
   that link's registration had committed, its account keeps the email and the old password, and the next link is
   refused as "email taken". The way out is recovering that account with the dropped kit (D7), choosing the local
   vault's password as the new one and "No secret key": the next link, with a key or without, logs in to that account
-  (with a key, turning it on as above). That link puts the local vault's recovery wrap on the account (above), so the
+  (with a key, turning it on as above). The same way out holds when the local password changed after the registration
+  committed. After a local recovery, that link puts the local vault's recovery wrap on the account (above), so the
   local recovery's key holds and the one issued by the server recovery stops working. The same goes for a key rotated
-  from another device. A link that replaced the account's wrap without making a new kit says so; since a retry after a
-  lost reply finds the wraps equal, the "didn't finish" message says it as well. The same way out holds when the
-  local password changed after the registration committed. The key can be turned on in the settings once linked, and
-  turned off there too. Linking without a key writes no pending link: no new recovery key, no kit, as today.
-  `CreateAccountDialog` and `CreateAccountSheet` gain the kit step.
+  from another device. A link that replaced the account's wrap without making a new kit says so, also on a retry from
+  the same form after the profile couldn't be saved; since a retry after a lost reply finds the wraps equal, the
+  "didn't finish" message says it as well. The key can be turned on in the settings once linked, and turned off there
+  too. Linking without a key writes no pending link: no new recovery key, no kit, as today. `CreateAccountDialog` and
+  `CreateAccountSheet` gain the kit step.
 
 ### D5 — Adding a device: setup code and manual entry
 
