@@ -2,6 +2,7 @@ import { useStore } from "@repo/client";
 import { BrandMark } from "@repo/ui/components/BrandMark";
 import { buttonVariants } from "@repo/ui/components/Button";
 import { cn } from "@repo/ui/lib/utils";
+import { SECURITY_CLAIM, TAGLINE } from "@repo/ui-shared";
 import { Link, Redirect, useSearchParams } from "wouter";
 import { authPaths } from "@/app/route-paths";
 import { PageMeta } from "@/components/PageMeta";
@@ -29,16 +30,14 @@ export default function WelcomePage() {
     <>
       <PageMeta
         title="Welcome"
-        description="Start a Lutrel vault on this device, or log in to your account. Zero-knowledge, end-to-end encrypted."
+        description={`Start a Lutrel vault on this device, or log in to your account. ${SECURITY_CLAIM}`}
         canonicalPath={authPaths.welcome}
       />
       <div className="flex w-full max-w-sm flex-col items-center gap-[clamp(1rem,4dvh,2rem)] self-center text-center max-sm:my-auto">
         <div className="flex flex-col items-center gap-[clamp(0.5rem,2dvh,1rem)]">
           <BrandMark className="size-[clamp(4rem,14dvh,7rem)]" />
           <h1 className="font-bold font-display text-4xl tracking-[-0.02em]">Lutrel</h1>
-          <p className="text-balance text-muted-foreground">
-            Local-first, zero-knowledge password manager made for everyone.
-          </p>
+          <p className="text-balance text-muted-foreground">{TAGLINE}.</p>
         </div>
         <nav aria-label="Get started" className="flex w-full flex-col gap-3">
           <Link href={createHref} className={choice("default")}>

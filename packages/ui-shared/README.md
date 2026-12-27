@@ -1,6 +1,6 @@
 # @repo/ui-shared
 
-Cross-platform design tokens for [Lutrel](../../README.md). Source of truth for the visual language across web and mobile.
+Cross-platform design tokens and product copy for [Lutrel](../../README.md). Source of truth for the visual language across web and mobile.
 
 ## What's in here
 
@@ -10,6 +10,7 @@ Cross-platform design tokens for [Lutrel](../../README.md). Source of truth for 
 - **`src/tokens/colors.ts`** — only the colors JS reads directly: `LEVEL_COLOR`, `FIELD_COLORS` (spectrum text, welcome chips).
 - **`src/tokens/avatar.ts`** — avatar tiles: `AVATAR_TILE` (edge + radius in px per size), `AVATAR_FALLBACK` (OKLCH lightness / chroma of the hue-tinted fallback per theme). Native reads them directly; web keeps Tailwind classes and `--avatar-fallback-*` vars, checked by `test/avatar.test.ts` and web's `avatar-tile.test.tsx`.
 - **`src/tokens/native-fonts.ts`** — `FONT`: the font families mobile embeds, for raw native styles. `test/native-fonts.test.ts` checks them against mobile's `global.css`, `app.json` and font files.
+- **`src/copy.ts`** — the product copy: name, tagline, description, security claim. Web, mobile and the extension manifest import it (Node scripts through `@repo/ui-shared/copy`). `scripts/product-copy.test.mjs` checks the files that can't: web's and the landing page's `index.html`, `manifest.webmanifest`, `og-image.html`.
 - **`src/hooks/use-website-avatar.ts`** — favicon lookup + fallback hue.
 
 `test/field-styles.test.ts` checks that web's and native's text-field class strings share the same surface.

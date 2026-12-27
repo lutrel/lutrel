@@ -39,6 +39,7 @@
     "@repo/schema": "workspace:*",
     "@repo/store": "workspace:*",
     "@repo/ui": "workspace:*",
+    "@repo/ui-shared": "workspace:*",
     "@repo/util": "workspace:*",
     "lucide-react": "catalog:",
     "react": "catalog:",

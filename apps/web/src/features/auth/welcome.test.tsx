@@ -1,4 +1,5 @@
 import type { LocalProfile } from "@repo/store";
+import { TAGLINE } from "@repo/ui-shared";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
@@ -45,6 +46,11 @@ describe("WelcomePage", () => {
       authPaths.restore,
       authPaths.demo,
     ]);
+  });
+
+  it("introduces Lutrel with the shared tagline", () => {
+    renderWelcome();
+    expect(screen.getByText(`${TAGLINE}.`)).toBeInTheDocument();
   });
 
   it("an invite goes along to the create flow", () => {

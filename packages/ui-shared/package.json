@@ -9,6 +9,7 @@
   "exports": {
     ".": "./index.ts",
     "./brand-glyph": "./src/tokens/brand-glyph.ts",
+    "./copy": "./src/copy.ts",
     "./theme.css": "./src/tokens/theme.css",
     "./presets.css": "./src/tokens/presets.css"
   },

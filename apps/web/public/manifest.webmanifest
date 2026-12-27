@@ -1,7 +1,7 @@
 {
   "name": "Lutrel",
   "short_name": "Lutrel",
-  "description": "Zero-knowledge, end-to-end encrypted password manager.",
+  "description": "Lutrel encrypts your passwords on your device, so they stay yours. The server holds your data but can't read it.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

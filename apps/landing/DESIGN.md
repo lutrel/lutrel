@@ -1,6 +1,6 @@
 ---
 name: Lutrel
-description: Passwords that stay yours. A sunset sky above the waves, then a dive into night water.
+description: An open-source password manager that works offline. A sunset sky above the waves, then a dive into night.
 colors:
   peach: "#fdba74"
   rose: "#f9a3a0"

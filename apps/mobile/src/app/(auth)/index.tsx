@@ -8,7 +8,7 @@ import {
   SpectrumText,
   toast,
 } from "@repo/ui-native";
-import { FIELD_COLORS } from "@repo/ui-shared";
+import { FIELD_COLORS, PRODUCT_SUMMARY, TAGLINE_LINES } from "@repo/ui-shared";
 import { logError } from "@repo/util";
 import { ShieldCheck } from "lucide-react-native";
 import { useRef, useState } from "react";
@@ -26,7 +26,7 @@ const HERO_SIZE = 40;
 const HERO_LEADING = 38;
 const HERO_TRACKING = -1.4;
 
-const CHIPS = ["Zero-knowledge", "OPAQUE login", "End-to-end encrypted"];
+const CHIPS = ["Works offline", "OPAQUE login", "End-to-end encrypted"];
 const CHIP_DOTS = [FIELD_COLORS.pink, FIELD_COLORS.amber, FIELD_COLORS.cyan];
 
 function HeroLine({ children }: { children: string }) {
@@ -89,20 +89,17 @@ export default function LoginScreen() {
           showsVerticalScrollIndicator={false}
         >
           <View accessibilityRole="header">
-            <HeroLine>An open-source</HeroLine>
+            <HeroLine>{TAGLINE_LINES[0]}</HeroLine>
             <SpectrumText
               fontSize={HERO_SIZE}
               lineHeight={HERO_LEADING}
               letterSpacing={HERO_TRACKING}
             >
-              password manager
+              {TAGLINE_LINES[1]}
             </SpectrumText>
-            <HeroLine>that works offline.</HeroLine>
+            <HeroLine>{`${TAGLINE_LINES[2]}.`}</HeroLine>
           </View>
-          <Text className="text-[16px] text-muted-foreground leading-6">
-            Lutrel encrypts your vault on this device before anything leaves it. The server never
-            learns your password — not even once.
-          </Text>
+          <Text className="text-[16px] text-muted-foreground leading-6">{PRODUCT_SUMMARY}</Text>
           <View className="flex-row flex-wrap gap-2">
             {CHIPS.map((chip, i) => (
               <View

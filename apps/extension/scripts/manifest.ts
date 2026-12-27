@@ -1,3 +1,4 @@
+import { PRODUCT_NAME, TAGLINE } from "@repo/ui-shared/copy";
 import { ENTRY } from "../src/shared/entry.ts";
 import { RELEASE_ORIGINS } from "../src/shared/web-verify.ts";
 
@@ -50,9 +51,9 @@ export function createManifest(
   const origins = new Set([new URL(serverUrl).origin, web, ...(web ? RELEASE_ORIGINS : [])]);
   const common = {
     manifest_version: 3,
-    name: "Lutrel",
+    name: PRODUCT_NAME,
     version,
-    description: "Zero-knowledge password manager",
+    description: TAGLINE,
     icons: ICONS,
     action: { default_popup: ENTRY.popup, default_icon: ICONS },
     content_scripts: [

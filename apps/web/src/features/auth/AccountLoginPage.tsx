@@ -8,6 +8,7 @@ import {
   useUnlock,
 } from "@repo/client";
 import { Card, CardContent } from "@repo/ui/components/Card";
+import { SECURITY_CLAIM } from "@repo/ui-shared";
 import { useCallback, useState } from "react";
 import { useLocation } from "wouter";
 import { authPaths } from "@/app/route-paths";
@@ -78,7 +79,7 @@ export default function AccountLoginPage() {
     <>
       <PageMeta
         title="Log in"
-        description="Log in to your Lutrel account. Zero-knowledge OPAQUE login — your password never leaves this device."
+        description={`Log in to your Lutrel account. ${SECURITY_CLAIM}`}
         canonicalPath={authPaths.accountLogin}
       />
       <div className="flex w-full flex-col gap-4 sm:col-span-full sm:mx-auto sm:max-w-sm">

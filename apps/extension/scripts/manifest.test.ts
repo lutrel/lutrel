@@ -1,8 +1,9 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
+import { PRODUCT_NAME, TAGLINE } from "@repo/ui-shared/copy";
 import { describe, expect, it } from "vitest";
 import { RELEASE_ORIGINS } from "../src/shared/web-verify.ts";
-import { createManifest, ENTRY } from "./manifest.ts";
+import { BROWSERS, createManifest, ENTRY } from "./manifest.ts";
 
 const SERVER = "https://pass.example.com/trpc";
 
@@ -36,6 +37,14 @@ describe("createManifest", () => {
       browser_specific_settings: { gecko: { id: expect.any(String) } },
     });
     expect(manifest.background).not.toHaveProperty("service_worker");
+  });
+
+  it("names and describes the extension with the shared product copy", () => {
+    for (const browser of BROWSERS) {
+      const { name, description } = createManifest(browser, "1.2.3", SERVER);
+      expect(name).toBe(PRODUCT_NAME);
+      expect(description).toBe(TAGLINE);
+    }
   });
 
   it("ships a file for every icon it declares", () => {
