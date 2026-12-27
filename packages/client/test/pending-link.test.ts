@@ -1,7 +1,7 @@
 import { generateSecretKey, genKey, openPendingRecovery, sealPendingRecovery } from "@repo/crypto";
 import { toBase64 } from "@repo/util";
 import { describe, expect, it } from "vitest";
-import { openLinkKeys, sealLinkKeys } from "../src/account/pending-link";
+import { openLinkKeys, openOwnKit, sealLinkKeys, sealOwnKit } from "../src/account/pending-link";
 
 const email = "alice@example.com";
 const recovery = {
@@ -29,5 +29,25 @@ describe("pending link seal (ADR 0008 D4, Linking)", () => {
 
     expect(() => openPendingRecovery(accountKey, link)).toThrow();
     expect(() => openLinkKeys(accountKey, reset)).toThrow();
+  });
+});
+describe("vault kit seal (ADR 0008 D4, Linking)", () => {
+  const kit = { email, hasSecretKey: false };
+
+  it("opens to what it sealed, with the account key only", () => {
+    const accountKey = genKey();
+    const sealed = sealOwnKit(accountKey, kit);
+
+    expect(JSON.stringify(sealed)).not.toContain(email);
+    expect(openOwnKit(accountKey, sealed)).toEqual(kit);
+    expect(() => openOwnKit(genKey(), sealed)).toThrow();
+  });
+
+  it("never opens as a pending link, nor one as it", () => {
+    const accountKey = genKey();
+    const link = sealLinkKeys(accountKey, { email, secretKey: generateSecretKey(), recovery });
+
+    expect(() => openOwnKit(accountKey, link)).toThrow();
+    expect(() => openLinkKeys(accountKey, sealOwnKit(accountKey, kit))).toThrow();
   });
 });

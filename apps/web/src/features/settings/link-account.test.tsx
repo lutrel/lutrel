@@ -3,9 +3,11 @@ import {
   LINK_REPLACED_KIT_NOTE,
   LINK_REPLACED_RECOVERY_NOTE,
   linkAccountErrorMessage,
+  type NewRecoveryKey,
   type SecondFactorPrompt,
   SecondFactorPromptProvider,
   SessionContext,
+  useCreateVault,
   useLinkAccount,
 } from "@repo/client";
 import {
@@ -64,18 +66,30 @@ const PASSWORD = "hunter2hunter2";
 const SIGNED_OUT =
   "Any other device signed in to the account was signed out and has to sign in again.";
 const linkServer = vi.fn(async () => undefined);
-const session = { linkServer } as unknown as ContextType<typeof SessionContext>;
+const session = {
+  linkServer,
+  unlockWithAccountKey: (
+    _mode: string,
+    accountKey: Uint8Array,
+    vaults: NewLocalVault["vaults"],
+  ) => {
+    secretsStore.unlockWithAccountKey(accountKey);
+    secretsStore.loadVaultKeys(vaults);
+  },
+} as unknown as ContextType<typeof SessionContext>;
 
 const appPrompt = vi.fn<SecondFactorPrompt>(async () => "123456");
 
+function Providers({ children }: { children: ReactNode }) {
+  return (
+    <SessionContext.Provider value={session}>
+      <SecondFactorPromptProvider prompt={appPrompt}>{children}</SecondFactorPromptProvider>
+    </SessionContext.Provider>
+  );
+}
+
 function renderLink(ownPrompt?: SecondFactorPrompt) {
-  return renderHook(() => useLinkAccount(ownPrompt), {
-    wrapper: ({ children }: { children: ReactNode }) => (
-      <SessionContext.Provider value={session}>
-        <SecondFactorPromptProvider prompt={appPrompt}>{children}</SecondFactorPromptProvider>
-      </SessionContext.Provider>
-    ),
-  });
+  return renderHook(() => useLinkAccount(ownPrompt), { wrapper: Providers });
 }
 
 const previous = getPasswordKekParams();
@@ -788,6 +802,104 @@ describe("useLinkAccount with a secret key (ADR 0008 D4, Linking)", () => {
       unusedEmail: "bob@example.com",
       usedSecretKey: true,
     });
+  });
+
+  /** "Create a vault" with an account for alice@example.com, without a secret key; the link fails. */
+  async function failCreateVault() {
+    store.profile = null;
+    store.profiles = [];
+    store.vault.getVaultKit.mockResolvedValue(null);
+    store.createLocalVault.mockImplementation(async (...args: unknown[]) => {
+      const [material, recovery, vaults, profile, , , vaultKit] = args as Parameters<
+        typeof store.createLocalVault
+      >;
+      store.profiles = [profileEntry(profile)];
+      store.profile = profile;
+      store.accountKeyMaterial = material;
+      store.vault.getVaults.mockResolvedValue([...vaults]);
+      store.vault.getRecoveryKeyMaterial.mockResolvedValue(recovery);
+      store.vault.getVaultKit.mockResolvedValue(vaultKit ?? null);
+    });
+    secretsStore.lock();
+    const create = renderHook(() => useCreateVault(), { wrapper: Providers });
+    registerLocalVault.mockRejectedValueOnce(new LinkRejectedError());
+    await act(async () => {
+      const shown = await create.result.current.createAccount(PASSWORD, "", "Alice@Example.com");
+      expect(await create.result.current.recoveryKeySaved(shown as NewRecoveryKey)).toBe(false);
+    });
+    return create;
+  }
+
+  const STILL_NAMES_ALICE =
+    "Account created. The emergency kit you saved still names alice@example.com. Its recovery key opens this account too: write bob@example.com on it.";
+
+  it('another email from Settings after a failed "Create a vault": says the vault\'s kit names the old one', async () => {
+    const create = await failCreateVault();
+    create.unmount();
+
+    const { result } = renderLink();
+    await act(async () => {
+      expect(await result.current.linkAccount("bob@example.com", PASSWORD)).toBe(true);
+    });
+    expect(result.current.linkedNote()).toBe(STILL_NAMES_ALICE);
+  });
+
+  it('the vault kit\'s email from Settings after a failed "Create a vault": nothing to say', async () => {
+    const create = await failCreateVault();
+    create.unmount();
+
+    const { result } = renderLink();
+    await act(async () => {
+      expect(await result.current.linkAccount("alice@example.com", PASSWORD)).toBe(true);
+    });
+    expect(result.current.linkedNote()).toBeUndefined();
+  });
+
+  /** Both kits name alice@example.com: the retry drew a second one, with a secret key. */
+  async function failRetryWithKit(create: Awaited<ReturnType<typeof failCreateVault>>) {
+    registerLocalVault.mockRejectedValueOnce(new LinkRejectedError());
+    let done!: Promise<unknown>;
+    act(() => {
+      done = create.result.current.createAccount(
+        PASSWORD,
+        "",
+        "alice@example.com",
+        undefined,
+        true,
+      );
+    });
+    await waitFor(() => expect(create.result.current.linkKit).not.toBeNull());
+    await act(async () => {
+      create.result.current.onLinkKitSaved();
+      await done;
+    });
+  }
+
+  const FIRST_OF_TWO =
+    "Account created. The first emergency kit you saved still names alice@example.com. Its recovery key opens this account too: write bob@example.com on it. The second emergency kit you saved for alice@example.com isn't for this account.";
+
+  it("two kits naming the first email, then another email without a key: says which holds", async () => {
+    const create = await failCreateVault();
+    await failRetryWithKit(create);
+
+    await act(async () => {
+      expect(await create.result.current.createAccount(PASSWORD, "", "bob@example.com")).toBe(
+        "linked",
+      );
+    });
+    expect(create.result.current.linkedNote()).toBe(FIRST_OF_TWO);
+  });
+
+  it("two kits naming the first email, then another email from Settings: says which holds", async () => {
+    const create = await failCreateVault();
+    await failRetryWithKit(create);
+    create.unmount();
+
+    const { result } = renderLink();
+    await act(async () => {
+      expect(await result.current.linkAccount("bob@example.com", PASSWORD)).toBe(true);
+    });
+    expect(result.current.linkedNote()).toBe(FIRST_OF_TWO);
   });
 
   it("a saved kit whose pending link wasn't written is reused for its email only", async () => {

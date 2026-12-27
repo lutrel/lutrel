@@ -32,7 +32,7 @@ export function useDemoVault() {
   /** Resolves why the demo didn't start; nothing when it did (`seed_failed` leaves it open). */
   async function startDemo(): Promise<DemoVaultError | undefined> {
     const previous = store.profiles.filter((p) => p.demo);
-    const recoveryKey = await createLocalVault(DEMO_PASSWORD, DEMO_VAULT_NAME, true);
+    const recoveryKey = await createLocalVault(DEMO_PASSWORD, DEMO_VAULT_NAME, { demo: true });
     if (!recoveryKey) return "failed";
     // Nobody needs to recover a vault whose password is public.
     wipe(recoveryKey);

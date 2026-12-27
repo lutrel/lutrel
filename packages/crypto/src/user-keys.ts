@@ -6,6 +6,7 @@ import type {
   RecoveryWrapSchema,
   SealedPendingLink,
   SealedPendingRecovery,
+  SealedVaultKit,
   ServerKeyWrap,
   VaultKeyLink,
   VaultKeyWrap,
@@ -37,6 +38,7 @@ import { encryptVaultMeta } from "./vault-data";
 const ACCOUNT_KEY_AAD = fromString("lutrel/account-key/v1");
 const PENDING_RECOVERY_AAD = fromString("lutrel/pending-recovery/v1");
 const PENDING_LINK_AAD = fromString("lutrel/pending-link/v1");
+const VAULT_KIT_AAD = fromString("lutrel/vault-kit/v1");
 
 function vaultKeyAad(vaultId: string, keyVersion: number): Uint8Array {
   return fromString(`lutrel/vault-key/v1/${vaultId}/${keyVersion}`);
@@ -301,4 +303,14 @@ export function sealPendingLink(accountKey: Uint8Array, plaintext: Uint8Array): 
 /** Throws when the account key doesn't open it, or it is a pending recovery's seal. */
 export function openPendingLink(accountKey: Uint8Array, sealed: SealedPendingLink): Uint8Array {
   return decryptXChaChaWithAAD(accountKey, sealed.ciphertext, sealed.nonce, PENDING_LINK_AAD);
+}
+/** Encrypt what is printed on the vault's own emergency kit (`VaultKit`) under the account key. */
+export function sealVaultKit(accountKey: Uint8Array, plaintext: Uint8Array): SealedVaultKit {
+  const [ciphertext, nonce] = encryptXChaChaWithAAD(accountKey, plaintext, VAULT_KIT_AAD);
+  return { ciphertext, nonce };
+}
+
+/** Throws when the account key doesn't open it, or it is another pending entry's seal. */
+export function openVaultKit(accountKey: Uint8Array, sealed: SealedVaultKit): Uint8Array {
+  return decryptXChaChaWithAAD(accountKey, sealed.ciphertext, sealed.nonce, VAULT_KIT_AAD);
 }

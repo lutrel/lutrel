@@ -1,4 +1,5 @@
 import { generateSecretKey, normalizeEmail, type SecretKey, wipe } from "@repo/crypto";
+import type { VaultKit } from "@repo/schema";
 import { useEffect, useRef, useState } from "react";
 import { useCreateLocalVault } from "./use-create-local-vault";
 import {
@@ -7,7 +8,7 @@ import {
   type LinkedKit,
   type LinkKit,
   type LinkSecretKey,
-  outdatedKitNote,
+  outdatedVaultKitNotes,
   unusedKitNote,
   useLinkAccount,
 } from "./use-link-account";
@@ -42,27 +43,22 @@ type RetryKits = {
 function retryKitNote({ email, vaultKitEmail, ...kits }: RetryKits): string | undefined {
   if (!vaultKitEmail) return;
   const { unusedEmail, usedSecretKey } = kits.linked ?? {};
-  const unused =
-    unusedEmail && unusedEmail !== vaultKitEmail ? unusedKitNote(unusedEmail) : undefined;
   const crossOut = kits.vaultKitHasSecretKey;
-  if (vaultKitEmail !== email) {
-    const outdated = outdatedKitNote({
+  if (vaultKitEmail !== email)
+    return outdatedVaultKitNotes({
       printedEmail: vaultKitEmail,
       email,
       hasSecretKey: crossOut,
+      unusedEmail,
     });
-    return joinNotes(outdated, unused);
-  }
-  if (!unused) return;
-  return joinNotes(
+  if (!unusedEmail) return;
+  return [
     `The first emergency kit you saved, for ${vaultKitEmail}, is the one that holds.`,
     crossOut && !usedSecretKey ? CROSS_OUT_SECRET_KEY_NOTE : undefined,
-    unused,
-  );
-}
-
-function joinNotes(...notes: (string | undefined)[]): string {
-  return notes.filter(Boolean).join(" ");
+    unusedKitNote(unusedEmail),
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 /**
@@ -104,8 +100,8 @@ export function useCreateVault({ onOpening }: { onOpening?: () => void } = {}) {
     [],
   );
 
-  async function generate(password: string, name: string) {
-    const key = await createLocalVault(password, name);
+  async function generate(password: string, name: string, kit?: VaultKit) {
+    const key = await createLocalVault(password, name, { kit });
     if (key) recoveryKey.current = key;
     return key;
   }
@@ -149,12 +145,13 @@ export function useCreateVault({ onOpening }: { onOpening?: () => void } = {}) {
     }
     // Stored but never opened: there is nothing to link here.
     if (created) return;
-    const key = await generate(password, name);
+    const vaultKit = { email: normalizeEmail(email), hasSecretKey: withSecretKey };
+    const key = await generate(password, name, vaultKit);
     if (!key) return;
     if (savedSecretKey.current) wipe(savedSecretKey.current);
     savedSecretKey.current = withSecretKey ? generateSecretKey() : undefined;
     const secretKey = savedSecretKey.current;
-    setVaultKitEmail(normalizeEmail(email));
+    setVaultKitEmail(vaultKit.email);
     return { recoveryKey: key, email, secretKey, link: { email, password, invite } };
   }
 

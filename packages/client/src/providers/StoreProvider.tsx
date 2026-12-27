@@ -6,6 +6,7 @@ import {
   type RecoveryKeySchema,
   type RecoveryWrapSchema,
   type SealedPendingRecovery,
+  type SealedVaultKit,
   syncOutputSchema,
 } from "@repo/schema";
 import {
@@ -160,6 +161,7 @@ type StoreContextValue = {
     profile: Extract<LocalProfile, { mode: "local" }>,
     name?: string,
     demo?: boolean,
+    vaultKit?: SealedVaultKit,
   ) => Promise<void>;
   /** Changes of a profile not yet on the server (what removing it would lose); opens it briefly
    * when it isn't the active one. */
@@ -787,12 +789,13 @@ export function StoreProvider({
     nextProfile: Extract<LocalProfile, { mode: "local" }>,
     name?: string,
     demo = false,
+    vaultKit?: SealedVaultKit,
   ) {
     await switchLock(async () => {
       assertLocked();
       const { vault } = await profiles.create(
         nextProfile,
-        (v) => v.createLocalVault(material, recovery, vaults, nextProfile),
+        (v) => v.createLocalVault(material, recovery, vaults, nextProfile, vaultKit),
         { name, demo },
       );
       try {

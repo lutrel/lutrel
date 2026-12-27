@@ -15,8 +15,10 @@ import {
   recoveryWrapSchema,
   type SealedPendingLink,
   type SealedPendingRecovery,
+  type SealedVaultKit,
   sealedPendingLinkSchema,
   sealedPendingRecoverySchema,
+  sealedVaultKitSchema,
   type UserPublicKey,
   userKeyPairSchema,
   userPublicKeySchema,
@@ -165,6 +167,12 @@ const pendingLink = sealedEntry<SealedPendingLink>("pendingLink", sealedPendingL
 export const setPendingLink = pendingLink.set;
 export const getPendingLink = pendingLink.get;
 export const clearPendingLink = pendingLink.clear;
+
+/** VAULT KIT: what a local profile's own emergency kit says (encrypted under the account key). */
+const vaultKit = sealedEntry<SealedVaultKit>("vaultKit", sealedVaultKitSchema);
+export const setVaultKit = vaultKit.set;
+export const getVaultKit = vaultKit.get;
+export const clearVaultKit = vaultKit.clear;
 
 /**
  * SECRET KEY: the account's secret key on web and the extension (ADR 0008 D4), the ASCII of its

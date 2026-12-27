@@ -1,7 +1,9 @@
 import { wipe } from "@repo/crypto";
+import type { SealedVaultKit, VaultKit } from "@repo/schema";
 import { logError } from "@repo/util";
 import { useContext, useEffect, useRef, useState } from "react";
 import { generateLocalVault, type NewLocalVault } from "../account/create-local-vault";
+import { sealOwnKit } from "../account/pending-link";
 import { SessionContext } from "../providers/SessionProvider";
 import { StoredVaultNotOpenedError, useStore } from "../providers/StoreProvider";
 import { persistSession } from "../util/persist-session";
@@ -21,7 +23,11 @@ export type CreateLocalVaultError = "failed" | "save_failed" | "unlock_failed";
 export type FinishLocalVaultOutcome = "unsaved" | "unopened" | "opened";
 
 /** The vault to write once its key is saved; the account key is wiped if that never comes. */
-type PendingVault = Omit<NewLocalVault, "recoveryKey"> & { name?: string; demo?: boolean };
+type PendingVault = Omit<NewLocalVault, "recoveryKey"> & {
+  name?: string;
+  demo?: boolean;
+  vaultKit?: SealedVaultKit;
+};
 
 /**
  * Create a vault on this device, with no server and no account (ADR 0001 D2,
@@ -44,19 +50,20 @@ export function useCreateLocalVault() {
 
   /**
    * `name` tells this vault apart from other profiles on the device (optional);
-   * `demo` marks a demo vault (never linked).
+   * `demo` marks a demo vault (never linked); `kit`: what its emergency kit says, stored sealed.
    */
   async function createLocalVault(
     password: string,
     name?: string,
-    demo?: boolean,
+    { demo, kit }: { demo?: boolean; kit?: VaultKit } = {},
   ): Promise<Uint8Array | undefined> {
     setCreateError(undefined);
 
     try {
       const { recoveryKey, ...vault } = await generateLocalVault(password);
       dropPending(pending);
-      pending.current = { ...vault, name, demo };
+      const vaultKit = kit && sealOwnKit(vault.accountKey, kit);
+      pending.current = { ...vault, name, demo, vaultKit };
       return recoveryKey;
     } catch (e) {
       logError("Local vault key generation failed", e);
@@ -71,10 +78,10 @@ export function useCreateLocalVault() {
     const next = pending.current;
     pending.current = undefined;
     if (!next) return "unsaved";
-    const { accountKey, material, recovery, vaults, profile, name, demo } = next;
+    const { accountKey, material, recovery, vaults, profile, name, demo, vaultKit } = next;
 
     try {
-      await store.createLocalVault(material, recovery, vaults, profile, name, demo);
+      await store.createLocalVault(material, recovery, vaults, profile, name, demo, vaultKit);
     } catch (e) {
       logError("Storing the local vault failed", e);
       wipe(accountKey);

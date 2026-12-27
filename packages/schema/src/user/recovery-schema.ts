@@ -76,6 +76,21 @@ export const sealedPendingLinkSchema = sealedPendingRecoverySchema;
 export type PendingLink = z.infer<typeof pendingLinkSchema>;
 export type SealedPendingLink = SealedPendingRecovery;
 
+/**
+ * What "Create a vault" printed on the vault's own emergency kit, kept sealed under the account key
+ * until the vault is linked or a local recovery voids that kit (ADR 0008 D4, Linking).
+ */
+export const vaultKitSchema = z.object({
+  /** The normalized email on the kit. */
+  email: z.string(),
+  hasSecretKey: z.boolean(),
+});
+
+export const sealedVaultKitSchema = sealedPendingRecoverySchema;
+
+export type VaultKit = z.infer<typeof vaultKitSchema>;
+export type SealedVaultKit = SealedPendingRecovery;
+
 const passwordFields = {
   password: passwordSchema,
   confirmPassword: z.string(),

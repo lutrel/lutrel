@@ -1,9 +1,19 @@
-import { openPendingLink, type SecretKey, sealPendingLink, wipe } from "@repo/crypto";
+import {
+  openPendingLink,
+  openVaultKit,
+  type SecretKey,
+  sealPendingLink,
+  sealVaultKit,
+  wipe,
+} from "@repo/crypto";
 import {
   type PendingLink,
   pendingLinkSchema,
   type RecoveryKeySchema,
   type SealedPendingLink,
+  type SealedVaultKit,
+  type VaultKit,
+  vaultKitSchema,
 } from "@repo/schema";
 import { fromBase64, fromString, toBase64 } from "@repo/util";
 
@@ -35,4 +45,15 @@ export function openLinkKeys(accountKey: Uint8Array, sealed: SealedPendingLink):
   } finally {
     wipe(plaintext);
   }
+}
+/** Seal what the vault's own emergency kit says under the account key, for the profile database. */
+export function sealOwnKit(accountKey: Uint8Array, kit: VaultKit): SealedVaultKit {
+  return sealVaultKit(accountKey, fromString(JSON.stringify(kit)));
+}
+
+/** Throws when the account key doesn't open it or it is malformed. */
+export function openOwnKit(accountKey: Uint8Array, sealed: SealedVaultKit): VaultKit {
+  return vaultKitSchema.parse(
+    JSON.parse(new TextDecoder().decode(openVaultKit(accountKey, sealed))),
+  );
 }

@@ -20,6 +20,7 @@ type FakeVault = {
   getPendingRecovery: Mock;
   getPendingLink: Mock;
   setPendingLink: Mock;
+  getVaultKit: Mock;
   countPendingChanges: Mock<() => Promise<number>>;
   setBiometricKeyMaterial: Mock;
   clearBiometricKeyMaterial: Mock;
@@ -35,6 +36,7 @@ function fakeVault(): FakeVault {
     getPendingRecovery: vi.fn(async () => null),
     getPendingLink: vi.fn(async () => null),
     setPendingLink: vi.fn(async () => undefined),
+    getVaultKit: vi.fn(async () => null),
     countPendingChanges: vi.fn(async () => 0),
     setBiometricKeyMaterial: vi.fn(),
     clearBiometricKeyMaterial: vi.fn(),

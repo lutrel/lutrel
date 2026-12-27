@@ -9,8 +9,8 @@ Local vault (no server, no account; ADR 0001 D2): `useCreateLocalVault` → `gen
 registration's keyring with a password wrap in place of the server's) → the recovery key is shown and confirmed saved
 (web "Not now", mobile `CreateLocalVaultSheet`, restore / import; ADR 0008 rule 2) → `finishLocalVault`:
 `Vault.createLocalVault` stores a `local` profile, the password wrap, the recovery wrap + verifier (the verifier on
-local profiles only) and the personal vault atomically, in a new profile database next to any others (optional
-display name). Until then nothing is written: a crash leaves no vault, a failed write makes the shown key worthless
+local profiles only), the personal vault and, with an account asked for, the sealed vault kit (below) atomically, in a
+new profile database next to any others (optional display name). Until then nothing is written: a crash leaves no vault, a failed write makes the shown key worthless
 and a retry draws another. A vault stored but not opened (`StoredVaultNotOpenedError`) is `unlock_failed`, never a
 failed write: its key stays valid. Unlock is password-only (`unlockLocal`), Argon2 rekey happens on the device.
 Where the databases live: web in OPFS (sqlocal, `createWebDriver`); the desktop app (`apps/desktop`) in SQLite
@@ -118,9 +118,14 @@ prints the wrong email for an account its recovery key opens: once linked, `useC
 emails and says to write the new one on it (and to cross out a secret key it holds); no new kit is made.
 When a link ends on the vault's own recovery key after a new kit was saved for another email, the note says which kit
 holds: "Create a vault", back on the first kit's email, that the first kit does; Settings, that the other kit isn't for
-this account and the vault's original one holds. Settings reads the old email from a pending link with the vault's own
-recovery wrap and then says the same as "Create a vault" (without a secret key there is no pending link to read it
-from). The emails of saved kits are held in memory or read from the pending link; nothing else is stored.
+this account and the vault's original one holds. With two kits naming the old email (the vault's, and one drawn by a
+retry with a secret key), a link of another email says that the first one holds (`outdatedVaultKitNotes`).
+
+**The vault kit.** "Create a vault" with an account stores what the kit says (the normalized email, and whether it
+holds a secret key) in the transaction that creates the vault (`vaultKit` in `key_material`, sealed under the account
+key, AAD `lutrel/vault-kit/v1`), so a later link from Settings, on any platform, says the same as "Create a vault" also
+after the page is left and without a secret key. The successful link drops it (`saveAccount`), and so does a local
+recovery, which voids that kit. The emails of other saved kits are held in memory or read from the pending link.
 Known gap: if the first account A was created unseen (its reply was lost) and the user saved B's kit, A's keys are no
 longer on the device, so going back to A is refused. The way out is recovering A on the server with its kit, choosing
 this vault's password and no secret key, then linking again.

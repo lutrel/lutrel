@@ -1,5 +1,10 @@
 import { generateSecretKey, genKey, normalizeEmail, type SecretKey, wipe } from "@repo/crypto";
-import type { AccountKeyMaterial, RecoveryKeySchema, SealedPendingLink } from "@repo/schema";
+import type {
+  AccountKeyMaterial,
+  RecoveryKeySchema,
+  SealedPendingLink,
+  VaultKit,
+} from "@repo/schema";
 import { type LocalProfile, secretsStore } from "@repo/store";
 import { logError } from "@repo/util";
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
@@ -20,7 +25,7 @@ import {
   localVaultKeyring,
   registerLocalVault,
 } from "../account/link-local-vault";
-import { type LinkKeys, openLinkKeys, sealLinkKeys } from "../account/pending-link";
+import { type LinkKeys, openLinkKeys, openOwnKit, sealLinkKeys } from "../account/pending-link";
 import { LoginThrottledError, type SecondFactorPrompt } from "../login";
 import { useSecondFactorPrompt } from "../providers/SecondFactorPromptProvider";
 import { SessionContext } from "../providers/SessionProvider";
@@ -146,13 +151,34 @@ export function unusedKitNote(email: string): string {
 }
 
 /** The vault's own kit, holding for an account whose email isn't the one on it. */
-type OutdatedKit = { printedEmail: string; email: string; hasSecretKey: boolean };
+type OutdatedKit = {
+  printedEmail: string;
+  email: string;
+  hasSecretKey: boolean;
+  /** Another kit names `printedEmail` too. */
+  isFirst?: boolean;
+};
 
 export const CROSS_OUT_SECRET_KEY_NOTE = "Its secret key isn't for this account: cross it out.";
 
-export function outdatedKitNote({ printedEmail, email, hasSecretKey }: OutdatedKit): string {
-  const note = `The emergency kit you saved still names ${printedEmail}. Its recovery key opens this account too: write ${email} on it.`;
+function outdatedKitNote({ printedEmail, email, hasSecretKey, isFirst }: OutdatedKit): string {
+  const kit = isFirst ? "first emergency kit" : "emergency kit";
+  const note = `The ${kit} you saved still names ${printedEmail}. Its recovery key opens this account too: write ${email} on it.`;
   return hasSecretKey ? `${note} ${CROSS_OUT_SECRET_KEY_NOTE}` : note;
+}
+
+/** The vault's own kit under another email, and any kit saved since that isn't for the account. */
+export function outdatedVaultKitNotes({
+  unusedEmail,
+  ...own
+}: Omit<OutdatedKit, "isFirst"> & { unusedEmail?: string }): string {
+  const isFirst = unusedEmail === own.printedEmail;
+  const outdated = outdatedKitNote({ ...own, isFirst });
+  if (!unusedEmail) return outdated;
+  const unused = isFirst
+    ? `The second emergency kit you saved for ${unusedEmail} isn't for this account.`
+    : unusedKitNote(unusedEmail);
+  return `${outdated} ${unused}`;
 }
 
 /** What the kit dialog of a link says, with another email's kit saved before: that one isn't for this account. */
@@ -273,6 +299,7 @@ export function useLinkAccount(onSecondFactor?: SecondFactorPrompt) {
     if (typeof checked === "string") return checked;
     const { active, material, keyring } = checked;
 
+    await rememberOwnKit(active);
     const keys = await linkKeys(active, epoch, email, keyring.recovery, wanted);
     if (keys === "failed") return "failed";
     attempt.newKit = holdsNewKit(keys, keyring.recovery);
@@ -298,6 +325,22 @@ export function useLinkAccount(onSecondFactor?: SecondFactorPrompt) {
       }
     } finally {
       if (keys) wipe(keys.secretKey);
+    }
+  }
+
+  /** What the vault's own kit says, if "Create a vault" named an account on it; only a note needs it. */
+  async function rememberOwnKit(active: ActiveProfile) {
+    try {
+      const sealed = await active.vault.getVaultKit();
+      if (!sealed || !secretsStore.isVaultUnlocked) return;
+      const accountKey = secretsStore.exportAccountKey();
+      try {
+        savedKits.current.own = openOwnKit(accountKey, sealed);
+      } finally {
+        wipe(accountKey);
+      }
+    } catch (e) {
+      logError("Reading the vault kit failed", e);
     }
   }
 
@@ -591,11 +634,13 @@ function successNote(
   return changedKeys ? `Account created. ${LINK_SIGNED_OUT_NOTE}` : undefined;
 }
 
-/** The emails on the kits saved for links so far: a new one, and the vault's own. */
-type SavedKits = { drawn?: string; own?: string };
+/** The kits saved for links so far: a new one's email, and the vault's own. */
+type SavedKits = { drawn?: string; own?: VaultKit };
 
 function rememberKit(kits: SavedKits, keys: LinkKeys, creationRecovery: RecoveryKeySchema) {
-  kits[holdsNewKit(keys, creationRecovery) ? "drawn" : "own"] = keys.email;
+  if (holdsNewKit(keys, creationRecovery)) kits.drawn = keys.email;
+  // The vault's own recovery key is only ever paired with the secret key of its own kit.
+  else kits.own = { email: keys.email, hasSecretKey: true };
 }
 
 /** `unusedEmail`: a new kit was saved for it, and the account linked without its keys. */
@@ -623,20 +668,21 @@ function linkResult(
 /** Which saved kit holds, when the vault's own recovery key opens the account. */
 function heldKitNote(
   email: string,
-  ownEmail: string | undefined,
+  own: VaultKit | undefined,
   unusedEmail: string | undefined,
   usedSecretKey: boolean,
 ): string | undefined {
-  if (ownEmail && ownEmail !== email) {
-    const outdated = outdatedKitNote({
-      printedEmail: ownEmail,
+  const crossOut = own !== undefined && own.hasSecretKey && !usedSecretKey;
+  if (own && own.email !== email)
+    return outdatedVaultKitNotes({
+      printedEmail: own.email,
       email,
-      hasSecretKey: !usedSecretKey,
+      hasSecretKey: crossOut,
+      unusedEmail,
     });
-    return unusedEmail ? `${outdated} ${unusedKitNote(unusedEmail)}` : outdated;
-  }
   if (!unusedEmail) return;
-  return `The emergency kit you saved for ${unusedEmail} isn't for this account: your vault's original emergency kit still holds.`;
+  const note = `The emergency kit you saved for ${unusedEmail} isn't for this account: your vault's original emergency kit still holds.`;
+  return crossOut ? `${note} ${CROSS_OUT_SECRET_KEY_NOTE}` : note;
 }
 
 function useLinkedNotes() {

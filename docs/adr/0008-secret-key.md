@@ -201,6 +201,8 @@ login. That is the only cost, in every flow.
   kit is saved, and before the first request (rule 2). Without a key, the link uses the vault's own recovery key and
   nothing from the pending link. In "Create a vault" that recovery key is the one printed on the first email's kit (the
   vault's own), so if the first account was created unseen, both have it; the secret key stays the first one's only.
+  "Create a vault" keeps that kit's email, and whether it holds a secret key, sealed under the account key until a link
+  succeeds or a local recovery (PB-265), so a later link can say which kit holds.
 
   Known gap: if account A was created unseen (its reply was lost) and the user saves the kit of B, A's keys are gone
   from the device and going back to A is refused until A is recovered with its kit (D7), choosing this vault's

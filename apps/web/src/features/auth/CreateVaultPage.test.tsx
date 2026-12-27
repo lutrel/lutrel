@@ -42,7 +42,7 @@ vi.mock("@repo/client/src/hooks/use-link-account", async (importActual) => {
       accountNote: () => mockNote,
       linkedKit: () => mockLinkedKit,
     }),
-    outdatedKitNote: actual.outdatedKitNote,
+    outdatedVaultKitNotes: actual.outdatedVaultKitNotes,
     unusedKitNote: actual.unusedKitNote,
     CROSS_OUT_SECRET_KEY_NOTE: actual.CROSS_OUT_SECRET_KEY_NOTE,
     linkAccountErrorMessage: actual.linkAccountErrorMessage,
@@ -148,7 +148,7 @@ describe("CreateVaultPage", () => {
     await userEvent.click(screen.getByRole("button", { name: /not now/i }));
 
     await screen.findByText(/save your recovery key/i);
-    expect(createLocalVault).toHaveBeenCalledWith(PASSWORD, "Travel");
+    expect(createLocalVault).toHaveBeenCalledWith(PASSWORD, "Travel", { kit: undefined });
     expect(finishLocalVault).not.toHaveBeenCalled();
 
     await saveRecoveryKey();
@@ -163,7 +163,9 @@ describe("CreateVaultPage", () => {
     await userEvent.click(screen.getByRole("button", { name: /create account/i }));
 
     await screen.findByText(/save your recovery key/i);
-    expect(createLocalVault).toHaveBeenCalledWith(PASSWORD, "Travel");
+    expect(createLocalVault).toHaveBeenCalledWith(PASSWORD, "Travel", {
+      kit: { email: "new@example.com", hasSecretKey: false },
+    });
     expect(finishLocalVault).not.toHaveBeenCalled();
     expect(holdRedirect).not.toHaveBeenCalled();
     expect(linkAccount).not.toHaveBeenCalled();
@@ -536,7 +538,7 @@ describe("CreateVaultPage", () => {
     await userEvent.click(screen.getByRole("button", { name: /^create vault$/i }));
 
     await saveRecoveryKey();
-    expect(createLocalVault).toHaveBeenCalledWith(PASSWORD, "");
+    expect(createLocalVault).toHaveBeenCalledWith(PASSWORD, "", { kit: undefined });
     expect(linkAccount).not.toHaveBeenCalled();
   });
 

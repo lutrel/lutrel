@@ -10,6 +10,7 @@ import {
   type RecoveryWrapSchema,
   type SealedPendingLink,
   type SealedPendingRecovery,
+  type SealedVaultKit,
   type UserPublicKey,
 } from "@repo/schema";
 import { inArray } from "drizzle-orm";
@@ -35,6 +36,7 @@ import {
   clearKeysTable,
   clearPendingLink,
   clearPendingRecovery,
+  clearVaultKit,
   getAccountKey,
   getBiometricKey,
   getPeerKey,
@@ -43,6 +45,7 @@ import {
   getRecoveryKey,
   getRecoveryWrap,
   getSecretKey,
+  getVaultKit,
   isPeerRemoved,
   replaceRecoveryWrap,
   setPeerKey,
@@ -50,6 +53,7 @@ import {
   setPendingLink,
   setPendingRecovery,
   setSecretKey,
+  setVaultKit,
   upsertAccountKey,
   upsertBiometricKey,
   upsertRecoveryKey,
@@ -554,8 +558,8 @@ export class Vault {
    * `vaults` null keeps the stored list. A cached vault the list leaves out
    * stays: only a sync drops vaults, behind its loss check (`applySync`).
    *
-   * `recoveryWrap` drops a pending link too: the login took its keys (ADR 0008 D4,
-   * Linking). `secretKey` (`null` deletes it) is written in the same transaction.
+   * `recoveryWrap` drops a pending link and the vault kit too: the login took its keys
+   * (ADR 0008 D4, Linking). `secretKey` (`null` deletes it) is written in the same transaction.
    */
   async setAccountKeyMaterial(
     material: AccountKeyMaterial,
@@ -579,6 +583,7 @@ export class Vault {
         await replaceRecoveryWrap(recoveryWrap, tx);
         await clearPendingRecovery(tx);
         await clearPendingLink(tx);
+        await clearVaultKit(tx);
       }
       if (secretKey !== undefined) await setSecretKey(secretKey, tx);
       await upsertAccountKey(material, tx);
@@ -595,13 +600,14 @@ export class Vault {
    * profile): the profile, the account key wraps (password + recovery, with the
    * recovery verifier kept for linking later) and the personal vault, in one
    * transaction. Refuses (throws) when the device already holds a vault: that
-   * one is never replaced silently.
+   * one is never replaced silently. `vaultKit`: what its emergency kit says, if it names an account.
    */
   async createLocalVault(
     material: AccountKeyMaterial,
     recovery: RecoveryKeySchema,
     vaults: readonly MemberVault[],
     profile: LocalProfile & { mode: "local" },
+    vaultKit?: SealedVaultKit,
   ): Promise<void> {
     await this.ready();
     await this.transaction(async (tx) => {
@@ -611,6 +617,7 @@ export class Vault {
       await upsertRecoveryKey(recovery, tx);
       await rememberVaults(vaults, tx);
       await replaceVaults(vaults, tx);
+      if (vaultKit) await setVaultKit(vaultKit, tx);
     });
   }
 
@@ -618,7 +625,7 @@ export class Vault {
    * Replace both account key wraps of a local vault, atomically (local
    * recovery, ADR 0001 D10: a new password and a new recovery key). Refuses
    * (throws) for any profile but a `local` one: a linked vault's key set is
-   * the server's. Drops a pending link, which was never proven (ADR 0008 D4).
+   * the server's. Drops a pending link, never proven (ADR 0008 D4), and the now void vault kit.
    */
   async setLocalKeyMaterial(
     material: AccountKeyMaterial,
@@ -630,6 +637,7 @@ export class Vault {
       await upsertAccountKey(material, tx);
       await upsertRecoveryKey(recovery, tx);
       await clearPendingLink(tx);
+      await clearVaultKit(tx);
     });
   }
 
@@ -649,6 +657,11 @@ export class Vault {
   async getPendingLink(): Promise<SealedPendingLink | null> {
     await this.ready();
     return await getPendingLink(this.db);
+  }
+
+  async getVaultKit(): Promise<SealedVaultKit | null> {
+    await this.ready();
+    return await getVaultKit(this.db);
   }
 
   /**

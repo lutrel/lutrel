@@ -1376,4 +1376,34 @@ describe("pending link (ADR 0008 D4, Linking)", () => {
     expect(await vault.getSecretKey()).toBeNull();
     expect(await vault.getRecoveryKeyMaterial()).toEqual(recovery);
   });
+
+  describe("the vault kit", () => {
+    const vaultKit = { ...sealed, nonce: toBase64(new Uint8Array(24).fill(8)) };
+
+    it("is stored with the new vault, and only when given", async () => {
+      await vault.createLocalVault(accountKey, recovery, [personal], local, vaultKit);
+
+      expect(await vault.getVaultKit()).toEqual(vaultKit);
+      expect(await vault.getPendingLink()).toBeNull();
+    });
+
+    it("is dropped by a local recovery", async () => {
+      await vault.createLocalVault(accountKey, recovery, [personal], local, vaultKit);
+
+      await vault.setLocalKeyMaterial(accountKey, recovery);
+
+      expect(await vault.getVaultKit()).toBeNull();
+    });
+
+    it("goes with the link's login", async () => {
+      await vault.createLocalVault(accountKey, recovery, [personal], local, vaultKit);
+
+      await vault.setAccountKeyMaterial(accountKey, [personal], {
+        profile: linked,
+        recoveryWrap: serverWrap,
+      });
+
+      expect(await vault.getVaultKit()).toBeNull();
+    });
+  });
 });
