@@ -1,7 +1,8 @@
 import { genKey } from "@repo/crypto";
-import { db, usersTable } from "@repo/db";
+import { accountEventsTable, db, usersTable } from "@repo/db";
 import { nonCanonicalBase64, withSpareBits } from "@repo/schema/testing/non-canonical";
 import { toBase64, UUIDV4_RE } from "@repo/util";
+import { eq, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import { truncateAll } from "../../test/setup/db-helpers";
 import { clientStartLogin, clientStartRegistration } from "../../test/setup/opaque-client";
@@ -12,6 +13,7 @@ import { metricsRegistry } from "../metrics";
 import { redis } from "../redis";
 import { appRouter } from "../router";
 import { createCallerFactory } from "../trpc";
+import { backgroundSettled } from "../util/background";
 import { LOGIN_FREE_ATTEMPTS, revokeUserSessions } from "../util/redis-utils";
 
 const createCaller = createCallerFactory(appRouter);
@@ -120,6 +122,47 @@ describe("loginRouter — edge cases", () => {
         authSalt: AUTH_SALT,
       }),
     ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+  });
+
+  it("tracks the failure event it writes without awaiting", async () => {
+    await register(email, password);
+    const caller = createCaller(buildTestContext(undefined));
+    const attempt = async () => {
+      const started = await clientStartLogin(password, email);
+      const { loginResponse, attemptId } = await caller.login.startLogin({
+        email,
+        startLoginRequest: started.startLoginRequest,
+      });
+      const result = await started.finish(loginResponse);
+      if (!result) throw new Error("OPAQUE authFinish failed");
+      return { attemptId, finishLoginRequest: result.finishLoginRequest };
+    };
+    const { attemptId } = await attempt();
+    // Another attempt's proof: well-formed, and refused by the server.
+    const { finishLoginRequest } = await attempt();
+    await backgroundSettled();
+
+    let settled = false;
+    let waiting: Promise<void> | undefined;
+    // The lock holds the event's insert back until the transaction ends.
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`LOCK TABLE "account_events" IN SHARE MODE`);
+      await expect(
+        caller.login.finishLogin({ email, attemptId, finishLoginRequest, authSalt: AUTH_SALT }),
+      ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+      waiting = backgroundSettled().then(() => {
+        settled = true;
+      });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(settled).toBe(false);
+    });
+
+    await waiting;
+    const events = await db
+      .select({ type: accountEventsTable.type })
+      .from(accountEventsTable)
+      .where(eq(accountEventsTable.type, "login_failed"));
+    expect(events).toHaveLength(1);
   });
 
   it("startLogin → BAD_REQUEST on malformed input (Zod)", async () => {

@@ -18,7 +18,7 @@ export const serverVitestBase = defineConfig({
     pool: "forks",
     fileParallelism: false,
     globalSetup: ["./test/setup/global-setup.ts"],
-    setupFiles: ["./test/setup/argon2-fast.ts"],
+    setupFiles: ["./test/setup/argon2-fast.ts", "./test/setup/settle-background.ts"],
     // @repo/db loads apps/server/.env via dotenv/config; dotenv never overrides
     // vars already set, so pin flags here to keep a local dev .env from leaking in.
     env: {

@@ -35,6 +35,7 @@ import { router } from "../trpc";
 import { recordAccountEvent } from "../user/account-events";
 import { accountDisabledError, isUserDisabled } from "../user/disabled";
 import { webAuthnOrigins } from "../util/allowed-origins";
+import { inBackground } from "../util/background";
 import {
   claimLoginAttempt,
   countSecondFactorAttempt,
@@ -331,10 +332,12 @@ async function spendSecondFactorCode(
   if (lockMs > 0) denyThrottled(log, emailHash, lockMs);
   if (await checkSecondFactor(userId, code)) return;
 
-  void recordAccountEvent(userId, "second_factor_failed", {
-    deviceName: challenge.deviceName,
-    log,
-  });
+  inBackground(
+    recordAccountEvent(userId, "second_factor_failed", {
+      deviceName: challenge.deviceName,
+      log,
+    }),
+  );
   if (attempts >= SECOND_FACTOR_MAX_ATTEMPTS) {
     await takeSecondFactorChallenge(challengeId);
     denySecondFactor(log, "wrong_code", SECOND_FACTOR_EXPIRED, emailHash);
@@ -445,7 +448,9 @@ export const loginRouter = router({
       const finResult = opaqueServer.authFinish(ke3, expected);
       if (finResult instanceof Error) {
         // Not awaited: a slower answer than for an unknown email would reveal the account.
-        void recordAccountEvent(userId, "login_failed", { deviceName: ctx.deviceName, log });
+        inBackground(
+          recordAccountEvent(userId, "login_failed", { deviceName: ctx.deviceName, log }),
+        );
         denyLogin(log, "finishLogin", "opaque_finish_failed", emailHash);
       }
 

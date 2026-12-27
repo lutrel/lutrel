@@ -24,6 +24,7 @@ import {
   initialEmailVerifiedAt,
   sendVerificationCode,
 } from "../user/email-verification";
+import { inBackground } from "../util/background";
 import { isUniqueViolation } from "../util/general";
 import { consumeInvite, getInvite } from "../util/redis-utils";
 
@@ -151,13 +152,15 @@ export const registrationRouter = router({
       if (emailVerificationEnabled()) {
         // Not awaited: a duplicate email answers without sending, so a new one
         // mustn't wait for SMTP either. The client offers a resend.
-        void sendVerificationCode(created).catch((err: unknown) => {
-          if (err instanceof TRPCError && err.code === "TOO_MANY_REQUESTS") {
-            log?.warn({ emailHash }, "auth.email.code_throttled");
-          } else {
-            log?.error({ err, emailHash }, "auth.email.code_failed");
-          }
-        });
+        inBackground(
+          sendVerificationCode(created).catch((err: unknown) => {
+            if (err instanceof TRPCError && err.code === "TOO_MANY_REQUESTS") {
+              log?.warn({ emailHash }, "auth.email.code_throttled");
+            } else {
+              log?.error({ err, emailHash }, "auth.email.code_failed");
+            }
+          }),
+        );
       }
     }),
 });

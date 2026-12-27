@@ -234,8 +234,10 @@ describe("email verification (real Postgres + Redis)", () => {
   });
 
   it("answers registration without waiting for the mail", async () => {
-    setMailer({ send: () => new Promise<void>(() => {}) });
+    const mail = Promise.withResolvers<void>();
+    setMailer({ send: () => mail.promise });
     await expect(register(email, password)).resolves.toBeDefined();
+    mail.resolve();
   });
 
   it("refuses the share lookup to an unverified account", async () => {

@@ -5,6 +5,7 @@ import { toBase64 } from "@repo/util";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { redis } from "../../src/redis";
+import { backgroundSettled } from "../../src/util/background";
 import { LOGIN_FREE_ATTEMPTS, revokeUserSessions } from "../../src/util/redis-utils";
 import { truncateAll } from "../setup/db-helpers";
 import { clientStartLogin } from "../setup/opaque-client";
@@ -173,14 +174,13 @@ describe("two-factor login", () => {
     );
     expect(checked).toHaveLength(LOGIN_FREE_ATTEMPTS + 1 - used);
     expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(0);
-    // The failure events are written in the background; let them land before the next truncate.
-    await vi.waitFor(async () => {
-      const events = await db
-        .select()
-        .from(accountEventsTable)
-        .where(eq(accountEventsTable.type, "second_factor_failed"));
-      expect(events).toHaveLength(checked.length);
-    });
+    // The failure events are written in the background.
+    await backgroundSettled();
+    const events = await db
+      .select()
+      .from(accountEventsTable)
+      .where(eq(accountEventsTable.type, "second_factor_failed"));
+    expect(events).toHaveLength(checked.length);
   });
 
   it("the throttle lock refuses codes, the right one too", async () => {

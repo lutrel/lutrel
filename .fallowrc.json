@@ -24,7 +24,7 @@
     "apps/server/scripts/*.ts",
     "packages/db/migrate.ts",
     // Named in vitest.base.ts, which fallow's Vitest plugin doesn't read.
-    "apps/server/test/setup/{argon2-fast,global-setup}.ts",
+    "apps/server/test/setup/{argon2-fast,global-setup,settle-background}.ts",
     "stryker.*.vitest.config.ts",
     // Read by @bacons/apple-targets during Expo prebuild.
     "apps/mobile/targets/*/expo-target.config.js",

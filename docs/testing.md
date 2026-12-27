@@ -145,6 +145,10 @@ providers; they test those flows, not coverage of the providers.
 
 Location: `apps/server/test/integration/`. Spun up with **testcontainers-node** so CI gets ephemeral Postgres 16 + Redis 7 per run. Drizzle migrations run against the container before each suite. `apps/server/src/auth/auth-middleware.test.ts` and the slimmed router edge-case tests share the same containers via `apps/server/test/setup/global-setup.ts`, so the only "unit" tests that hit Redis are running against the real service.
 
+Database work the server doesn't await goes through `inBackground` (`apps/server/src/util/background.ts`):
+`test/setup/settle-background.ts` waits for it after each test, so no write is left to deadlock with the next
+`truncateAll`.
+
 - `opaque-flow.int.test.ts` — full registration then login using the real client crypto + real server; assert the server's stored `registrationRecord` decrypts the same vaultKey twice (password path + recovery path) and only with the right inputs. **Adds:** the two stored encrypted vaultKey rows must use distinct nonces (assertion moved here from the deleted client unit test).
 - `replay-protection.int.test.ts` — capture a valid request, replay verbatim → 401 once timestamp ages past 5 min; replay within window → rejected once the nonce has been claimed.
   - **FIXED 2026-05-18:** A per-request `x-nonce` header (UUIDv4) was added; the nonce is part of the HMAC-signed message (`getMessage` in `packages/crypto/src/util/general.ts`). The server claims the nonce atomically via `claimNonce` in `apps/server/src/util/redis-utils.ts` (`SET nonce:<n> 1 NX EX 360`). The 6-minute TTL outlives the ±5-minute timestamp window so a stale-timestamp replay always loses to `checkTimestamp` before the nonce check, and an in-window replay loses to the nonce check. This file is now the sole owner of nonce-replay coverage — the duplicate `auth-middleware.test.ts` block has been deleted.
