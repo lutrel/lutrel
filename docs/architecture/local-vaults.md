@@ -128,7 +128,16 @@ login with it is refused, so `registerLocalVault` tries once without (only after
 network error). If that opens this vault's account (same account key and keypair), it turns the key on there within
 that login's session (`changeKeysInLoginSession`: a password change with the same password, the pending link's key and
 recovery wrap), and only then does the profile become linked. That session is never attached over another one or after
-a lock since the link started. A failed or unanswered change leaves the pending link (`unfinished`); the next retry
+a lock since the link started.
+
+The server ends **every** session with a password change, the one that made it included, and `changeKeysInLoginSession`
+cannot keep it. So after either key change here (and the recovery wrap one below) `registerLocalVault` logs in again,
+with the key the account now has, and resolves that login's session once it opens the same account and vault key; that
+is the session the profile attaches. With two-factor on it asks for a code again. A closed prompt, a failed login or a
+lock in between (which ends that login) adopts nothing (`unfinished`, `LinkLoginAgainError`); linking again finds the
+keys as they should be and finishes with one login.
+
+A failed or unanswered change leaves the pending link (`unfinished`); the next retry
 finds the key on, or turns it on again. A local recovery drops the pending link. The next link logs in to
 the account only if the local password is still the account's. A local recovery usually sets another one (the account
 keeps the old one, `LinkRejectedError`): then recover the account on the server first, choosing no secret key and the
@@ -137,11 +146,11 @@ local vault's password (ADR 0008 D4 Linking, also when the password changed).
 **The account's recovery wrap is the vault's before the profile is linked.** When the login returns another wrap than
 the one being linked (the vault's, or the pending link's; a local recovery that kept the password, or the server
 recovery above), `registerLocalVault` replaces the account's wrap and verifier with the vault's in that login's session
-(`changeKeysInLoginSession`, keeping the secret key the login used, or none). The vault's recovery key then holds on the
-device and for the account; any other recovery key, from a server recovery or another device, stops working. After such
-a link without a new kit, web and mobile say so (`replacedRecovery`, `LINK_REPLACED_RECOVERY_NOTE`; with a new kit
-the "earlier kit is void" note covers it). Both changes in the login's session (this one and turning the key on) are a
-password change, so the account's other sessions and device logins are revoked, and the note says those devices have
-to sign in again (`changedKeys`). Equal wraps send nothing. A failed or
-unanswered change links nothing and keeps the device's wrap (`unfinished`); the next link finishes it. A retry after
-a change whose reply was lost sees equal wraps and shows no note, so the `unfinished` message says both too.
+(`changeKeysInLoginSession`, keeping the secret key the login used, or none), then logs in again as above. The vault's
+recovery key then holds on the device and for the account; any other recovery key, from a server recovery or another
+device, stops working. After such a link without a new kit, web and mobile say so (`replacedRecovery`,
+`LINK_REPLACED_RECOVERY_NOTE`; with a new kit the "earlier kit is void" note covers it). Both changes in the login's
+session (this one and turning the key on) are a password change, so the account's other sessions and device logins are
+revoked, and the note says those devices have to sign in again (`changedKeys`). Equal wraps send nothing. A failed or
+unanswered change links nothing and keeps the device's wrap (`unfinished`); the next link finishes it. A retry after a
+change whose reply was lost sees equal wraps and shows no note, so the `unfinished` message says both too.

@@ -57,7 +57,15 @@ export class LinkAccountMismatchError extends Error {
   }
 }
 
-/** A linked account's first login: what it returned, and the session to attach once checked. */
+/**
+ * The account's keys were changed, but the login with them didn't go through (a code prompt
+ * closed, a lock, the network): linking again finishes it.
+ */
+export class LinkLoginAgainError extends Error {
+  override message = "LinkLoginAgainError";
+}
+
+/** A linked account's checked login: what it returned, and the session to attach. */
 export type LinkedAccount = {
   info: Omit<AccountLogin, "accountKey">;
   session: Parameters<LoginSessionFn>;
@@ -146,6 +154,28 @@ async function registerUnlessRefused(
   }
 }
 
+/** A password login with its session held back. */
+async function heldLogin(
+  trpc: LinkTRPCClient,
+  email: string,
+  password: string,
+  key: SecretKey | undefined,
+  onSecondFactor: SecondFactorPrompt | undefined,
+): Promise<Pick<FirstLogin, "login" | "session">> {
+  let session: FirstLogin["session"];
+  const login = await loginUser(
+    trpc,
+    async (...params) => {
+      session = params;
+    },
+    email,
+    password,
+    onSecondFactor,
+    key,
+  );
+  return { login, session };
+}
+
 /** The login after the registration, its session held back. A refused `key` is tried once without. */
 async function logInToRegistered(
   trpc: LinkTRPCClient,
@@ -154,25 +184,12 @@ async function logInToRegistered(
   key: SecretKey | undefined,
   onSecondFactor: SecondFactorPrompt | undefined,
 ): Promise<FirstLogin> {
-  let session: FirstLogin["session"];
-  const logIn = (withKey?: SecretKey) =>
-    loginUser(
-      trpc,
-      async (...params) => {
-        session = params;
-      },
-      email,
-      password,
-      onSecondFactor,
-      withKey,
-    );
+  const logIn = (withKey?: SecretKey) => heldLogin(trpc, email, password, withKey, onSecondFactor);
   try {
-    const login = await logIn(key);
-    return { login, session, keyless: false };
+    return { ...(await logIn(key)), keyless: false };
   } catch (e) {
     if (!key || !(e instanceof OpaqueLoginFailedError)) throw e;
-    const login = await logIn();
-    return { login, session, keyless: true };
+    return { ...(await logIn()), keyless: true };
   }
 }
 
@@ -191,15 +208,50 @@ async function changeAfterLogin(
   session: LinkedAccount["session"],
   account: Parameters<typeof changeKeysInLoginSession>[2],
   change: Parameters<typeof changeKeysInLoginSession>[3],
-): Promise<LinkedAccount["info"]["recoveryKeys"]> {
+): Promise<void> {
   try {
     await changeKeysInLoginSession(trpc, session, account, change);
   } catch (e) {
     await endUnusedSession(trpc, session);
     throw e;
   }
-  const { recoveryVerifier: _verifier, ...wrap } = change.recoveryKeys;
-  return wrap;
+  // The server ended this session with the change.
+  wipe(session[1]);
+}
+
+type ChangedAccount = {
+  email: string;
+  password: string;
+  key: SecretKey | undefined;
+  userId: string;
+  accountKey: Uint8Array;
+  epoch: number;
+};
+
+/**
+ * The login after a key change, which ended every session. Its own is resolved only for the same
+ * account and an unlocked-since vault, and ended otherwise. Throws `LinkLoginAgainError`.
+ */
+async function logInAgain(
+  trpc: LinkTRPCClient,
+  { email, password, key, userId, accountKey, epoch }: ChangedAccount,
+  onSecondFactor: SecondFactorPrompt | undefined,
+): Promise<Pick<LinkedAccount, "info" | "session">> {
+  const locked = () => secretsStore.lockEpoch !== epoch;
+  // No request, nor a code prompt, for a vault locked since.
+  if (locked()) throw new LinkLoginAgainError();
+  let again: Awaited<ReturnType<typeof heldLogin>>;
+  try {
+    again = await heldLogin(trpc, email, password, key, onSecondFactor);
+  } catch {
+    throw new LinkLoginAgainError();
+  }
+  const { login, session } = again;
+  const { accountKey: serverAccountKey, ...info } = login;
+  const sameKey = takeSameKey(serverAccountKey, accountKey);
+  if (session && sameKey && info.userId === userId && !locked()) return { info, session };
+  if (session) await endUnusedSession(trpc, session);
+  throw new LinkLoginAgainError();
 }
 
 /**
@@ -220,6 +272,8 @@ async function changeAfterLogin(
  * An account holding another recovery wrap than `recovery` (a local recovery since it was
  * registered) gets `recovery` before this resolves.
  *
+ * Either change ends every session, so it logs in again and resolves that login.
+ *
  * `accountKey`: the vault's, for the server's wrap. It is not wiped.
  *
  * `onSecondFactor` is asked for a code when the account exists already with two-factor on.
@@ -228,7 +282,7 @@ async function changeAfterLogin(
  * (registration failed and there is no account to log in to),
  * `LinkRejectedError`, `LinkAccountMismatchError`, `LoginThrottledError`,
  * `SecondFactorCancelledError`, `SecondFactorExpiredError`, a login error,
- * `PasswordChangeFailedError` or `PasswordChangeUnconfirmedError`.
+ * `PasswordChangeFailedError`, `PasswordChangeUnconfirmedError` or `LinkLoginAgainError`.
  */
 export async function registerLocalVault(
   trpc: LinkTRPCClient,
@@ -276,14 +330,18 @@ export async function registerLocalVault(
     const replacedRecovery = !sameRecoveryWrap(info.recoveryKeys, recovery);
     const changedKeys = keyless || replacedRecovery;
     if (!changedKeys) return { info, session, replacedRecovery, changedKeys };
-    const recoveryKeys = await changeAfterLogin(
+    await changeAfterLogin(
       trpc,
       session,
       { email, password, accountKey, epoch },
       { newKey: key, recoveryKeys: recovery },
     );
-    // The login's recovery wrap is the one just replaced.
-    return { info: { ...info, recoveryKeys }, session, replacedRecovery, changedKeys };
+    const again = await logInAgain(
+      trpc,
+      { email, password, key, userId: info.userId, accountKey, epoch },
+      onSecondFactor,
+    );
+    return { ...again, replacedRecovery, changedKeys };
   } finally {
     if (key) wipe(key);
   }

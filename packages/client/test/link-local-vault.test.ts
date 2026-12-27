@@ -31,6 +31,7 @@ import {
 import { generateLocalVault } from "../src/account/create-local-vault";
 import {
   LinkAccountMismatchError,
+  LinkLoginAgainError,
   LinkRejectedError,
   type LinkTRPCClient,
   LinkUnavailableError,
@@ -425,7 +426,7 @@ describe("registerLocalVault over an account registered without the key", () => 
     return { ...server, keyring, accountKey, recovery, secretKey, link };
   }
 
-  it("turns the key and the saved kit's recovery wrap on, then hands back that login's session", {
+  it("turns the key and the saved kit's recovery wrap on, then logs in again", {
     timeout: 30_000,
   }, async () => {
     const { trpc, accounts, calls, recovery, secretKey, link } = await stuck();
@@ -434,8 +435,8 @@ describe("registerLocalVault over an account registered without the key", () => 
 
     expect(replacedRecovery).toBe(true);
     expect(changedKeys).toBe(true);
-    // The refused login with the key and the one without it: the change logs in no third time.
-    expect(calls.startLogin).toBe(2);
+    // Refused with the key, through without it, and again after the change ended that session.
+    expect(calls.startLogin).toBe(3);
     expect(accounts.get(EMAIL)!.userKeys).toMatchObject(recovery);
     const { recoveryVerifier: _v, ...wrap } = recovery;
     expect(info.recoveryKeys).toEqual(wrap);
@@ -726,17 +727,45 @@ describe("registerLocalVault to an account with two-factor on", () => {
     },
   );
 
-  it("asks once and turns the key on when the account was registered without it", {
-    timeout: 30_000,
-  }, async () => {
+  it("asks again for the login after turning the key on", { timeout: 30_000 }, async () => {
     const { calls, link } = await twoFactorAccount({ registeredWithKey: false });
     const prompt = vi.fn<SecondFactorPrompt>(async () => CODE);
 
     await expect(link(prompt)).resolves.toMatchObject({ changedKeys: true });
 
-    expect(prompt).toHaveBeenCalledOnce();
-    expect(calls.startLogin).toBe(2);
+    expect(prompt).toHaveBeenCalledTimes(2);
+    expect(calls.startLogin).toBe(3);
     expect(calls.finishPasswordChange).toBe(1);
+  });
+
+  it("resolves nothing when the second prompt is closed, and linking again finishes it", {
+    timeout: 30_000,
+  }, async () => {
+    const { calls, link } = await twoFactorAccount({ registeredWithKey: false });
+    const prompt = vi.fn<SecondFactorPrompt>(async () => null).mockResolvedValueOnce(CODE);
+
+    await expect(link(prompt)).rejects.toThrow(LinkLoginAgainError);
+    expect(secretsStore.hasServerSession).toBe(false);
+
+    await expect(link(async () => CODE)).resolves.toMatchObject({ changedKeys: false });
+    expect(calls.finishPasswordChange).toBe(1);
+  });
+
+  it("ends the second login of a vault locked while its prompt is open", {
+    timeout: 30_000,
+  }, async () => {
+    const { calls, link } = await twoFactorAccount({ registeredWithKey: false });
+    const prompt = vi
+      .fn<SecondFactorPrompt>(async () => {
+        secretsStore.lock();
+        return CODE;
+      })
+      .mockResolvedValueOnce(CODE);
+
+    await expect(link(prompt)).rejects.toThrow(LinkLoginAgainError);
+
+    expect(calls.logout).toBe(1);
+    expect(secretsStore.hasServerSession).toBe(false);
   });
 
   it("changes nothing when the vault is locked while the prompt is open", {

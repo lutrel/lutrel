@@ -13,6 +13,7 @@ import { HeldSession } from "../account/held-session";
 import {
   LinkAccountMismatchError,
   type LinkedAccount,
+  LinkLoginAgainError,
   LinkRejectedError,
   type LocalVaultKeyring,
   localVaultKeyring,
@@ -46,7 +47,8 @@ import { useTRPCClient } from "../util/trpc";
  * - `unreachable`: the login after the registration didn't get through; the account may
  *   exist, linking again finishes it
  * - `unfinished`: the account exists, but changing its keys for this vault (secret key, recovery
- *   wrap) failed, got no answer or was stopped by a lock; linking again finishes it
+ *   wrap) or logging in again after it failed, got no answer or was stopped by a lock; linking
+ *   again finishes it
  * - `demo`: a demo vault never gets an account (its password is public)
  * - `failed`: no unlocked local vault to link, it was locked meanwhile, or
  *   storing the link failed
@@ -727,6 +729,13 @@ function stoppedLogin(e: unknown): LinkAccountError | undefined {
   return isSecondFactorUnfinished(e) ? "second_factor" : undefined;
 }
 
+/** Thrown once the account exists, by the steps that fit its keys to this vault. */
+const UNFINISHED_ERRORS = [
+  PasswordChangeFailedError,
+  PasswordChangeUnconfirmedError,
+  LinkLoginAgainError,
+];
+
 function linkFailure(e: unknown): LinkAccountError {
   const stopped = stoppedLogin(e);
   if (stopped) return stopped;
@@ -736,7 +745,5 @@ function linkFailure(e: unknown): LinkAccountError {
     return "registration_failed";
   if (e instanceof LinkRejectedError || e instanceof LinkAccountMismatchError) return "rejected";
   logError("Creating the online account failed", e);
-  if (e instanceof PasswordChangeFailedError || e instanceof PasswordChangeUnconfirmedError)
-    return "unfinished";
-  return "unreachable";
+  return UNFINISHED_ERRORS.some((type) => e instanceof type) ? "unfinished" : "unreachable";
 }

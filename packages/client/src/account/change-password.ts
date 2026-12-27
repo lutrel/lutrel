@@ -174,9 +174,9 @@ export async function changeAccountSecretKey(
 
 /**
  * Replace the recovery wrap within the session a password login just returned, with `newKey` turned
- * or kept on (ADR 0008 D4, Linking): it is fresh, so no second login, and the server keeps it. `session`
- * stays the caller's: a copy of its key signs the requests and is detached again. `epoch`: the
- * store's `lockEpoch` when the link started.
+ * or kept on (ADR 0008 D4, Linking). The server ends every session with the change, this one
+ * included: log in again. A copy of `session`'s key signs the requests and is detached again; the
+ * key stays the caller's. `epoch`: the store's `lockEpoch` when the link started.
  *
  * Throws `LoginThrottledError`, `PasswordChangeFailedError` or `PasswordChangeUnconfirmedError`.
  */

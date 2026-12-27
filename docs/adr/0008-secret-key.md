@@ -213,8 +213,9 @@ login. That is the only cost, in every flow.
   finds an account that refuses the pending link's key for good. So after a refusal of the login with that key (not
   after throttling or a network error), the link tries **once** without it; one extra login attempt counts against
   the throttle. If that login opens this vault's own account (the same account key and keypair), it turns the secret
-  key on there before going on: D6's password change within that login's session (no third login), with the pending
-  link's key and recovery wrap, so the saved kit holds. Only then does 3 run. A cut or a lost reply anywhere leaves
+  key on there before going on: D6's password change within that login's session, with the pending link's key and
+  recovery wrap, so the saved kit holds. The change ends every session, that one included, so the link logs in again
+  with the key (another code with two-factor on). Only then does 3 run. A cut or a lost reply anywhere leaves
   the pending link: the next retry's login with the key either opens the account (the change went through) or is
   refused and the change is made again. An account that fails the checks, or that the password opens neither way, is
   refused as before, and the session is ended.
@@ -222,9 +223,9 @@ login. That is the only cost, in every flow.
   **A local recovery since the registration.** The recovery key the user saved last must not be replaced on the
   device by the account's older one. So when the login returns another recovery wrap than the one being linked (the
   vault's, or the pending link's), the link puts that wrap and its verifier on the account before 3, through the same
-  password change in the login's session, keeping the secret key the login used (or none). The server returns no
-  verifier, so the three wrap fields are compared; equal wraps send nothing. A failed or unanswered change links
-  nothing and leaves the device's wrap; the next link finishes it.
+  password change in the login's session, keeping the secret key the login used (or none), and logs in again. The
+  server returns no verifier, so the three wrap fields are compared; equal wraps send nothing. A failed or unanswered
+  change links nothing and leaves the device's wrap; the next link finishes it.
 
   A local recovery (`setLocalKeyMaterial`, ADR 0001 D10) drops the pending link in its transaction and issues its own
   kit with the recovery key alone: the pending link was never proven, and the next link offers the choice again. If

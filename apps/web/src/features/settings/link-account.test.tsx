@@ -18,6 +18,7 @@ import {
 } from "@repo/client/src/account/create-local-vault";
 import {
   LinkAccountMismatchError,
+  LinkLoginAgainError,
   LinkRejectedError,
 } from "@repo/client/src/account/link-local-vault";
 import {
@@ -178,20 +179,21 @@ describe("useLinkAccount", () => {
     expect(linkServer).not.toHaveBeenCalled();
   });
 
-  it.each([new PasswordChangeFailedError(), new PasswordChangeUnconfirmedError()])(
-    "says the account exists when turning the key on didn't finish (%o)",
-    async (error) => {
-      registerLocalVault.mockRejectedValueOnce(error);
-      const { result } = renderLink();
+  it.each([
+    new PasswordChangeFailedError(),
+    new PasswordChangeUnconfirmedError(),
+    new LinkLoginAgainError(),
+  ])("says the account exists when changing its keys didn't finish (%o)", async (error) => {
+    registerLocalVault.mockRejectedValueOnce(error);
+    const { result } = renderLink();
 
-      await act(async () => {
-        expect(await result.current.linkAccount("alice@example.com", PASSWORD)).toBe(false);
-      });
+    await act(async () => {
+      expect(await result.current.linkAccount("alice@example.com", PASSWORD)).toBe(false);
+    });
 
-      expect(result.current.linkError).toBe("unfinished");
-      expect(store.saveAccount).not.toHaveBeenCalled();
-    },
-  );
+    expect(result.current.linkError).toBe("unfinished");
+    expect(store.saveAccount).not.toHaveBeenCalled();
+  });
 
   it("doesn't deny an account whose creation went unanswered, not even on the retry", async () => {
     registerLocalVault
