@@ -235,7 +235,6 @@ async function completeLogin(log: LoginLog | undefined, stage: LoginStage, login
   }
 
   const keys = await loginKeys(log, stage, login);
-  if (!deviceCredentialId) await resetLoginThrottle(emailHash);
   const sessionId = await openSession(log, stage, login, {
     userId,
     rawAuthKey,
@@ -243,6 +242,8 @@ async function completeLogin(log: LoginLog | undefined, stage: LoginStage, login
     deviceName,
     ...(deviceCredentialId && { deviceCredentialId, passwordless: true }),
   });
+  // Only after openSession: a login refused as revoked must not reset the throttle.
+  if (!deviceCredentialId) await resetLoginThrottle(emailHash);
 
   log?.info({ emailHash, device: deviceCredentialId !== undefined }, "auth.login.success");
   recordLogin(deviceCredentialId ? "device" : "password", false);
@@ -352,7 +353,6 @@ async function secondFactorSession(
   throttle: LoginThrottle,
 ): Promise<string> {
   const { userId, emailHash, deviceCredentialId } = challenge;
-  await resetLoginThrottle(emailHash, throttle);
   const sessionId = await openSession(log, "verifySecondFactor", challenge, {
     userId,
     rawAuthKey: challenge.rawAuthKey,
@@ -361,6 +361,7 @@ async function secondFactorSession(
     secondFactor: true,
     ...(deviceCredentialId && { deviceCredentialId, passwordless: true }),
   });
+  await resetLoginThrottle(emailHash, throttle);
 
   log?.info({ emailHash }, "auth.login.success");
   recordLogin(deviceCredentialId ? "device" : "password", true);

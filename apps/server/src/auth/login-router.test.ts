@@ -3,7 +3,8 @@ import { accountEventsTable, db, usersTable } from "@repo/db";
 import { nonCanonicalBase64, withSpareBits } from "@repo/schema/testing/non-canonical";
 import { toBase64, UUIDV4_RE } from "@repo/util";
 import { eq, sql } from "drizzle-orm";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { enableTwoFactor, loginAndGetAuthKey } from "../../test/integration/_helpers";
 import { truncateAll } from "../../test/setup/db-helpers";
 import { clientStartLogin, clientStartRegistration } from "../../test/setup/opaque-client";
 import { deriveAuthKey, signRequest } from "../../test/setup/signed-request";
@@ -15,6 +16,24 @@ import { appRouter } from "../router";
 import { createCallerFactory } from "../trpc";
 import { backgroundSettled } from "../util/background";
 import { LOGIN_FREE_ATTEMPTS, revokeUserSessions } from "../util/redis-utils";
+
+// Runs once, right before the next session is stored: after the first isLoginRevoked check.
+const race = vi.hoisted(() => ({
+  beforeSetSession: undefined as (() => Promise<void>) | undefined,
+}));
+
+vi.mock("../util/redis-utils", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../util/redis-utils")>();
+  return {
+    ...actual,
+    setSession: async (...args: Parameters<typeof actual.setSession>) => {
+      const hook = race.beforeSetSession;
+      race.beforeSetSession = undefined;
+      await hook?.();
+      return await actual.setSession(...args);
+    },
+  };
+});
 
 const createCaller = createCallerFactory(appRouter);
 
@@ -39,7 +58,25 @@ async function register(email: string, password: string) {
 beforeEach(async () => {
   await truncateAll();
   await redis.flushall();
+  race.beforeSetSession = undefined;
 });
+
+async function user() {
+  const [row] = await db
+    .select({ userId: usersTable.userId, emailHash: usersTable.emailHash })
+    .from(usersTable);
+  return row!;
+}
+
+/** Revoke the user's sessions at the moment the next login stores its session. */
+async function revokeBeforeNextSession() {
+  const { userId } = await user();
+  race.beforeSetSession = () => revokeUserSessions(userId);
+}
+
+async function throttleCount() {
+  return await redis.get(`loginthrottle:${(await user()).emailHash}`);
+}
 
 async function counterValue(name: string, labels: Record<string, string>): Promise<number> {
   const metric = metricsRegistry.getSingleMetric(name);
@@ -101,6 +138,42 @@ describe("loginRouter — edge cases", () => {
     const loginsBefore = await counterValue("lutrel_logins_total", loginLabels);
     expect(await login(email, password)).toHaveProperty("sessionId");
     expect(await counterValue("lutrel_logins_total", loginLabels)).toBe(loginsBefore + 1);
+  });
+
+  it("a password login refused once its session is stored keeps the throttle", async () => {
+    await register(email, password);
+    await revokeBeforeNextSession();
+    await expect(login(email, password)).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    expect(await throttleCount()).toBe("1");
+
+    expect(await login(email, password)).toHaveProperty("sessionId");
+    expect(await throttleCount()).toBeNull();
+  });
+
+  it("a second-factor login refused once its session is stored keeps the throttle", async () => {
+    await register(email, password);
+    const { backupCodes } = await enableTwoFactor(await loginAndGetAuthKey(email, password));
+    const finished = await login(email, password);
+    if (!finished || !("secondFactorRequired" in finished)) throw new Error("no challenge");
+
+    await revokeBeforeNextSession();
+    const caller = createCaller(buildTestContext(undefined));
+    await expect(
+      caller.login.verifySecondFactor({
+        challengeId: finished.challengeId,
+        code: backupCodes[0]!,
+      }),
+    ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    // The password's start and the code's claim.
+    expect(await throttleCount()).toBe("2");
+
+    const again = await login(email, password);
+    if (!again || !("secondFactorRequired" in again)) throw new Error("no challenge");
+    await caller.login.verifySecondFactor({
+      challengeId: again.challengeId,
+      code: backupCodes[1]!,
+    });
+    expect(await throttleCount()).toBeNull();
   });
 
   it("finishLogin → UNAUTHORIZED with the wrong password", async () => {
