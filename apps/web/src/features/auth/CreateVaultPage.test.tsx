@@ -22,7 +22,7 @@ let mockNewKit = false;
 let mockLinkKit: LinkKit | null = null;
 let mockPendingEmail: string | undefined;
 let mockNote: string | undefined;
-let mockLinkedKit: { unusedEmail?: string; usedSecretKey: boolean } | undefined;
+let mockLinkedKit: { unusedEmails?: string[]; usedSecretKey: boolean } | undefined;
 
 // The real `useCreateVault` over its two steps.
 vi.mock("@repo/client/src/hooks/use-create-local-vault", () => ({
@@ -43,7 +43,7 @@ vi.mock("@repo/client/src/hooks/use-link-account", async (importActual) => {
       linkedKit: () => mockLinkedKit,
     }),
     outdatedVaultKitNotes: actual.outdatedVaultKitNotes,
-    unusedKitNote: actual.unusedKitNote,
+    unusedKitNotes: actual.unusedKitNotes,
     CROSS_OUT_SECRET_KEY_NOTE: actual.CROSS_OUT_SECRET_KEY_NOTE,
     linkAccountErrorMessage: actual.linkAccountErrorMessage,
     LINK_REPLACED_KIT_NOTE: actual.LINK_REPLACED_KIT_NOTE,
@@ -428,7 +428,7 @@ describe("CreateVaultPage", () => {
     const FIRST_HOLDS =
       "The first emergency kit you saved, for new@example.com, is the one that holds.";
     const BOB_UNUSED = "The emergency kit you saved for bob@example.com isn't for this account.";
-    const bobsKit = { unusedEmail: "bob@example.com", usedSecretKey: false };
+    const bobsKit = { unusedEmails: ["bob@example.com"], usedSecretKey: false };
 
     it("back to the kit's email after another email's kit: says which one holds", async () => {
       expect(await linkAgain("new@example.com", { linkedKit: bobsKit })).toEqual([

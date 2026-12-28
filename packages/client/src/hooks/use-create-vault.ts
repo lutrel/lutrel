@@ -9,7 +9,7 @@ import {
   type LinkKit,
   type LinkSecretKey,
   outdatedVaultKitNotes,
-  unusedKitNote,
+  unusedKitNotes,
   useLinkAccount,
 } from "./use-link-account";
 
@@ -42,20 +42,20 @@ type RetryKits = {
 
 function retryKitNote({ email, vaultKitEmail, ...kits }: RetryKits): string | undefined {
   if (!vaultKitEmail) return;
-  const { unusedEmail, usedSecretKey } = kits.linked ?? {};
+  const { unusedEmails = [], usedSecretKey } = kits.linked ?? {};
   const crossOut = kits.vaultKitHasSecretKey;
   if (vaultKitEmail !== email)
     return outdatedVaultKitNotes({
       printedEmail: vaultKitEmail,
       email,
       hasSecretKey: crossOut,
-      unusedEmail,
+      unusedEmails,
     });
-  if (!unusedEmail) return;
+  if (unusedEmails.length === 0) return;
   return [
     `The first emergency kit you saved, for ${vaultKitEmail}, is the one that holds.`,
     crossOut && !usedSecretKey ? CROSS_OUT_SECRET_KEY_NOTE : undefined,
-    unusedKitNote(unusedEmail),
+    ...unusedKitNotes(unusedEmails),
   ]
     .filter(Boolean)
     .join(" ");

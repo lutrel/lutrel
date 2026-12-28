@@ -4,6 +4,7 @@ import {
   LINK_REPLACED_RECOVERY_NOTE,
   linkAccountErrorMessage,
   type NewRecoveryKey,
+  outdatedVaultKitNotes,
   type SecondFactorPrompt,
   SecondFactorPromptProvider,
   SessionContext,
@@ -799,7 +800,7 @@ describe("useLinkAccount with a secret key (ADR 0008 D4, Linking)", () => {
       expect(await result.current.linkAccount("alice@example.com", PASSWORD)).toBe(true);
     });
     expect(result.current.linkedKit()).toEqual({
-      unusedEmail: "bob@example.com",
+      unusedEmails: ["bob@example.com"],
       usedSecretKey: true,
     });
   });
@@ -855,18 +856,15 @@ describe("useLinkAccount with a secret key (ADR 0008 D4, Linking)", () => {
     expect(result.current.linkedNote()).toBeUndefined();
   });
 
-  /** Both kits name alice@example.com: the retry drew a second one, with a secret key. */
-  async function failRetryWithKit(create: Awaited<ReturnType<typeof failCreateVault>>) {
+  /** A refused retry that drew a kit with a secret key; for alice@example.com, both kits name it. */
+  async function failRetryWithKit(
+    create: Awaited<ReturnType<typeof failCreateVault>>,
+    email = "alice@example.com",
+  ) {
     registerLocalVault.mockRejectedValueOnce(new LinkRejectedError());
     let done!: Promise<unknown>;
     act(() => {
-      done = create.result.current.createAccount(
-        PASSWORD,
-        "",
-        "alice@example.com",
-        undefined,
-        true,
-      );
+      done = create.result.current.createAccount(PASSWORD, "", email, undefined, true);
     });
     await waitFor(() => expect(create.result.current.linkKit).not.toBeNull());
     await act(async () => {
@@ -900,6 +898,77 @@ describe("useLinkAccount with a secret key (ADR 0008 D4, Linking)", () => {
       expect(await result.current.linkAccount("bob@example.com", PASSWORD)).toBe(true);
     });
     expect(result.current.linkedNote()).toBe(FIRST_OF_TWO);
+  });
+
+  const CAROLS_UNUSED = "The emergency kit you saved for carol@example.com isn't for this account.";
+
+  /** Two kits naming alice@example.com, then one for carol@example.com. */
+  async function failTwoEmails() {
+    const create = await failCreateVault();
+    await failRetryWithKit(create);
+    await failRetryWithKit(create, "carol@example.com");
+    return create;
+  }
+
+  it("two kits naming the first email and one for a third: says which holds", async () => {
+    const create = await failTwoEmails();
+
+    await act(async () => {
+      expect(await create.result.current.createAccount(PASSWORD, "", "bob@example.com")).toBe(
+        "linked",
+      );
+    });
+    expect(create.result.current.linkedNote()).toBe(`${FIRST_OF_TWO} ${CAROLS_UNUSED}`);
+  });
+
+  it("the same, back on the first email: says which holds", async () => {
+    const create = await failTwoEmails();
+
+    await act(async () => {
+      expect(await create.result.current.createAccount(PASSWORD, "", "alice@example.com")).toBe(
+        "linked",
+      );
+    });
+    expect(create.result.current.linkedNote()).toBe(
+      `Account created. The first emergency kit you saved, for alice@example.com, is the one that holds. ${CAROLS_UNUSED}`,
+    );
+  });
+
+  it("kits for two other emails from Settings, then none of them: names both", async () => {
+    const { result } = renderLink();
+    for (const email of ["carol@example.com", "dan@example.com"]) {
+      registerLocalVault.mockRejectedValueOnce(new LinkRejectedError());
+      const { done } = await startWithKit(result, email);
+      await act(async () => {
+        result.current.onKitSaved();
+        expect(await done).toBe(false);
+      });
+    }
+
+    await act(async () => {
+      expect(await result.current.linkAccount("bob@example.com", PASSWORD)).toBe(true);
+    });
+    expect(result.current.linkedNote()).toBe(
+      `Account created. ${CAROLS_UNUSED} The emergency kit you saved for dan@example.com isn't for this account. Your vault's original emergency kit still holds.`,
+    );
+  });
+
+  it("several later kits for one email: doesn't call them the second", () => {
+    const note = outdatedVaultKitNotes({
+      printedEmail: "alice@example.com",
+      email: "bob@example.com",
+      hasSecretKey: false,
+      unusedEmails: [
+        "carol@example.com",
+        "alice@example.com",
+        "carol@example.com",
+        "alice@example.com",
+      ],
+    });
+    expect(note).toContain("The first emergency kit you saved still names alice@example.com.");
+    expect(note).toContain(
+      "The later emergency kits you saved for alice@example.com aren't for this account. The emergency kits you saved for carol@example.com aren't for this account.",
+    );
   });
 
   it("a saved kit whose pending link wasn't written is reused for its email only", async () => {

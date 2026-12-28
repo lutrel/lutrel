@@ -117,9 +117,10 @@ without a key shares it with the first account if that one was created unseen (n
 prints the wrong email for an account its recovery key opens: once linked, `useCreateVault`'s `linkedNote` names both
 emails and says to write the new one on it (and to cross out a secret key it holds); no new kit is made.
 When a link ends on the vault's own recovery key after a new kit was saved for another email, the note says which kit
-holds: "Create a vault", back on the first kit's email, that the first kit does; Settings, that the other kit isn't for
+holds: "Create a vault", back on the first kit's email, that the first kit does; Settings, that the other kits aren't for
 this account and the vault's original one holds. With two kits naming the old email (the vault's, and one drawn by a
-retry with a secret key), a link of another email says that the first one holds (`outdatedVaultKitNotes`).
+retry with a secret key), a link of another email says that the first one holds (`outdatedVaultKitNotes`). Every kit
+drawn while the form stays open is named (`unusedKitNotes`), not only the last.
 
 **The vault kit.** "Create a vault" with an account stores what the kit says (the normalized email, and whether it
 holds a secret key) in the transaction that creates the vault (`vaultKit` in `key_material`, sealed under the account

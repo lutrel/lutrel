@@ -146,7 +146,7 @@ export const LINK_ACCOUNT_INTRO =
 const LINK_KIT_DESCRIPTION =
   "Save these keys before the account is created. The new recovery key replaces this vault's current one once the account exists, so keep the old one until then. Neither is ever sent to the server.";
 
-export function unusedKitNote(email: string): string {
+function unusedKitNote(email: string): string {
   return `The emergency kit you saved for ${email} isn't for this account.`;
 }
 
@@ -167,18 +167,32 @@ function outdatedKitNote({ printedEmail, email, hasSecretKey, isFirst }: Outdate
   return hasSecretKey ? `${note} ${CROSS_OUT_SECRET_KEY_NOTE}` : note;
 }
 
+/** One note per email among the kits that aren't for the account, the vault kit's email first. */
+export function unusedKitNotes(emails: string[], printedEmail?: string): string[] {
+  const byPrinted = [...new Set(emails)].sort(
+    (a, b) => Number(b === printedEmail) - Number(a === printedEmail),
+  );
+  return byPrinted.map((email) => {
+    const several = emails.indexOf(email) !== emails.lastIndexOf(email);
+    if (email === printedEmail) {
+      return several
+        ? `The later emergency kits you saved for ${email} aren't for this account.`
+        : `The second emergency kit you saved for ${email} isn't for this account.`;
+    }
+    return several
+      ? `The emergency kits you saved for ${email} aren't for this account.`
+      : unusedKitNote(email);
+  });
+}
+
 /** The vault's own kit under another email, and any kit saved since that isn't for the account. */
 export function outdatedVaultKitNotes({
-  unusedEmail,
+  unusedEmails = [],
   ...own
-}: Omit<OutdatedKit, "isFirst"> & { unusedEmail?: string }): string {
-  const isFirst = unusedEmail === own.printedEmail;
-  const outdated = outdatedKitNote({ ...own, isFirst });
-  if (!unusedEmail) return outdated;
-  const unused = isFirst
-    ? `The second emergency kit you saved for ${unusedEmail} isn't for this account.`
-    : unusedKitNote(unusedEmail);
-  return `${outdated} ${unused}`;
+}: Omit<OutdatedKit, "isFirst"> & { unusedEmails?: string[] }): string {
+  const isFirst = unusedEmails.includes(own.printedEmail);
+  const unused = unusedKitNotes(unusedEmails, own.printedEmail);
+  return [outdatedKitNote({ ...own, isFirst }), ...unused].join(" ");
 }
 
 /** What the kit dialog of a link says, with another email's kit saved before: that one isn't for this account. */
@@ -486,7 +500,7 @@ export function useLinkAccount(onSecondFactor?: SecondFactorPrompt) {
     const held = heldKit.current;
     if (!held) return;
     held.saved = true;
-    savedKits.current.drawn = held.email;
+    savedKits.current.drawn.push(held.email);
     held.onSaved?.();
   }, [heldKit, savedKits]);
 
@@ -634,17 +648,20 @@ function successNote(
   return changedKeys ? `Account created. ${LINK_SIGNED_OUT_NOTE}` : undefined;
 }
 
-/** The kits saved for links so far: a new one's email, and the vault's own. */
-type SavedKits = { drawn?: string; own?: VaultKit };
+/** The kits saved for links so far: each new one's email, and the vault's own. */
+type SavedKits = { drawn: string[]; own?: VaultKit };
 
 function rememberKit(kits: SavedKits, keys: LinkKeys, creationRecovery: RecoveryKeySchema) {
-  if (holdsNewKit(keys, creationRecovery)) kits.drawn = keys.email;
+  if (holdsNewKit(keys, creationRecovery)) {
+    // A pending link's kit is counted already if it was drawn here.
+    if (!kits.drawn.includes(keys.email)) kits.drawn.push(keys.email);
+  }
   // The vault's own recovery key is only ever paired with the secret key of its own kit.
   else kits.own = { email: keys.email, hasSecretKey: true };
 }
 
-/** `unusedEmail`: a new kit was saved for it, and the account linked without its keys. */
-export type LinkedKit = { unusedEmail?: string; usedSecretKey: boolean };
+/** `unusedEmails`: one per new kit saved for another email than the account's, which linked without its keys. */
+export type LinkedKit = { unusedEmails?: string[]; usedSecretKey: boolean };
 
 type LinkResult = { accountNote?: string; note?: string; kit: LinkedKit };
 
@@ -659,17 +676,17 @@ function linkResult(
   // A new kit voids every earlier one, which its note says.
   if (holdsNewKit(keys, creationRecovery))
     return { accountNote, note: accountNote, kit: { usedSecretKey } };
-  const unusedEmail = kits.drawn === email ? undefined : kits.drawn;
-  const kitNote = heldKitNote(email, kits.own, unusedEmail, usedSecretKey);
+  const unusedEmails = kits.drawn.filter((drawn) => drawn !== email);
+  const kitNote = heldKitNote(email, kits.own, unusedEmails, usedSecretKey);
   const note = kitNote ? `${accountNote ?? "Account created."} ${kitNote}` : accountNote;
-  return { accountNote, note, kit: { unusedEmail, usedSecretKey } };
+  return { accountNote, note, kit: { unusedEmails, usedSecretKey } };
 }
 
 /** Which saved kit holds, when the vault's own recovery key opens the account. */
 function heldKitNote(
   email: string,
   own: VaultKit | undefined,
-  unusedEmail: string | undefined,
+  unusedEmails: string[],
   usedSecretKey: boolean,
 ): string | undefined {
   const crossOut = own !== undefined && own.hasSecretKey && !usedSecretKey;
@@ -678,15 +695,19 @@ function heldKitNote(
       printedEmail: own.email,
       email,
       hasSecretKey: crossOut,
-      unusedEmail,
+      unusedEmails,
     });
-  if (!unusedEmail) return;
-  const note = `The emergency kit you saved for ${unusedEmail} isn't for this account: your vault's original emergency kit still holds.`;
+  const [first, ...more] = unusedKitNotes(unusedEmails);
+  if (!first) return;
+  const note =
+    more.length === 0
+      ? `${first.slice(0, -1)}: your vault's original emergency kit still holds.`
+      : [first, ...more, "Your vault's original emergency kit still holds."].join(" ");
   return crossOut ? `${note} ${CROSS_OUT_SECRET_KEY_NOTE}` : note;
 }
 
 function useLinkedNotes() {
-  const savedKits = useRef<SavedKits>({});
+  const savedKits = useRef<SavedKits>({ drawn: [] });
   const linked = useRef<LinkResult>(undefined);
   // Refs: read right after the link, before a render.
   const linkedNote = useCallback(() => linked.current?.note, []);
