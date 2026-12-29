@@ -1,10 +1,20 @@
-import { generateKeyPairSync } from "node:crypto";
-import { desktopDeviceKey, desktopDevicePublicKey, signDesktopDeviceLogin } from "@repo/crypto";
+import { generateKeyPairSync, sign } from "node:crypto";
+import {
+  desktopDeviceKey,
+  desktopDeviceLoginMessage,
+  desktopDevicePublicKey,
+  signDesktopDeviceLogin,
+} from "@repo/crypto";
 import { COSE_ALG, DESKTOP_KEY_ALG } from "@repo/schema";
 import { fromBase64 } from "@repo/util";
 import { describe, expect, it } from "vitest";
 import { fakeAuthenticator } from "../../test/setup/fake-authenticator";
-import { credentialKey, verifyAssertion, verifyDeviceProof } from "./webauthn";
+import {
+  credentialKey,
+  isSupportedPublicKey,
+  verifyAssertion,
+  verifyDeviceProof,
+} from "./webauthn";
 
 const challenge = new Uint8Array(32).fill(7);
 const CHROME = `chrome-extension://${"a".repeat(32)}`;
@@ -155,7 +165,7 @@ describe("verifyDeviceProof", () => {
     return { key, credential };
   }
 
-  it("accepts the desktop device key's signature over the challenge", async () => {
+  it("accepts the desktop device key's two signatures over the challenge", async () => {
     const { key, credential } = await desktopKey();
     const signature = fromBase64(signDesktopDeviceLogin(key, challenge));
     expect(verifyDeviceProof({ signature }, credential, { challenge, origins })).toEqual({
@@ -169,11 +179,52 @@ describe("verifyDeviceProof", () => {
     const other = await desktopKey(8);
     const wrongChallenge = fromBase64(signDesktopDeviceLogin(key, new Uint8Array(32).fill(8)));
     const wrongKey = fromBase64(signDesktopDeviceLogin(other.key, challenge));
-    for (const signature of [wrongChallenge, wrongKey, new Uint8Array(64)])
+    for (const signature of [wrongChallenge, wrongKey, new Uint8Array(3373)])
       expect(verifyDeviceProof({ signature }, credential, { challenge, origins })).toEqual({
         ok: false,
         reason: "signature",
       });
+  });
+
+  it("refuses a desktop login when either signature is missing or wrong", async () => {
+    const { key, credential } = await desktopKey();
+    const good = fromBase64(signDesktopDeviceLogin(key, challenge));
+    const bad = fromBase64(signDesktopDeviceLogin((await desktopKey(8)).key, challenge));
+    const join = (ed25519: Uint8Array, mlDsa: Uint8Array) =>
+      new Uint8Array([...ed25519.subarray(0, 64), ...mlDsa.subarray(64)]);
+    const proofs = {
+      "wrong Ed25519": join(bad, good),
+      "wrong ML-DSA": join(good, bad),
+      "no Ed25519": good.slice(64),
+      "no ML-DSA": good.slice(0, 64),
+    };
+    expect(join(good, good)).toEqual(new Uint8Array(good));
+    for (const [name, signature] of Object.entries(proofs))
+      expect(verifyDeviceProof({ signature }, credential, { challenge, origins }), name).toEqual({
+        ok: false,
+        reason: "signature",
+      });
+  });
+
+  it("refuses the Ed25519-only device key of an earlier enrollment, in any form", () => {
+    const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+    const credential = {
+      publicKey: new Uint8Array(publicKey.export({ format: "der", type: "spki" })),
+      algorithm: -65537,
+      signCount: 0,
+    };
+    const signature = new Uint8Array(sign(null, desktopDeviceLoginMessage(challenge), privateKey));
+    const expected = { challenge, origins };
+    expect(verifyDeviceProof({ signature }, credential, expected).ok).toBe(false);
+    const relabelled = { ...credential, algorithm: DESKTOP_KEY_ALG };
+    expect(verifyDeviceProof({ signature }, relabelled, expected).ok).toBe(false);
+    const envelope = fakeAuthenticator("ed25519").assert(challenge, { key: privateKey });
+    const proof = {
+      authenticatorData: fromBase64(envelope.authenticatorData),
+      clientDataJSON: fromBase64(envelope.clientDataJSON),
+      signature: fromBase64(envelope.signature),
+    };
+    expect(verifyDeviceProof(proof, credential, expected)).toEqual({ ok: false, reason: "key" });
   });
 
   it("refuses a WebAuthn envelope for a desktop key: its holder can sign any bytes", async () => {
@@ -226,11 +277,20 @@ describe("verifyDeviceProof", () => {
   });
 });
 
-describe("credentialKey, desktop device key", () => {
-  it("takes an Ed25519 key only", async () => {
-    const key = await desktopDeviceKey(new Uint8Array(32).fill(9));
-    expect(credentialKey(fromBase64(desktopDevicePublicKey(key)), DESKTOP_KEY_ALG)).toBeDefined();
+describe("isSupportedPublicKey", () => {
+  it("takes a WebAuthn key of its algorithm only", () => {
     const ec = fakeAuthenticator("ec");
-    expect(credentialKey(fromBase64(ec.publicKey), DESKTOP_KEY_ALG)).toBeUndefined();
+    expect(isSupportedPublicKey(fromBase64(ec.publicKey), COSE_ALG.ES256)).toBe(true);
+    expect(isSupportedPublicKey(fromBase64(ec.publicKey), COSE_ALG.EdDSA)).toBe(false);
+  });
+
+  it("takes a desktop device key with both halves only", async () => {
+    const key = await desktopDeviceKey(new Uint8Array(32).fill(9));
+    const publicKey = fromBase64(desktopDevicePublicKey(key));
+    expect(isSupportedPublicKey(publicKey, DESKTOP_KEY_ALG)).toBe(true);
+    expect(isSupportedPublicKey(publicKey.slice(0, 32), DESKTOP_KEY_ALG)).toBe(false);
+    const ed25519 = fakeAuthenticator("ed25519");
+    expect(isSupportedPublicKey(fromBase64(ed25519.publicKey), DESKTOP_KEY_ALG)).toBe(false);
+    expect(isSupportedPublicKey(publicKey, COSE_ALG.EdDSA)).toBe(false);
   });
 });

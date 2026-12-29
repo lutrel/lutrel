@@ -1,5 +1,6 @@
 import { ExpectedAuthResult, KE1, KE3, RegistrationRecord } from "@cloudflare/opaque-ts";
 import {
+  decapsulateDeviceLogin,
   deviceLoginChallenge,
   deviceSessionKey,
   generateDeviceLoginKeyPair,
@@ -206,6 +207,29 @@ async function sessionAuthKey(sessionKey: string, authSalt: string): Promise<str
   wipe(sessionSecret);
   wipe(authKey);
   return rawAuthKey;
+}
+
+/** The session key of a device login (base64); refuses a malformed ciphertext. */
+async function openSessionKey(
+  log: LoginLog | undefined,
+  serverPrivateKey: string,
+  clientCiphertext: Uint8Array,
+  challenge: Uint8Array,
+): Promise<string> {
+  const privateKey = fromBase64(serverPrivateKey);
+  let sharedSecret: Uint8Array;
+  try {
+    sharedSecret = decapsulateDeviceLogin(privateKey, clientCiphertext);
+  } catch {
+    denyDeviceLogin(log, "finishDeviceLogin", "key_exchange");
+  } finally {
+    wipe(privateKey);
+  }
+  try {
+    return await deviceSessionKey(sharedSecret, challenge);
+  } finally {
+    wipe(sharedSecret);
+  }
 }
 
 type VerifiedLogin = {
@@ -476,8 +500,8 @@ export const loginRouter = router({
       });
     }),
 
-  // The WebAuthn challenge (or the desktop key's signed one) covers the nonce and both X25519 keys,
-  // so the proof vouches for the key agreement; see docs/architecture/auth.md (device login).
+  // The WebAuthn challenge (or the desktop key's signed one) covers the nonce, our public key and the
+  // client's ciphertext, so the proof vouches for the session key; see docs/architecture/auth.md (device login).
   startDeviceLogin: loggedProcedure
     .input(startDeviceLoginInputSchema)
     .output(startDeviceLoginOutputSchema)
@@ -527,11 +551,11 @@ export const loginRouter = router({
       if (Date.now() - credential.passwordVerifiedAt.getTime() > SESSION_MAX_AGE_MS)
         denyDeviceLogin(log, "finishDeviceLogin", "password_too_old");
 
-      const clientPublicKey = fromBase64(input.clientPublicKey);
+      const clientCiphertext = fromBase64(input.clientCiphertext);
       const challenge = deviceLoginChallenge(
         fromBase64(attempt.nonce),
         fromBase64(attempt.serverPublicKey),
-        clientPublicKey,
+        clientCiphertext,
       );
       const verified = verifyDeviceProof(
         {
@@ -565,9 +589,12 @@ export const loginRouter = router({
         .returning({ credentialId: deviceCredentialsTable.credentialId });
       if (!counted) denyDeviceLogin(log, "finishDeviceLogin", "sign_count");
 
-      const serverPrivateKey = fromBase64(attempt.serverPrivateKey);
-      const sessionKey = await deviceSessionKey(serverPrivateKey, clientPublicKey, challenge);
-      wipe(serverPrivateKey);
+      const sessionKey = await openSessionKey(
+        log,
+        attempt.serverPrivateKey,
+        clientCiphertext,
+        challenge,
+      );
       return await completeLogin(log, "finishDeviceLogin", {
         userId,
         emailHash: user.emailHash,

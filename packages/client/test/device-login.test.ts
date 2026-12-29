@@ -1,4 +1,5 @@
 import {
+  decapsulateDeviceLogin,
   deviceLoginChallenge,
   deviceSessionKeyBytes,
   generateDeviceLoginKeyPair,
@@ -30,7 +31,7 @@ type FinishInput = Parameters<LoginTRPCClient["login"]["finishDeviceLogin"]["mut
 
 function fakeServer({ twoFactor = false } = {}) {
   const keys = generateDeviceLoginKeyPair();
-  const state: { startError?: Error; finishError?: Error } = {};
+  const state: { startError?: Error; finishError?: Error; serverPublicKey?: Uint8Array } = {};
   const started: unknown[] = [];
   const finished: FinishInput[] = [];
   const trpc = {
@@ -42,7 +43,7 @@ function fakeServer({ twoFactor = false } = {}) {
           return {
             attemptId: "3f2b8c1e-9d4a-4f6b-8a2c-1e5d7b9f0a3c",
             nonce: toBase64(NONCE),
-            serverPublicKey: toBase64(keys.publicKey),
+            serverPublicKey: toBase64(state.serverPublicKey ?? keys.publicKey),
           };
         },
       },
@@ -64,7 +65,7 @@ function fakeServer({ twoFactor = false } = {}) {
 const noSession = async () => {};
 
 describe("startDeviceLogin", () => {
-  it("signs a challenge over both keys and ends up with the server's session key", async () => {
+  it("signs a challenge over the whole key exchange and ends up with the server's session key", async () => {
     const { trpc, keys, started, finished } = fakeServer();
     let session: { id: string; key: Uint8Array; salt: Uint8Array } | undefined;
 
@@ -80,8 +81,8 @@ describe("startDeviceLogin", () => {
     expect(started).toEqual([{ credentialId: "credential-1" }]);
     const [input] = finished;
     if (!input || !session) throw new Error("login not finished");
-    const clientPublicKey = fromBase64(input.clientPublicKey);
-    expect(pending.challenge).toEqual(deviceLoginChallenge(NONCE, keys.publicKey, clientPublicKey));
+    const ciphertext = fromBase64(input.clientCiphertext);
+    expect(pending.challenge).toEqual(deviceLoginChallenge(NONCE, keys.publicKey, ciphertext));
     expect(input).toMatchObject({
       attemptId: "3f2b8c1e-9d4a-4f6b-8a2c-1e5d7b9f0a3c",
       ...ASSERTION,
@@ -89,7 +90,10 @@ describe("startDeviceLogin", () => {
     });
     expect(session.id).toBe(SUCCESS.sessionId);
     expect(session.key).toEqual(
-      await deviceSessionKeyBytes(keys.privateKey, clientPublicKey, pending.challenge),
+      await deviceSessionKeyBytes(
+        decapsulateDeviceLogin(keys.privateKey, ciphertext),
+        pending.challenge,
+      ),
     );
     const { sessionId: _, ...account } = SUCCESS;
     expect(login).toEqual({ ...account, email: "alice@example.com" });
@@ -125,6 +129,15 @@ describe("startDeviceLogin", () => {
     const { trpc, state } = fakeServer();
     state.startError = err;
     await expect(startDeviceLogin(trpc, "credential-1")).rejects.toBeInstanceOf(expected);
+  });
+
+  it("reports a server public key that can't be used as a server failure", async () => {
+    const { trpc, state } = fakeServer();
+    // The right length, but coefficients past ML-KEM's modulus.
+    state.serverPublicKey = new Uint8Array(1216).fill(0xff);
+    await expect(startDeviceLogin(trpc, "credential-1")).rejects.toBeInstanceOf(
+      LoginUnreachableError,
+    );
   });
 
   it.each([

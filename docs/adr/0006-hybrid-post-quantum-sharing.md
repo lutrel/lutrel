@@ -73,8 +73,9 @@ Trade-offs:
 - **OPAQUE** (login, registration): an attacker who records a login can't decrypt anything later with a quantum
   computer alone; the account key never travels. A post-quantum OPAQUE isn't standardised. Its curve is a separate
   decision (PB-208).
-- **Device login** (web biometric, extension, desktop Touch ID; X25519 ephemerals and Ed25519 / WebAuthn
-  signatures): it produces a session key for signing requests, not long-term secrets. Breaking it later gives no
+- **Device login signatures** of the web app and the extension (WebAuthn): the authenticator decides. The key
+  exchange of every device login is X-Wing and the desktop app also signs with ML-DSA-65 since 2026-12-29 (ADR 0004,
+  amendment). It produces a session key for signing requests, not long-term secrets: breaking it later gives no
   access to recorded data.
 - **Passkeys / WebAuthn**: the authenticators decide their algorithms.
 - **Desktop native messaging pairing** (Ed25519 / X25519): the sealed login bundle crosses a local socket, not the

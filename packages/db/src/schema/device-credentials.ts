@@ -17,7 +17,8 @@ export const deviceCredentialsTable = pgTable(
       .notNull()
       .references(() => usersTable.userId, { onDelete: "cascade" }),
 
-    // SubjectPublicKeyInfo (DER), base64, and its COSE algorithm.
+    // Base64 of the SubjectPublicKeyInfo (DER), or of the desktop key's two halves (ADR 0004), and
+    // its COSE algorithm.
     publicKey: varchar().notNull(),
     algorithm: integer().notNull(),
     // The authenticator's signature counter: a value that doesn't grow means a cloned credential.

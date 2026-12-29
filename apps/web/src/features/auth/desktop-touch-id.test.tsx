@@ -1,14 +1,14 @@
-import { createPublicKey, verify } from "node:crypto";
 import { SessionContext, SessionProvider, ShortcutProvider } from "@repo/client";
 import { staleDeviceCredentialKey } from "@repo/client/src/preferences/preference-keys";
 import { setBiometricAuthenticator } from "@repo/client/src/util/biometric-authenticator";
 import {
   createUserKeyPair,
   createVault,
-  desktopDeviceLoginMessage,
   deviceLoginChallenge,
   generateDeviceLoginKeyPair,
   genKey,
+  isDesktopDevicePublicKey,
+  verifyDesktopDeviceLogin,
 } from "@repo/crypto";
 import { DESKTOP_KEY_ALG, type LoginSuccess, type MemberVault } from "@repo/schema";
 import { type LocalProfile, secretsStore } from "@repo/store";
@@ -60,7 +60,7 @@ function unauthorized() {
 
 type FinishInput = {
   attemptId: string;
-  clientPublicKey: string;
+  clientCiphertext: string;
   authenticatorData?: string;
   signature: string;
 };
@@ -86,15 +86,10 @@ const trpcClient = {
         const challenge = deviceLoginChallenge(
           attempt.nonce,
           attempt.publicKey,
-          fromBase64(input.clientPublicKey),
+          fromBase64(input.clientCiphertext),
         );
-        const key = createPublicKey({
-          key: Buffer.from(fromBase64(credential.publicKey)),
-          format: "der",
-          type: "spki",
-        });
-        const message = Buffer.from(desktopDeviceLoginMessage(challenge));
-        if (!verify(null, message, key, Buffer.from(fromBase64(input.signature))))
+        const publicKey = fromBase64(credential.publicKey);
+        if (!verifyDesktopDeviceLogin(publicKey, fromBase64(input.signature), challenge))
           throw unauthorized();
         return server.account;
       }),
@@ -302,12 +297,7 @@ describe("desktop app unlock with Touch ID, linked profile", () => {
   it("registers a device key, not a stored secret", async () => {
     const { devicePublicKey } = await enrolledLinkedVault();
     expect(devicePublicKey.algorithm).toBe(DESKTOP_KEY_ALG);
-    const key = createPublicKey({
-      key: Buffer.from(fromBase64(devicePublicKey.publicKey)),
-      format: "der",
-      type: "spki",
-    });
-    expect(key.asymmetricKeyType).toBe("ed25519");
+    expect(isDesktopDevicePublicKey(fromBase64(devicePublicKey.publicKey))).toBe(true);
   });
 
   it("signs in to the server with the same prompt: online without the password", async () => {

@@ -63,12 +63,14 @@ no account predates it.
 Web biometric unlock (`useEnrollBiometric`, `biometricUnlock`): the WebAuthn PRF output wraps only the account key.
 A linked profile also registers the credential's public key (`user.registerDeviceCredential`, fresh password login,
 `device_credentials`; `biometricDeviceLogin` in the material), and the same prompt then signs a device login:
-`login.startDeviceLogin` (nonce + server ephemeral X25519, `devicelogin:<attemptId>`, 5 min) → the WebAuthn challenge is
-`deviceLoginChallenge(nonce, serverPub, clientPub)` → `login.finishDeviceLogin` (assertion checked in
-`apps/server/src/auth/webauthn.ts`: origin in `webAuthnOrigins` and the rpId hash it is configured with (never read from the
-client data), UP + UV, signature, growing counter;
-session key = HKDF of the X25519 secret, `deviceSessionKey`), then two-factor as for a password login. Such a session is
-`passwordless`: never fresh auth and no reset of the password throttle. A credential stops logging in
+`login.startDeviceLogin` (nonce + the server's ephemeral X-Wing public key, `devicelogin:<attemptId>`, 5 min) → the
+client encapsulates to that key (`encapsulateDeviceLogin`) before the prompt, so the WebAuthn challenge
+`deviceLoginChallenge(nonce, serverPub, clientCiphertext)` covers the whole key exchange → `login.finishDeviceLogin`
+with the ciphertext (assertion checked in `apps/server/src/auth/webauthn.ts`: origin in `webAuthnOrigins` and the rpId
+hash it is configured with (never read from the client data), UP + UV, signature, growing counter; session key = HKDF of
+the X-Wing secret, salted with the challenge, `deviceSessionKey`), then two-factor as for a password login. X-Wing is
+X25519 + ML-KEM-768 (ADR 0004, amended); the assertion stays classical, its algorithm is the authenticator's. Such a
+session is `passwordless`: never fresh auth and no reset of the password throttle. A credential stops logging in
 `SESSION_MAX_AGE_MS` after its last password login (`passwordVerifiedAt`); `useLinkDeviceCredential` (unlocked tree) links it
 to every session of the device (`user.linkDeviceCredential`, a password session also renews it, up to that session's login time, never backwards). Revoking a session deletes
 its device's credential (`Session.deviceCredentialId`), revoke-others every other one, a password change / recovery all of
@@ -88,7 +90,7 @@ id>`, `moz-extension://<sha256 of the gecko id, each nibble a–p>`. The server 
 `parseWebAuthnOrigins`, `apps/server/src/util/allowed-origins.ts`); a web origin keeps its own host. They are not CORS
 origins. The host starts the login when the popup asks for the prompt (`biometricPrompt` carries the challenge),
 the popup signs it with the unlock's prompt, and the host finishes it after the unlock (`host/device-login.ts`):
-its X25519 key and the session key never leave the host. Same rules as web (`passwordless`, two-factor, the
+its X-Wing secret and the session key never leave the host. Same rules as web (`passwordless`, two-factor, the
 credential's `SESSION_MAX_AGE_MS` since the last password login, renewed by `useLinkDeviceCredential` in the host);
 a code goes with the unlock as for a password unlock, none or a wrong one locks again.
 Desktop app (`apps/desktop`, origin `tauri://localhost`): no WebAuthn (no rpId domain there), Touch ID instead (below).
@@ -103,16 +105,21 @@ opens, `kSecAccessControlBiometryCurrentSet`, apps/desktop/CLAUDE.md, Touch ID) 
 it as the PRF output would be (`wrapAccountKeyWithPrf`; a random 32-byte credential id, no PRF salt) in the
 profile database. Unlocking reads the secret behind the Touch ID prompt (`biometric_unlock`) and unwraps.
 
-Device login (ADR 0004): the secret also derives the **device key**, an Ed25519 key (`desktopDeviceKey`, HKDF
-`lutrel/desktop-device-key/v1`), never stored. A linked profile's enrollment registers its public half like a WebAuthn
-credential (`user.registerDeviceCredential`, fresh password login, algorithm `DESKTOP_KEY_ALG`, -65537 in COSE's
+Device login (ADR 0004): the secret also derives the **device key**, an Ed25519 and an ML-DSA-65 key
+(`desktopDeviceKey`, HKDF `lutrel/desktop-device-key/v2`, one seed each), never stored. A linked profile's enrollment
+registers its public halves (Ed25519 ‖ ML-DSA-65, 1984 bytes) like a WebAuthn credential
+(`user.registerDeviceCredential`, fresh password login, algorithm `DESKTOP_KEY_ALG`, -65538 in COSE's
 private-use range), so it needs the server as on the web (`canEnrollBiometric`); an enrollment from before it (no
-`biometricDeviceLogin`) is offered again. The unlock's one prompt then also signs the device login: `desktopTouchId`
-signs `desktopDeviceLoginMessage(challenge)` (`lutrel/desktop-device-login/v1` + the `deviceLoginChallenge` of the
-web flow, so the signature covers both X25519 keys) and sends the signature alone, no `authenticatorData` /
-`clientDataJSON`. The server (`verifyDeviceProof`, `apps/server/src/auth/webauthn.ts`) takes only that form for a
-`DESKTOP_KEY_ALG` credential and only a full assertion for a WebAuthn one; there is no counter (`signCount` stays 0).
-Everything after is the web device login: session key from the X25519 agreement, `passwordless` (never fresh auth),
+`biometricDeviceLogin`) is offered again, and one with the Ed25519-only key (-65537) is refused by the server like a
+revoked one, so Touch ID is set up again after the next password unlock. The unlock's one prompt then also signs the
+device login: `desktopTouchId` signs `desktopDeviceLoginMessage(challenge)` (`lutrel/desktop-device-login/v2` + the
+`deviceLoginChallenge` of the web flow, so it covers the whole key exchange) with both keys and sends the two
+signatures alone, no `authenticatorData` / `clientDataJSON`. The server (`verifyDeviceProof`,
+`apps/server/src/auth/webauthn.ts`) takes only that form for a
+`DESKTOP_KEY_ALG` credential, refuses it when either signature is missing or wrong
+(`verifyDesktopDeviceLogin`), and takes only a full assertion for a WebAuthn one; there is no counter
+(`signCount` stays 0).
+Everything after is the web device login: session key from the X-Wing exchange, `passwordless` (never fresh auth),
 two-factor, `SESSION_MAX_AGE_MS` since the last password login, `useLinkDeviceCredential`, so a linked profile is
 `online` after a Touch ID unlock and syncs and streams without the password; `useReconnect` reconnects through the
 prompt (`reconnectWithDevice`, through the installed `BiometricAuthenticator`). Revoking the Mac's session (Settings →

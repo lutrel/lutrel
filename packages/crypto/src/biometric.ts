@@ -28,7 +28,7 @@ export type EnrolledBiometric = {
   devicePublicKey?: DeviceCredentialPublicKey;
 };
 
-/** What the server verifies of a device login, base64: a WebAuthn assertion, or only the signature
+/** What the server verifies of a device login, base64: a WebAuthn assertion, or only the signatures
  * of the desktop app's device key (`signDesktopDeviceLogin`). */
 export type DeviceAssertion = {
   authenticatorData?: string;

@@ -1,4 +1,4 @@
-import { deviceLoginChallenge, generateDeviceLoginKeyPair, genKey } from "@repo/crypto";
+import { deviceLoginChallenge, encapsulateDeviceLogin, genKey } from "@repo/crypto";
 import { accountEventsTable, db, usersTable } from "@repo/db";
 import { SECOND_FACTOR_EXPIRED } from "@repo/schema";
 import { fromBase64, toBase64 } from "@repo/util";
@@ -160,18 +160,15 @@ describe("login racing a password change (real Postgres + Redis)", () => {
     const started = await caller.login.startDeviceLogin({
       credentialId: authenticator.credentialId,
     });
-    const client = generateDeviceLoginKeyPair();
-    const challenge = deviceLoginChallenge(
-      fromBase64(started.nonce),
-      fromBase64(started.serverPublicKey),
-      client.publicKey,
-    );
+    const serverPublicKey = fromBase64(started.serverPublicKey);
+    const { ciphertext } = encapsulateDeviceLogin(serverPublicKey);
+    const challenge = deviceLoginChallenge(fromBase64(started.nonce), serverPublicKey, ciphertext);
     const before = await snapshot("device");
     await revokeBeforeNextSession();
     await expect(
       caller.login.finishDeviceLogin({
         attemptId: started.attemptId,
-        clientPublicKey: toBase64(client.publicKey),
+        clientCiphertext: toBase64(ciphertext),
         ...authenticator.assert(challenge),
         authSalt: toBase64(genKey()),
       }),

@@ -1,6 +1,6 @@
 # ADR 0004 — Desktop Touch ID signs in with a device key, not a stored session secret
 
-- **Status:** Accepted
+- **Status:** Accepted (amended 2026-12-29: X-Wing key exchange, ML-DSA-65 next to Ed25519)
 - **Date:** 2026-12-13
 - **Tracking:** PB-136 (follow-up of PB-126)
 
@@ -55,3 +55,26 @@ which makes macOS drop the item, ends it too.
   credentials (`docs/security/threat-model-inputs.md`, Open items).
 - Existing Touch ID enrollments of linked profiles carry no device login; the app offers enrollment again after the
   next password unlock.
+
+## Amendment 2026-12-29: post-quantum key exchange and signature (PB-212)
+
+Neither a recorded login nor, on the desktop, a forged proof should rest on elliptic curves alone. The gain is small:
+device login protects sessions, not vault keys, and post-quantum TLS already covers recorded traffic.
+
+- **Key exchange, every device login (web, extension, desktop):** X-Wing (X25519 + ML-KEM-768, ADR 0006) replaces the
+  two X25519 ephemerals. `startDeviceLogin` answers with the server's ephemeral public key (1216 bytes), the client
+  encapsulates to it before it signs and sends the ciphertext (1120 bytes) with `finishDeviceLogin`: the same two
+  round trips. The challenge (`lutrel/device-login/v2`) hashes the nonce, that public key and that ciphertext, and
+  salts the session key (`lutrel/device-session/v2`). Both sides drop their halves with the login.
+- **Desktop signature:** the device key is an Ed25519 and an ML-DSA-65 key (FIPS 204, category 3 like ML-KEM-768),
+  two seeds from one HKDF of the Touch ID secret (`lutrel/desktop-device-key/v2`, 64 bytes). Both sign
+  `lutrel/desktop-device-login/v2` + the challenge. Public key and signature are the Ed25519 half followed by the
+  ML-DSA half, fixed sizes (1984 and 3373 bytes), and the server requires both signatures: a proof with one missing
+  has the wrong size, one with either wrong is refused. So a forgery has to break both schemes.
+- **A new algorithm id**, `DESKTOP_KEY_ALG` -65538. An Ed25519-only credential (-65537) matches no algorithm the
+  server verifies: its login is refused, the app forgets the enrollment and offers Touch ID again after the next
+  password unlock. No migration (there are no users yet) and no fallback; the column is an unbounded `varchar`.
+- **Web and extension signatures stay classical:** the platform authenticator picks from `SUPPORTED_COSE_ALGS`. ML-DSA
+  joins that list once browsers and operating systems support it.
+- ML-DSA-65 comes from `@noble/post-quantum`, as X-Wing does, on the server too (Bun's `node:crypto` isn't relied on
+  for it): no independent audit, no constant-time claim. The Ed25519 half doesn't depend on it.

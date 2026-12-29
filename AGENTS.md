@@ -125,8 +125,8 @@ X-Wing(memberPublicKey) + X25519(senderPrivKey, memberPublicKey) ──HKDF─�
  mobile autofill entries hold decrypted login passwords, under a biometric-gated device key)
 
 sessionKey ──HKDF──► sessionSecret ──HKDF(+salt)──► authKey (HMAC signing)
-X25519(device login ephemerals) ──HKDF(challenge)──► sessionKey   (web biometric device login)
-desktop Touch ID secret ──HKDF──► Ed25519 device key   (signs the desktop device login; ADR 0004)
+X-Wing(device login, server's ephemeral key) ──HKDF(challenge)──► sessionKey   (web, extension, desktop; ADR 0004)
+desktop Touch ID secret ──HKDF──► Ed25519 + ML-DSA-65 device key   (both sign the desktop device login; ADR 0004)
 ```
 
 Every record lives in one vault and is encrypted with that vault's key. Email is stored encrypted

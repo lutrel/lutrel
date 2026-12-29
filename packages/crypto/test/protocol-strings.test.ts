@@ -25,17 +25,19 @@ describe("protocol strings", () => {
       mailDomain,
       hkdfInfo.serverAccountKey,
       hkdfInfo.opaquePasswordSecretKey,
+      hkdfInfo.desktopDeviceKey,
     ].map(toString);
     expect(actual).toEqual([
       "lutrel/seal/auth/v2",
       "lutrel/opaque-password/v1",
-      "lutrel/device-session/v1",
+      "lutrel/device-session/v2",
       "lutrel/seal/anonymous/v2",
       "lutrel/device-name-hash/v1",
       "lutrel/email-code/v1",
       "lutrel/mail-domain/v1",
       "lutrel/server-account-key/v1",
       "lutrel/opaque-password/secret-key/v1",
+      "lutrel/desktop-device-key/v2",
     ]);
   });
 
@@ -62,7 +64,8 @@ describe("protocol strings", () => {
         "lutrel/vault-key-seal/v2/${vaultId}/${keyVersion}",
       ],
     ],
-    ["device-login.ts", ["lutrel/device-login/v1"]],
+    ["device-login.ts", ["lutrel/device-login/v2"]],
+    ["desktop-device-key.ts", ["lutrel/desktop-device-login/v2"]],
     [
       "vault-data.ts",
       [

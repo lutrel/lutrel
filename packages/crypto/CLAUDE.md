@@ -78,6 +78,13 @@ is verified out of band by its `publicKeyFingerprint` (30 digits, over both halv
 RFC 9881's seed form (`mlDsa44Pkcs8`), the public key as SPKI; the test checks both against Node's WebCrypto. The
 expanded secret key exists only inside one call and is wiped after it.
 
+## Device login (ADR 0004)
+
+`device-login.ts`: the X-Wing key exchange, the challenge over it and the session key, for web, extension and desktop.
+`desktop-device-key.ts`: the desktop app's device key, Ed25519 + ML-DSA-65 (`ml_dsa65`, pure, empty context) from the
+Touch ID secret. Key, public key and signature are the Ed25519 half ‖ the ML-DSA half; `verifyDesktopDeviceLogin` (the
+server's check) needs both signatures. A changed format means new `v3` strings and a new `DESKTOP_KEY_ALG`.
+
 ## Sharing keypair and seals (ADR 0006)
 
 Public key `X-Wing (1216 bytes) ‖ X25519 sender key (32)`, private key the two 32-byte seeds (64). X-Wing is

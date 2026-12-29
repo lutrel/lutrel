@@ -5,7 +5,7 @@ import {
   deriveOpaquePassword,
   deviceLoginChallenge,
   deviceSessionKeyBytes,
-  generateDeviceLoginKeyPair,
+  encapsulateDeviceLogin,
   genSalt,
   normalizeEmail,
   OPAQUE_SERVER_IDENTITY,
@@ -265,15 +265,15 @@ export type PendingDeviceLogin = {
     email: string,
     onSecondFactor?: SecondFactorPrompt,
   ) => Promise<AccountLogin>;
-  /** Drop a login that won't be finished (wipes its key); a no-op after `finish`. */
+  /** Drop a login that won't be finished (wipes its secret); a no-op after `finish`. */
   discard: () => void;
 };
 
 /**
  * Start a login with the device credential behind the biometric unlock
- * (`login.startDeviceLogin`). The session key comes from an X25519 agreement
- * whose keys the signed challenge covers. Throws like `loginWithOpaquePassword`;
- * a credential or assertion the server refuses is `DeviceLoginRejectedError`.
+ * (`login.startDeviceLogin`). The session key comes from an X-Wing encapsulation
+ * to the server's ephemeral key, all of it covered by the signed challenge.
+ * Throws like `loginWithOpaquePassword`; a credential or assertion the server refuses is `DeviceLoginRejectedError`.
  */
 export async function startDeviceLogin(
   trpc: LoginTRPCClient,
@@ -288,14 +288,14 @@ export async function startDeviceLogin(
   } catch (err) {
     throw requestFailure(err, DeviceLoginRejectedError);
   }
-  const { privateKey, publicKey } = generateDeviceLoginKeyPair();
   const serverPublicKey = fromBase64(started.serverPublicKey);
-  const challenge = deviceLoginChallenge(fromBase64(started.nonce), serverPublicKey, publicKey);
+  const { ciphertext, sharedSecret } = encapsulateTo(serverPublicKey);
+  const challenge = deviceLoginChallenge(fromBase64(started.nonce), serverPublicKey, ciphertext);
 
   let used = false;
   function discard() {
     used = true;
-    wipe(privateKey);
+    wipe(sharedSecret);
   }
 
   async function finish(
@@ -307,7 +307,7 @@ export async function startDeviceLogin(
     if (used) throw new DeviceLoginRejectedError();
     let sessionKey: Uint8Array;
     try {
-      sessionKey = await deviceSessionKeyBytes(privateKey, serverPublicKey, challenge);
+      sessionKey = await deviceSessionKeyBytes(sharedSecret, challenge);
     } finally {
       discard();
     }
@@ -342,7 +342,7 @@ export async function startDeviceLogin(
         finishDeviceLoginOutputSchema,
         await trpc.login.finishDeviceLogin.mutate({
           attemptId: started.attemptId,
-          clientPublicKey: toBase64(publicKey),
+          clientCiphertext: toBase64(ciphertext),
           ...assertion,
           authSalt: toBase64(authSalt),
         }),
@@ -356,6 +356,15 @@ export async function startDeviceLogin(
   }
 
   return { challenge, startedAt: Date.now(), finish, discard };
+}
+
+/** A public key of the right size that isn't an X-Wing key is a malformed answer of the server. */
+function encapsulateTo(serverPublicKey: Uint8Array) {
+  try {
+    return encapsulateDeviceLogin(serverPublicKey);
+  } catch {
+    throw new LoginUnreachableError();
+  }
 }
 
 /** Ask for codes until one is right, the user cancels or the challenge is gone. */

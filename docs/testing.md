@@ -158,6 +158,7 @@ Database work the server doesn't await goes through `inBackground` (`apps/server
 - `no-secret-leak.int.test.ts` *(new)* — captures every outbound tRPC body during a real register + login flow and deep-greps for the plaintext password and the recoveryKey hex. Asserts neither string ever appears in any captured payload. This is the migrated, more authoritative version of the assertion that previously lived in `packages/client/src/register.test.ts` against a mocked tRPC caller.
 - `record.int.test.ts` *(new)* — CRUD round-trip on records for an authenticated session (signed requests). Replaces the colocated `apps/server/src/record/router.test.ts` happy-path coverage.
 - `device-login.int.test.ts` — device login (web biometric unlock): a WebAuthn credential registered by a fresh password login logs in without the password; nothing that logs in is stored on the device.
+  The desktop device key's login needs both its signatures.
 - `admin.int.test.ts` — the admin CLI (`runAdmin`): user count / list / find without an email or session id in the
   output, disable (login, device login, recovery and every session refused, streams end) and enable, delete with and
   without `--force`, invite list / revoke (a revoked invite can't register, expired and redeemed ones drop out).

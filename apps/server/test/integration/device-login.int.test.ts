@@ -3,7 +3,7 @@ import {
   desktopDevicePublicKey,
   deviceLoginChallenge,
   deviceSessionKey,
-  generateDeviceLoginKeyPair,
+  encapsulateDeviceLogin,
   genKey,
   signDesktopDeviceLogin,
 } from "@repo/crypto";
@@ -70,10 +70,12 @@ async function deviceLogin(
   assert: (challenge: Uint8Array) => ReturnType<Authenticator["assert"]> = (c) =>
     authenticator.assert(c),
 ) {
-  const { caller, input, finished, client, serverPublicKey, challenge, authSalt } =
-    await finishDeviceLogin(authenticator, assert);
+  const { caller, input, finished, sharedSecret, challenge, authSalt } = await finishDeviceLogin(
+    authenticator,
+    assert,
+  );
   if ("secondFactorRequired" in finished) throw new Error("second factor required");
-  const sessionKey = await deviceSessionKey(client.privateKey, serverPublicKey, challenge);
+  const sessionKey = await deviceSessionKey(sharedSecret, challenge);
   return {
     session: { sessionId: finished.sessionId, authKey: await deriveAuthKey(sessionKey, authSalt) },
     finished,
@@ -90,22 +92,18 @@ async function finishDeviceLogin(
   const started = await caller.login.startDeviceLogin({
     credentialId: authenticator.credentialId,
   });
-  const client = generateDeviceLoginKeyPair();
   const serverPublicKey = fromBase64(started.serverPublicKey);
-  const challenge = deviceLoginChallenge(
-    fromBase64(started.nonce),
-    serverPublicKey,
-    client.publicKey,
-  );
+  const { ciphertext, sharedSecret } = encapsulateDeviceLogin(serverPublicKey);
+  const challenge = deviceLoginChallenge(fromBase64(started.nonce), serverPublicKey, ciphertext);
   const authSalt = genKey();
   const input = {
     attemptId: started.attemptId,
-    clientPublicKey: toBase64(client.publicKey),
+    clientCiphertext: toBase64(ciphertext),
     ...assert(challenge),
     authSalt: toBase64(authSalt),
   };
   const finished = await caller.login.finishDeviceLogin(input);
-  return { caller, input, finished, client, serverPublicKey, challenge, authSalt };
+  return { caller, input, finished, sharedSecret, challenge, authSalt };
 }
 
 describe("device login (real Postgres + Redis)", () => {
@@ -360,30 +358,27 @@ describe("desktop Touch ID device login (real Postgres + Redis)", () => {
   async function desktopLogin(
     { deviceKey, credentialId }: { deviceKey: Uint8Array; credentialId: string },
     extra: Record<string, string> = {},
+    change: (signature: string) => string = (signature) => signature,
   ) {
     const caller = createCaller(buildTestContext(undefined, "Mac"));
     const started = await caller.login.startDeviceLogin({ credentialId });
-    const client = generateDeviceLoginKeyPair();
     const serverPublicKey = fromBase64(started.serverPublicKey);
-    const challenge = deviceLoginChallenge(
-      fromBase64(started.nonce),
-      serverPublicKey,
-      client.publicKey,
-    );
+    const { ciphertext, sharedSecret } = encapsulateDeviceLogin(serverPublicKey);
+    const challenge = deviceLoginChallenge(fromBase64(started.nonce), serverPublicKey, ciphertext);
     const authSalt = genKey();
     const finished = await caller.login.finishDeviceLogin({
       attemptId: started.attemptId,
-      clientPublicKey: toBase64(client.publicKey),
-      signature: signDesktopDeviceLogin(deviceKey, challenge),
+      clientCiphertext: toBase64(ciphertext),
+      signature: change(signDesktopDeviceLogin(deviceKey, challenge)),
       authSalt: toBase64(authSalt),
       ...extra,
     });
     if ("secondFactorRequired" in finished) throw new Error("second factor required");
-    const sessionKey = await deviceSessionKey(client.privateKey, serverPublicKey, challenge);
+    const sessionKey = await deviceSessionKey(sharedSecret, challenge);
     return { sessionId: finished.sessionId, authKey: await deriveAuthKey(sessionKey, authSalt) };
   }
 
-  it("logs in with the device key's signature alone, any number of times", async () => {
+  it("logs in with the device key's two signatures alone, any number of times", async () => {
     await register(email, password);
     const desktop = await enrollDesktop(await loginAndGetAuthKey(email, password));
 
@@ -415,6 +410,57 @@ describe("desktop Touch ID device login (real Postgres + Redis)", () => {
 
     await expect(desktopLogin({ ...desktop, deviceKey: other })).rejects.toMatchObject({
       code: "UNAUTHORIZED",
+    });
+  });
+
+  it("refuses a login without the ML-DSA or the Ed25519 signature", async () => {
+    await register(email, password);
+    const desktop = await enrollDesktop(await loginAndGetAuthKey(email, password));
+    const cut = (from: number, to?: number) => (signature: string) =>
+      toBase64(fromBase64(signature).slice(from, to));
+
+    for (const strip of [cut(0, 64), cut(64)])
+      await expect(desktopLogin(desktop, {}, strip)).rejects.toMatchObject({
+        code: "UNAUTHORIZED",
+      });
+  });
+
+  it("refuses a signed ciphertext that doesn't open", async () => {
+    await register(email, password);
+    const { deviceKey, credentialId } = await enrollDesktop(
+      await loginAndGetAuthKey(email, password),
+    );
+    const caller = createCaller(buildTestContext(undefined, "Mac"));
+    const started = await caller.login.startDeviceLogin({ credentialId });
+    // Two bytes too long, which its base64 length doesn't show.
+    const ciphertext = new Uint8Array(1122);
+    const challenge = deviceLoginChallenge(
+      fromBase64(started.nonce),
+      fromBase64(started.serverPublicKey),
+      ciphertext,
+    );
+    await expect(
+      caller.login.finishDeviceLogin({
+        attemptId: started.attemptId,
+        clientCiphertext: toBase64(ciphertext),
+        signature: signDesktopDeviceLogin(deviceKey, challenge),
+        authSalt: toBase64(genKey()),
+      }),
+    ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+  });
+
+  it("registers no key without its ML-DSA half", async () => {
+    await register(email, password);
+    const session = await loginAndGetAuthKey(email, password);
+    const publicKey = fromBase64(desktopDevicePublicKey(await desktopDeviceKey(genKey())));
+    const input = {
+      credentialId: toBase64(genKey()),
+      publicKey: toBase64(publicKey.slice(0, 32)),
+      algorithm: DESKTOP_KEY_ALG,
+    };
+    const caller = await signed(session, "mutation", "user.registerDeviceCredential", input);
+    await expect(caller.user.registerDeviceCredential(input)).rejects.toMatchObject({
+      code: "BAD_REQUEST",
     });
   });
 

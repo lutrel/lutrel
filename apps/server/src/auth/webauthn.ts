@@ -1,5 +1,5 @@
 import { createHash, createPublicKey, type KeyObject, verify } from "node:crypto";
-import { desktopDeviceLoginMessage } from "@repo/crypto";
+import { isDesktopDevicePublicKey, verifyDesktopDeviceLogin } from "@repo/crypto";
 import { COSE_ALG, DESKTOP_KEY_ALG } from "@repo/schema";
 
 const FLAG_USER_PRESENT = 0x01;
@@ -18,7 +18,7 @@ type Assertion = {
   signature: Uint8Array;
 };
 
-/** A device login's proof: a WebAuthn assertion, or the desktop device key's signature alone. */
+/** A device login's proof: a WebAuthn assertion, or the desktop device key's signatures alone. */
 type DeviceProof = {
   authenticatorData?: Uint8Array | undefined;
   clientDataJSON?: Uint8Array | undefined;
@@ -28,8 +28,8 @@ type DeviceProof = {
 type AssertionResult = { ok: true; signCount: number } | { ok: false; reason: string };
 
 /**
- * The credential's public key, when it is of the type its algorithm names
- * (P-256 for ES256, Ed25519 for EdDSA and the desktop device key, RSA for RS256). Undefined otherwise.
+ * A WebAuthn credential's public key, when it is of the type its algorithm names
+ * (P-256 for ES256, Ed25519 for EdDSA, RSA for RS256). Undefined otherwise.
  */
 export function credentialKey(publicKey: Uint8Array, algorithm: number): KeyObject | undefined {
   let key: KeyObject;
@@ -41,11 +41,17 @@ export function credentialKey(publicKey: Uint8Array, algorithm: number): KeyObje
   const { asymmetricKeyType: type, asymmetricKeyDetails: details } = key;
   if (algorithm === COSE_ALG.ES256 && type === "ec" && details?.namedCurve === "prime256v1")
     return key;
-  if ((algorithm === COSE_ALG.EdDSA || algorithm === DESKTOP_KEY_ALG) && type === "ed25519")
-    return key;
+  if (algorithm === COSE_ALG.EdDSA && type === "ed25519") return key;
   if (algorithm === COSE_ALG.RS256 && type === "rsa" && (details?.modulusLength ?? 0) >= 2048)
     return key;
   return undefined;
+}
+
+/** Whether a device login could verify with this key: what an enrollment may register. */
+export function isSupportedPublicKey(publicKey: Uint8Array, algorithm: number): boolean {
+  return algorithm === DESKTOP_KEY_ALG
+    ? isDesktopDevicePublicKey(publicKey)
+    : credentialKey(publicKey, algorithm) !== undefined;
 }
 
 type Failure = Extract<AssertionResult, { ok: false }>;
@@ -143,7 +149,7 @@ export function verifyAssertion(
 /**
  * Checks a device login's proof against the stored credential: a WebAuthn credential takes only a
  * full assertion (`verifyAssertion`); the desktop app's device key (`DESKTOP_KEY_ALG`, ADR 0004)
- * only its Ed25519 signature over the tagged challenge, never an assertion envelope.
+ * only its Ed25519 and ML-DSA-65 signatures over the tagged challenge, never an assertion envelope.
  */
 export function verifyDeviceProof(
   proof: DeviceProof,
@@ -157,10 +163,9 @@ export function verifyDeviceProof(
   }
   if (authenticatorData || clientDataJSON) return { ok: false, reason: "assertion" };
 
-  const key = credentialKey(credential.publicKey, credential.algorithm);
-  if (!key) return { ok: false, reason: "key" };
-  const message = Buffer.from(desktopDeviceLoginMessage(expected.challenge));
-  if (!signatureValid(null, message, key, signature)) return fail("signature");
+  if (!isDesktopDevicePublicKey(credential.publicKey)) return fail("key");
+  if (!verifyDesktopDeviceLogin(credential.publicKey, signature, expected.challenge))
+    return fail("signature");
   // The key has no counter: the stored one stays (0).
   return { ok: true, signCount: credential.signCount };
 }

@@ -1,90 +1,80 @@
-import { createPublicKey, verify } from "node:crypto";
-import { fromBase64 } from "@repo/util";
+import { x25519 } from "@noble/curves/ed25519.js";
+import { finishDeviceLoginInputSchema, startDeviceLoginOutputSchema } from "@repo/schema";
+import { toBase64 } from "@repo/util";
 import { describe, expect, it } from "vitest";
 import {
-  desktopDeviceKey,
-  desktopDeviceLoginMessage,
-  desktopDevicePublicKey,
+  decapsulateDeviceLogin,
   deviceLoginChallenge,
   deviceSessionKey,
+  deviceSessionKeyBytes,
+  encapsulateDeviceLogin,
   generateDeviceLoginKeyPair,
-  signDesktopDeviceLogin,
 } from "../src/device-login";
+
+const nonce = new Uint8Array(32).fill(1);
 
 describe("device login", () => {
   it("both sides derive the same session key", async () => {
-    const client = generateDeviceLoginKeyPair();
     const server = generateDeviceLoginKeyPair();
-    const challenge = deviceLoginChallenge(
-      new Uint8Array(32).fill(1),
-      server.publicKey,
-      client.publicKey,
-    );
+    const { ciphertext, sharedSecret } = encapsulateDeviceLogin(server.publicKey);
+    const challenge = deviceLoginChallenge(nonce, server.publicKey, ciphertext);
 
-    const onClient = await deviceSessionKey(client.privateKey, server.publicKey, challenge);
-    const onServer = await deviceSessionKey(server.privateKey, client.publicKey, challenge);
-    expect(onClient).toBe(onServer);
+    const opened = decapsulateDeviceLogin(server.privateKey, ciphertext);
+    expect(await deviceSessionKey(opened, challenge)).toBe(
+      toBase64(await deviceSessionKeyBytes(sharedSecret, challenge)),
+    );
   });
 
-  it("binds the challenge to the nonce and both public keys", () => {
+  it("sends an X-Wing public key and ciphertext, as the schemas take them", () => {
+    const { privateKey, publicKey } = generateDeviceLoginKeyPair();
+    const { ciphertext } = encapsulateDeviceLogin(publicKey);
+
+    expect([privateKey.length, publicKey.length, ciphertext.length]).toEqual([32, 1216, 1120]);
+    const { serverPublicKey } = startDeviceLoginOutputSchema.shape;
+    const { clientCiphertext } = finishDeviceLoginInputSchema.shape;
+    expect(serverPublicKey.safeParse(toBase64(publicKey)).success).toBe(true);
+    expect(clientCiphertext.safeParse(toBase64(ciphertext)).success).toBe(true);
+  });
+
+  it("another server key, or a changed ciphertext, opens another secret", () => {
+    const server = generateDeviceLoginKeyPair();
+    const { ciphertext, sharedSecret } = encapsulateDeviceLogin(server.publicKey);
+
+    const other = generateDeviceLoginKeyPair();
+    expect(decapsulateDeviceLogin(other.privateKey, ciphertext)).not.toEqual(sharedSecret);
+    // The ML-KEM half alone: its implicit rejection gives a secret nobody else has.
+    const changed = ciphertext.slice();
+    changed[0]! ^= 1;
+    expect(decapsulateDeviceLogin(server.privateKey, changed)).not.toEqual(sharedSecret);
+  });
+
+  it("refuses an X25519 key in the place of either message", () => {
+    const { privateKey } = generateDeviceLoginKeyPair();
+    const classical = x25519.getPublicKey(new Uint8Array(32).fill(3));
+    expect(() => encapsulateDeviceLogin(classical)).toThrow();
+    expect(() => decapsulateDeviceLogin(privateKey, classical)).toThrow();
+  });
+
+  it("binds the challenge to the nonce, the server's public key and the ciphertext", () => {
     const a = generateDeviceLoginKeyPair().publicKey;
     const b = generateDeviceLoginKeyPair().publicKey;
-    const c = generateDeviceLoginKeyPair().publicKey;
-    const nonce = new Uint8Array(32).fill(1);
-    const base = deviceLoginChallenge(nonce, a, b);
+    const { ciphertext } = encapsulateDeviceLogin(a);
+    const base = deviceLoginChallenge(nonce, a, ciphertext);
 
-    expect(deviceLoginChallenge(nonce, a, b)).toEqual(base);
-    expect(deviceLoginChallenge(new Uint8Array(32).fill(2), a, b)).not.toEqual(base);
-    expect(deviceLoginChallenge(nonce, c, b)).not.toEqual(base);
-    expect(deviceLoginChallenge(nonce, a, c)).not.toEqual(base);
+    expect(deviceLoginChallenge(nonce, a, ciphertext)).toEqual(base);
+    expect(deviceLoginChallenge(new Uint8Array(32).fill(2), a, ciphertext)).not.toEqual(base);
+    expect(deviceLoginChallenge(nonce, b, ciphertext)).not.toEqual(base);
+    // Its first and last byte: the ML-KEM half and the X25519 half.
+    for (const at of [0, ciphertext.length - 1]) {
+      const changed = ciphertext.slice();
+      changed[at]! ^= 1;
+      expect(deviceLoginChallenge(nonce, a, changed)).not.toEqual(base);
+    }
   });
 
   it("another challenge gives another session key", async () => {
-    const client = generateDeviceLoginKeyPair();
-    const server = generateDeviceLoginKeyPair();
-    const first = await deviceSessionKey(client.privateKey, server.publicKey, new Uint8Array(32));
-    const second = await deviceSessionKey(
-      client.privateKey,
-      server.publicKey,
-      new Uint8Array(32).fill(1),
-    );
-    expect(first).not.toBe(second);
-  });
-});
-
-describe("desktop device key", () => {
-  const secret = new Uint8Array(32).fill(9);
-  const challenge = new Uint8Array(32).fill(4);
-
-  function verifies(publicKey: string, signature: string, message: Uint8Array) {
-    const key = createPublicKey({
-      key: Buffer.from(fromBase64(publicKey)),
-      format: "der",
-      type: "spki",
-    });
-    expect(key.asymmetricKeyType).toBe("ed25519");
-    return verify(null, message, key, Buffer.from(fromBase64(signature)));
-  }
-
-  it("signs the tagged challenge; the SPKI public key verifies it as the server does", async () => {
-    const key = await desktopDeviceKey(secret);
-    const signature = signDesktopDeviceLogin(key, challenge);
-
-    expect(
-      verifies(desktopDevicePublicKey(key), signature, desktopDeviceLoginMessage(challenge)),
-    ).toBe(true);
-    expect(verifies(desktopDevicePublicKey(key), signature, challenge)).toBe(false);
-  });
-
-  it("is the same key for the same Touch ID secret, another for another", async () => {
-    const key = await desktopDeviceKey(secret);
-    expect(await desktopDeviceKey(secret.slice())).toEqual(key);
-    expect(await desktopDeviceKey(new Uint8Array(32).fill(8))).not.toEqual(key);
-  });
-
-  it("leaves the secret as it is (the account key's unwrap still needs it)", async () => {
-    const input = secret.slice();
-    await desktopDeviceKey(input);
-    expect(input).toEqual(secret);
+    const { sharedSecret } = encapsulateDeviceLogin(generateDeviceLoginKeyPair().publicKey);
+    const first = await deviceSessionKey(sharedSecret, new Uint8Array(32));
+    expect(await deviceSessionKey(sharedSecret, new Uint8Array(32).fill(1))).not.toBe(first);
   });
 });

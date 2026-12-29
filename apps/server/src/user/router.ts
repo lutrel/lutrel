@@ -34,7 +34,7 @@ import {
   regenerateBackupCodes,
   twoFactorStatus,
 } from "../auth/two-factor";
-import { credentialKey } from "../auth/webauthn";
+import { isSupportedPublicKey } from "../auth/webauthn";
 import { recordRateLimited } from "../metrics";
 import { registrationResponse, serverKey } from "../opaque";
 import { router } from "../trpc";
@@ -153,7 +153,7 @@ export const userRouter = router({
     .input(registerDeviceCredentialInputSchema)
     .mutation(async ({ ctx, input }) => {
       const { credentialId, publicKey, algorithm } = input;
-      if (!credentialKey(fromBase64(publicKey), algorithm)) {
+      if (!isSupportedPublicKey(fromBase64(publicKey), algorithm)) {
         throw new TRPCError({ code: "BAD_REQUEST", message: "unsupported public key" });
       }
       const [inserted] = await db

@@ -28,14 +28,18 @@ describe("COSE algorithms", () => {
     expect(DESKTOP_KEY_ALG).toBeLessThan(-65536);
     expect(SUPPORTED_COSE_ALGS).not.toContain(DESKTOP_KEY_ALG);
   });
+
+  it("doesn't reuse the id of the Ed25519-only desktop key", () => {
+    expect(DESKTOP_KEY_ALG).not.toBe(-65537);
+  });
 });
 
 describe("finishDeviceLoginInputSchema", () => {
-  it("takes the desktop device key's signature without a WebAuthn envelope", () => {
+  it("takes the desktop device key's signatures without a WebAuthn envelope", () => {
     const input = {
       attemptId: crypto.randomUUID(),
-      clientPublicKey: b64(32),
-      signature: b64(64),
+      clientCiphertext: b64(1120),
+      signature: b64(3373),
       authSalt: b64(32),
     };
     expect(finishDeviceLoginInputSchema.parse(input)).toEqual(input);
@@ -47,13 +51,13 @@ const BASE64_FIELDS: [string, z.ZodObject, number, { tooShort?: string; max: num
   ["credentialId", startDeviceLoginInputSchema, 16, { tooShort: "", max: 1400 }],
   ["credentialId", registerDeviceCredentialInputSchema, 16, { tooShort: "", max: 1400 }],
   ["nonce", startDeviceLoginOutputSchema, 32, { tooShort: b64(30), max: 44 }],
-  ["serverPublicKey", startDeviceLoginOutputSchema, 32, { tooShort: b64(30), max: 44 }],
-  ["clientPublicKey", finishDeviceLoginInputSchema, 32, { tooShort: b64(30), max: 44 }],
+  ["serverPublicKey", startDeviceLoginOutputSchema, 1216, { tooShort: b64(32), max: 1624 }],
+  ["clientCiphertext", finishDeviceLoginInputSchema, 1120, { tooShort: b64(32), max: 1496 }],
   ["authSalt", finishDeviceLoginInputSchema, 32, { tooShort: b64(30), max: 44 }],
   ["authenticatorData", finishDeviceLoginInputSchema, 37, { max: 4096 }],
   ["clientDataJSON", finishDeviceLoginInputSchema, 200, { max: 4096 }],
-  ["signature", finishDeviceLoginInputSchema, 70, { max: 1024 }],
-  ["publicKey", registerDeviceCredentialInputSchema, 91, { max: 2048 }],
+  ["signature", finishDeviceLoginInputSchema, 70, { max: 4500 }],
+  ["publicKey", registerDeviceCredentialInputSchema, 91, { max: 2648 }],
 ];
 
 describe("canonical base64 fields", () => {

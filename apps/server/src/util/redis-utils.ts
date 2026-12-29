@@ -91,7 +91,7 @@ type SecondFactorChallenge = {
 type DeviceLoginAttempt = {
   userId: string;
   credentialId: string;
-  // base64: the nonce and the server's ephemeral X25519 key pair.
+  // base64: the nonce and the server's ephemeral X-Wing key pair (seed, public key).
   nonce: string;
   serverPrivateKey: string;
   serverPublicKey: string;
