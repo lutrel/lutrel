@@ -165,7 +165,7 @@ describe("debug hook", () => {
   it("installs itself on window", () => {
     installDebugHook(profiles);
 
-    expect(window.lutrelDebug?.list).toBeTypeOf("function");
+    expect(window.lutrelDebug).toHaveProperty("list", expect.any(Function));
     delete window.lutrelDebug;
   });
 });

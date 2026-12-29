@@ -617,9 +617,9 @@ function SecretKeyChoiceField({ options, choice, locked, choose }: SecretKeyChoi
             disabled={locked}
             className="mt-1 accent-primary"
           />
-          <span className="flex flex-col gap-0.5">
-            <span className="font-medium text-sm">{option.label}</span>
-            <span className="text-muted-foreground text-xs">{option.hint}</span>
+          <span className="flex flex-col gap-0.5 font-medium text-sm">
+            {option.label}
+            <span className="font-normal text-muted-foreground text-xs">{option.hint}</span>
           </span>
         </label>
       ))}

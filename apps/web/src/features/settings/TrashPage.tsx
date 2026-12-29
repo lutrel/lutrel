@@ -27,7 +27,7 @@ type Trash = ReturnType<typeof useTrash>;
 /** Restore and delete for good, each with its toast. */
 function trashActions({ restore, purge, emptyTrash }: Trash) {
   return {
-    async onRestore(record: TrashedRecord) {
+    onRestore: async (record: TrashedRecord) => {
       try {
         await restore(record);
         toast.success(`${record.title} restored`);
@@ -35,7 +35,7 @@ function trashActions({ restore, purge, emptyTrash }: Trash) {
         toast.error(`${record.title} couldn't be restored. Try again.`);
       }
     },
-    async onPurge(target: Purging) {
+    onPurge: async (target: Purging) => {
       try {
         if (target.kind === "one") await purge([target.record.recordId]);
         else await emptyTrash();

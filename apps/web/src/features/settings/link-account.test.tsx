@@ -590,6 +590,63 @@ describe("useLinkAccount with a secret key (ADR 0008 D4, Linking)", () => {
     expect(result.current.linkedNote()).toBe(`${LINK_REPLACED_KIT_NOTE} ${SIGNED_OUT}`);
   });
 
+  it.each([
+    {
+      link: "a new kit",
+      failLink: async (result: ReturnType<typeof renderLink>["result"]) => {
+        const { done } = await startWithKit(result);
+        await act(async () => {
+          result.current.onKitSaved();
+          expect(await done).toBe(false);
+        });
+      },
+      changed: { replacedRecovery: true, changedKeys: true },
+      note: `${LINK_REPLACED_KIT_NOTE} ${SIGNED_OUT}`,
+    },
+    {
+      link: "only the secret key turned on",
+      failLink: (result: ReturnType<typeof renderLink>["result"]) =>
+        act(async () => {
+          expect(
+            await result.current.linkAccount(
+              "alice@example.com",
+              PASSWORD,
+              "",
+              generateSecretKey(),
+            ),
+          ).toBe(false);
+        }),
+      changed: { replacedRecovery: false, changedKeys: true },
+      note: `Account created. ${SIGNED_OUT}`,
+    },
+  ])(
+    "$link: still notes the sign-out on the retry after the profile couldn't be saved",
+    async ({ failLink, changed, note }) => {
+      const registered = registerLocalVault.getMockImplementation()!;
+      // The retry finds the account's keys as they should be, so it changes nothing.
+      registerLocalVault
+        .mockImplementation(async (...args: unknown[]) => ({
+          ...(await registered(...args)),
+          replacedRecovery: false,
+          changedKeys: false,
+        }))
+        .mockImplementationOnce(async (...args: unknown[]) => ({
+          ...(await registered(...args)),
+          ...changed,
+        }));
+      store.saveAccount.mockRejectedValueOnce(new Error("disk full"));
+      const { result } = renderLink();
+
+      await failLink(result);
+      expect(result.current.linkError).toBe("failed");
+
+      await act(async () => {
+        expect(await result.current.linkAccount("alice@example.com", PASSWORD)).toBe(true);
+      });
+      expect(result.current.linkedNote()).toBe(note);
+    },
+  );
+
   it("seals the key and the new recovery wrap in the pending link, under the account key", async () => {
     const { result } = renderLink();
     const { kit, done } = await startWithKit(result);
@@ -803,6 +860,24 @@ describe("useLinkAccount with a secret key (ADR 0008 D4, Linking)", () => {
       unusedEmails: ["bob@example.com"],
       usedSecretKey: true,
     });
+  });
+
+  it("back to the vault kit's email without its key: says that kit holds, its secret key crossed out", async () => {
+    const { result } = renderLink();
+    await failVaultKitLink(result, new TextEncoder().encode("L1ABCDEFGHJKMNPQRSTVWXYZ0123"));
+    registerLocalVault.mockRejectedValueOnce(new LinkRejectedError());
+    const { done } = await startWithKit(result, "bob@example.com");
+    await act(async () => {
+      result.current.onKitSaved();
+      expect(await done).toBe(false);
+    });
+
+    await act(async () => {
+      expect(await result.current.linkAccount("alice@example.com", PASSWORD)).toBe(true);
+    });
+    expect(result.current.linkedNote()).toBe(
+      "Account created. The emergency kit you saved for bob@example.com isn't for this account: your vault's original emergency kit still holds. Its secret key isn't for this account: cross it out.",
+    );
   });
 
   /** "Create a vault" with an account for alice@example.com, without a secret key; the link fails. */

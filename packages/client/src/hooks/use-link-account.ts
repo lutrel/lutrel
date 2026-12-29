@@ -264,6 +264,7 @@ export function useLinkAccount(onSecondFactor?: SecondFactorPrompt) {
   // An unanswered attempt may have created the account: a later failure can't deny it.
   const unanswered = useRef<string>(undefined);
   const replacedFor = useRef<string>(undefined);
+  const changedFor = useRef<string>(undefined);
   const [kit, setKit] = useState<LinkKit | null>(null);
   const { heldKit, discardKit } = useHeldKit();
   const { savedKits, linked, linkedNote, accountNote, linkedKit } = useLinkedNotes();
@@ -418,14 +419,16 @@ export function useLinkAccount(onSecondFactor?: SecondFactorPrompt) {
       return attemptFailure(email, e);
     }
 
-    // A retry after a failed save finds the wraps equal: what an attempt replaced is still to be said.
+    // A retry after a failed save finds nothing to change: what an attempt changed is still to be said.
     if (account.replacedRecovery) replacedFor.current = email;
+    if (account.changedKeys) changedFor.current = email;
     const replacedRecovery = replacedFor.current === email;
+    const changedKeys = changedFor.current === email;
     const session = HeldSession.of(account.session);
     try {
       const error = await adoptAccount(target, account.info, session, keys?.secretKey);
       if (!error) {
-        const said = { ...account, replacedRecovery };
+        const said = { ...account, replacedRecovery, changedKeys };
         linked.current = linkResult(savedKits.current, keys, target, said);
       }
       return error;

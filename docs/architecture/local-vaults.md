@@ -162,4 +162,5 @@ device, stops working. After such a link without a new kit, web and mobile say s
 session (this one and turning the key on) are a password change, so the account's other sessions and device logins are
 revoked, and the note says those devices have to sign in again (`changedKeys`). Equal wraps send nothing. A failed or
 unanswered change links nothing and keeps the device's wrap (`unfinished`); the next link finishes it. A retry after a
-change whose reply was lost sees equal wraps and shows no note, so the `unfinished` message says both too.
+change whose reply was lost sees equal wraps and shows no note, so the `unfinished` message says both too. After a
+change that went through but whose profile save failed (`failed`), a retry from the same form still shows the note.
