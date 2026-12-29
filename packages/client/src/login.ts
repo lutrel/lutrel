@@ -32,6 +32,7 @@ import { type TRPCClient, TRPCClientError } from "@trpc/client";
 import { b64ToBytes, bytesToB64, opaqueInput, takeBytes } from "./opaque";
 import {
   noSecondFactor,
+  promptSince,
   SecondFactorCancelledError,
   SecondFactorExpiredError,
   type SecondFactorPrompt,
@@ -114,6 +115,7 @@ export async function loginUser(
   onSecondFactor: SecondFactorPrompt = noSecondFactor,
   secretKey?: SecretKey,
 ): Promise<VaultUnlockInfo> {
+  const prompt = promptSince(onSecondFactor);
   const opaquePassword = await deriveOpaquePassword(password, rawEmail, secretKey);
   try {
     const login = await loginWithOpaquePassword(
@@ -121,7 +123,7 @@ export async function loginUser(
       loginSession,
       rawEmail,
       opaquePassword,
-      onSecondFactor,
+      prompt,
     );
     return { ...login, password };
   } finally {
@@ -143,6 +145,7 @@ export async function loginWithOpaquePassword(
   opaquePassword: Uint8Array,
   onSecondFactor: SecondFactorPrompt = noSecondFactor,
 ): Promise<PasswordLogin> {
+  const prompt = promptSince(onSecondFactor);
   const email = normalizeEmail(rawEmail);
   const client: AuthClient = new OpaqueClient(config, opaqueKsf);
 
@@ -191,7 +194,7 @@ export async function loginWithOpaquePassword(
       attemptId,
       finishLoginRequest,
       authSalt,
-      onSecondFactor,
+      prompt,
     );
     accountKey = await openServerWrap(exportKey, login.serverKeyWrap);
     wipe(exportKey);
@@ -305,6 +308,7 @@ export async function startDeviceLogin(
     onSecondFactor: SecondFactorPrompt = noSecondFactor,
   ): Promise<AccountLogin> {
     if (used) throw new DeviceLoginRejectedError();
+    const prompt = promptSince(onSecondFactor);
     let sessionKey: Uint8Array;
     try {
       sessionKey = await deviceSessionKeyBytes(sharedSecret, challenge);
@@ -315,7 +319,7 @@ export async function startDeviceLogin(
 
     let login: LoginSuccess;
     try {
-      login = await finishDevice(assertion, authSalt, onSecondFactor);
+      login = await finishDevice(assertion, authSalt, prompt);
       await loginSession(login.sessionId, sessionKey, authSalt);
     } catch (err) {
       wipe(sessionKey);
@@ -373,10 +377,14 @@ async function passSecondFactor(
   challengeId: string,
   onSecondFactor: SecondFactorPrompt,
 ): Promise<LoginSuccess> {
+  let cancelled = false;
   try {
     return await askUntilVerified(trpc, challengeId, onSecondFactor);
+  } catch (err) {
+    cancelled = err instanceof SecondFactorCancelledError;
+    throw err;
   } finally {
-    onSecondFactor.done?.();
+    if (!cancelled) onSecondFactor.done?.();
   }
 }
 

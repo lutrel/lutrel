@@ -1,5 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import type { SecondFactorRequest } from "@repo/client";
+import { LINK_SECOND_CODE_NOTE, type SecondFactorRequest } from "@repo/client";
 import { type SecondFactorFormValues, secondFactorFormSchema } from "@repo/schema";
 import { Button, ControlledInput, FieldError, FormLock } from "@repo/ui-native";
 import { useState } from "react";
@@ -34,6 +34,9 @@ export function SecondFactorStep({ request, onSubmit, onCancel }: SecondFactorSt
         <Text className="font-display-bold text-[28px] text-foreground tracking-[-0.6px]">
           Two-factor code
         </Text>
+        {request.again && (
+          <Text className="text-muted-foreground text-sm">{LINK_SECOND_CODE_NOTE}</Text>
+        )}
         <Text className="text-muted-foreground text-sm">
           {backup
             ? "Enter one of your backup codes."

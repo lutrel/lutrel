@@ -749,7 +749,7 @@ describe("registerLocalVault to an account with two-factor on", () => {
 
     await expect(link(prompt)).resolves.toMatchObject({ changedKeys: true });
 
-    expect(prompt).toHaveBeenCalledTimes(2);
+    expect(prompt.mock.calls).toEqual([[{ invalid: false }], [{ invalid: false, again: true }]]);
     expect(calls.startLogin).toBe(3);
     expect(calls.finishPasswordChange).toBe(1);
   });
@@ -782,6 +782,17 @@ describe("registerLocalVault to an account with two-factor on", () => {
 
     expect(calls.logout).toBe(1);
     expect(secretsStore.hasServerSession).toBe(false);
+  });
+
+  it("tells the prompt of a lock before the login started", { timeout: 30_000 }, async () => {
+    const { link } = await twoFactorAccount();
+    const prompt = vi.fn<SecondFactorPrompt>(async () => null);
+
+    const linking = link(prompt);
+    secretsStore.lock();
+
+    await expect(linking).rejects.toThrow(SecondFactorCancelledError);
+    expect(prompt).toHaveBeenCalledExactlyOnceWith({ invalid: false, locked: true });
   });
 
   it("changes nothing when the vault is locked while the prompt is open", {

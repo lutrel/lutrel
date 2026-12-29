@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { SecondFactorPrompt } from "../login";
+import type { SecondFactorPrompt, SecondFactorState } from "../second-factor";
 
 /**
  * A login waiting for its second-factor code. `invalid`: the last code was
  * wrong. `verifying`: a code was handed over and the server is checking it.
+ * `again`: say why another code is needed (`LINK_SECOND_CODE_NOTE`).
  */
-export type SecondFactorRequest = { invalid: boolean; verifying: boolean };
+export type SecondFactorRequest = { invalid: boolean; verifying: boolean; again?: true };
 
 /**
  * The state behind a second-factor prompt UI: `prompt` (hand it to a login or
@@ -29,12 +30,12 @@ export function useSecondFactorRequest() {
   const prompt = useMemo<SecondFactorPrompt>(
     () =>
       Object.assign(
-        (state: { invalid: boolean }) =>
+        ({ invalid, again }: SecondFactorState) =>
           new Promise<string | null>((resolve) => {
             cancelledRef.current = false;
             resolveRef.current?.(null);
             resolveRef.current = resolve;
-            setRequest({ invalid: state.invalid, verifying: false });
+            setRequest({ invalid, again, verifying: false });
           }),
         { cancelled: () => cancelledRef.current, done: () => setRequest(null) },
       ),

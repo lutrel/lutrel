@@ -135,6 +135,7 @@ export * from "./src/records/tags";
 export * from "./src/records/two-factor-directory";
 export * from "./src/records/version-changes";
 export * from "./src/records/wifi";
+export { LINK_SECOND_CODE_NOTE } from "./src/second-factor";
 export type { SyncStatus } from "./src/sync-manager";
 export * from "./src/sync-summary";
 export * from "./src/util/account-event-label";

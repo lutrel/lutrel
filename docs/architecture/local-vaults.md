@@ -81,7 +81,7 @@ which already holds every local version, so the upload resumes by itself. Repeat
 If the account exists already with two-factor on, that login asks for the code (web: the `SecondFactorPromptRoot` dialog
 over the link step, mobile: in `CreateAccountSheet`). A closed or expired prompt links nothing and says so
 (`second_factor`), also when the repeated registration was refused; the next try asks again. A lock closes the web
-dialog. A refused registration is only reported (`registration_failed`) once the login is refused too: a login or code
+dialog, or keeps it from opening. A refused registration is only reported (`registration_failed`) once the login is refused too: a login or code
 check that doesn't get through says the account may exist (`registration_unconfirmed`).
 Web "Create a vault" with an account shows the new vault's recovery key **before** anything is written
 (`useCreateVault`, ADR 0008 rule 2): once it is confirmed saved the vault is stored and opened (`finishLocalVault`),
@@ -141,7 +141,8 @@ a lock since the link started.
 The server ends **every** session with a password change, the one that made it included, and `changeKeysInLoginSession`
 cannot keep it. So after either key change here (and the recovery wrap one below) `registerLocalVault` logs in again,
 with the key the account now has, and resolves that login's session once it opens the same account and vault key; that
-is the session the profile attaches. With two-factor on it asks for a code again. A closed prompt, a failed login or a
+is the session the profile attaches. With two-factor on it asks for a code again, saying why and that it must be a new
+one (`promptAgain`, `LINK_SECOND_CODE_NOTE`): the server takes no code twice. A closed prompt, a failed login or a
 lock in between (which ends that login) adopts nothing (`unfinished`, `LinkLoginAgainError`); linking again finds the
 keys as they should be and finishes with one login.
 

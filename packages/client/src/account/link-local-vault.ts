@@ -25,7 +25,12 @@ import {
   RegistrationUnconfirmedError,
   registerAccount,
 } from "../register";
-import { isSecondFactorUnfinished } from "../second-factor";
+import {
+  isSecondFactorUnfinished,
+  noSecondFactor,
+  promptAgain,
+  promptSince,
+} from "../second-factor";
 import { changeKeysInLoginSession } from "./change-password";
 import { endUnusedSession } from "./end-unused-session";
 
@@ -252,14 +257,14 @@ type ChangedAccount = {
 async function logInAgain(
   trpc: LinkTRPCClient,
   { email, password, key, userId, accountKey, epoch }: ChangedAccount,
-  onSecondFactor: SecondFactorPrompt | undefined,
+  onSecondFactor: SecondFactorPrompt,
 ): Promise<Pick<LinkedAccount, "info" | "session">> {
   const locked = () => secretsStore.lockEpoch !== epoch;
   // No request, nor a code prompt, for a vault locked since.
   if (locked()) throw new LinkLoginAgainError();
   let again: Awaited<ReturnType<typeof heldLogin>>;
   try {
-    again = await heldLogin(trpc, email, password, key, onSecondFactor);
+    again = await heldLogin(trpc, email, password, key, promptAgain(onSecondFactor));
   } catch {
     throw new LinkLoginAgainError();
   }
@@ -293,7 +298,8 @@ async function logInAgain(
  *
  * `accountKey`: the vault's, for the server's wrap. It is not wiped.
  *
- * `onSecondFactor` is asked for a code when the account exists already with two-factor on.
+ * `onSecondFactor` is asked for a code when the account exists already with two-factor on, and
+ * for a new one (`again`) at the login after a change.
  *
  * Throws `RegistrationStartFailedError` / `RegistrationFinishFailedError`
  * (registration failed and there is no account to log in to), `LinkUnconfirmedError`,
@@ -309,11 +315,12 @@ export async function registerLocalVault(
   accountKey: Uint8Array,
   invite?: string,
   secretKey?: SecretKey,
-  onSecondFactor?: SecondFactorPrompt,
+  onSecondFactor: SecondFactorPrompt = noSecondFactor,
 ): Promise<LinkedAccount> {
   // A copy: the login runs after the registration's awaits, and a caller unmounting wipes its own.
   const key = secretKey?.slice();
   const epoch = secretsStore.lockEpoch;
+  const prompt = promptSince(onSecondFactor, epoch);
   try {
     const registerFailed = await registerUnlessRefused(
       trpc,
@@ -327,7 +334,7 @@ export async function registerLocalVault(
 
     let first: FirstLogin;
     try {
-      first = await logInToRegistered(trpc, email, password, key, onSecondFactor);
+      first = await logInToRegistered(trpc, email, password, key, prompt);
     } catch (e) {
       if (e instanceof LoginThrottledError || isSecondFactorUnfinished(e)) throw e;
       if (registerFailed) throw failureToReport(registerFailed, e);
@@ -355,7 +362,7 @@ export async function registerLocalVault(
     const again = await logInAgain(
       trpc,
       { email, password, key, userId: info.userId, accountKey, epoch },
-      onSecondFactor,
+      prompt,
     );
     return { ...again, replacedRecovery, changedKeys };
   } finally {

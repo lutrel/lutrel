@@ -33,6 +33,7 @@ import {
   pendingSecretKey,
   RecoveryFailedError,
 } from "../recover";
+import { promptSince } from "../second-factor";
 import { persistSession } from "../util/persist-session";
 import { useTRPCClient } from "../util/trpc";
 
@@ -252,7 +253,8 @@ export function useConnectServer(onSecondFactor?: SecondFactorPrompt) {
   ): Promise<ConnectResult> {
     let info: AccountLogin;
     try {
-      info = await login(attempt.session.hold, target.profile.email, prompt);
+      const ask = promptSince(prompt, attempt.epoch);
+      info = await login(attempt.session.hold, target.profile.email, ask);
     } catch (e) {
       return loginFailure(e);
     }

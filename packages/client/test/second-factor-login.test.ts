@@ -16,6 +16,7 @@ import {
 } from "@repo/crypto";
 import { opaqueKsf } from "@repo/crypto/services/opaque-ksf";
 import { SECOND_FACTOR_EXPIRED, SECOND_FACTOR_INVALID } from "@repo/schema";
+import { secretsStore } from "@repo/store";
 import { TRPCClientError } from "@trpc/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { freshLogin, WrongPasswordError } from "../src/account/change-password";
@@ -199,6 +200,28 @@ describe("loginUser — second factor", () => {
     expect(prompt).toHaveBeenCalledExactlyOnceWith({ invalid: false });
     expect(verified).toEqual([CODE]);
     expect(session).toHaveBeenCalledWith("s-1", expect.any(Uint8Array), expect.any(Uint8Array));
+  });
+
+  it("tells the prompt of a lock since the login started, not of one before", async () => {
+    const { trpc } = await fakeServer({ twoFactor: true });
+    const prompt = promptWith(CODE, null);
+    secretsStore.lockVault();
+    await loginUser(trpc, async () => {}, EMAIL, PASSWORD, prompt);
+
+    const login = loginUser(trpc, async () => {}, EMAIL, PASSWORD, prompt);
+    secretsStore.lockVault();
+
+    await expect(login).rejects.toBeInstanceOf(SecondFactorCancelledError);
+    expect(prompt.mock.calls).toEqual([[{ invalid: false }], [{ invalid: false, locked: true }]]);
+  });
+
+  it("leaves a cancelled prompt alone: it may be a newer login's by then", async () => {
+    const { trpc } = await fakeServer({ twoFactor: true });
+    const prompt = Object.assign(promptWith(null), { done: vi.fn() });
+
+    await expect(loginUser(trpc, async () => {}, EMAIL, PASSWORD, prompt)).rejects.toThrow();
+
+    expect(prompt.done).not.toHaveBeenCalled();
   });
 
   it("asks again after a wrong code, telling the prompt it was wrong", async () => {

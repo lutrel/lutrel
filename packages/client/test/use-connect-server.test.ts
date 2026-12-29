@@ -65,10 +65,10 @@ const attachServer = vi.fn<LoginSessionFn>();
 const getVaults = vi.fn();
 
 const unmounts: (() => void)[] = [];
-function renderConnect() {
+function renderConnect(prompt = vi.fn<SecondFactorPrompt>()) {
   const result = { current: undefined as unknown as ReturnType<typeof useConnectServer> };
   function Probe() {
-    result.current = useConnectServer(vi.fn<SecondFactorPrompt>());
+    result.current = useConnectServer(prompt);
     return null;
   }
   const session = { attachServer } as unknown as ContextType<typeof SessionContext>;
@@ -150,6 +150,20 @@ describe("useConnectServer", () => {
     expect(attachServer).toHaveBeenCalledWith("s-1", sessionKey, expect.any(Uint8Array));
     expect(isZero(sessionKey)).toBe(false);
     expect(isZero(info.accountKey!)).toBe(true);
+  });
+
+  it("tells the code prompt of a lock since the connect started", async () => {
+    const prompt = vi.fn<SecondFactorPrompt>(async () => null);
+    const { connectWithDevice } = renderConnect(prompt);
+
+    const result = await connectWithDevice(async (_session, _email, ask) => {
+      secretsStore.lockVault();
+      await ask({ invalid: false });
+      throw new SecondFactorCancelledError();
+    });
+
+    expect(result).toBe("second_factor");
+    expect(prompt).toHaveBeenCalledExactlyOnceWith({ invalid: false, locked: true });
   });
 
   it.each([

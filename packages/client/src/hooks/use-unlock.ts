@@ -18,6 +18,7 @@ import { usePreferences } from "../providers/PreferencesProvider";
 import { useSecondFactorPrompt } from "../providers/SecondFactorPromptProvider";
 import { SessionContext } from "../providers/SessionProvider";
 import { type ActiveProfile, useStore } from "../providers/StoreProvider";
+import type { SecondFactorState } from "../second-factor";
 import { BiometricGoneError, biometricAuthenticator } from "../util/biometric-authenticator";
 import { derivePasswordKek } from "../util/derive-password-kek";
 import { endServerSession } from "../util/end-server-session";
@@ -266,7 +267,7 @@ export function useUnlock() {
     let cancelled = false;
     const ask = onSecondFactor ?? contextPrompt;
     const tracked: SecondFactorPrompt = Object.assign(
-      async (state: { invalid: boolean }) => {
+      async (state: SecondFactorState) => {
         const code = await ask(state);
         if (code === null) cancelled = true;
         return code;

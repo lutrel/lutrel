@@ -1,4 +1,9 @@
-import { SecondFactorPromptProvider, useSecondFactorRequest } from "@repo/client";
+import {
+  LINK_SECOND_CODE_NOTE,
+  type SecondFactorPrompt,
+  SecondFactorPromptProvider,
+  useSecondFactorRequest,
+} from "@repo/client";
 import { secretsStore } from "@repo/store";
 import {
   Dialog,
@@ -7,7 +12,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@repo/ui/components/Dialog";
-import { type ReactNode, Suspense, useEffect } from "react";
+import { type ReactNode, Suspense, useEffect, useMemo } from "react";
 import { lazyPreload } from "@/lib/lazy-preload";
 
 const SecondFactorForm = lazyPreload(() => import("./SecondFactorForm"));
@@ -18,9 +23,18 @@ const SecondFactorForm = lazyPreload(() => import("./SecondFactorForm"));
  * deletion or a two-factor change, linking a local vault. A dialog over whatever is open.
  */
 export function SecondFactorPromptRoot({ children }: { children: ReactNode }) {
-  const { request, prompt, submit, cancel } = useSecondFactorRequest();
+  const { request, prompt: ask, submit, cancel } = useSecondFactorRequest();
 
-  // Not every lock reloads the page (signed out elsewhere), and none may leave a prompt open.
+  // Not every lock reloads the page (signed out elsewhere): none may leave a prompt open, nor may a
+  // login it cut off open one later.
+  const prompt = useMemo<SecondFactorPrompt>(
+    () =>
+      Object.assign(
+        async (state: Parameters<SecondFactorPrompt>[0]) => (state.locked ? null : ask(state)),
+        { cancelled: ask.cancelled, done: ask.done },
+      ),
+    [ask],
+  );
   useEffect(() => secretsStore.onLock(cancel), [cancel]);
 
   return (
@@ -36,8 +50,9 @@ export function SecondFactorPromptRoot({ children }: { children: ReactNode }) {
           <DialogHeader>
             <DialogTitle>Two-factor authentication</DialogTitle>
             <DialogDescription>
-              Your account asks for a code to sign in to the server. Enter the code from your
-              authenticator app.
+              {request?.again
+                ? LINK_SECOND_CODE_NOTE
+                : "Your account asks for a code to sign in to the server. Enter the code from your authenticator app."}
             </DialogDescription>
           </DialogHeader>
           {request && (
