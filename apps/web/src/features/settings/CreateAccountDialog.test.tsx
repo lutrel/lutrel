@@ -120,7 +120,7 @@ describe("CreateAccountDialog (ADR 0008 D4, D6)", () => {
       recoveryKey: new Uint8Array(32).fill(1),
       secretKey: new TextEncoder().encode("L1ABCDEFGHJKMNPQRSTVWXYZ0123"),
       email: "bob@example.com",
-      otherEmail: "alice@example.com",
+      otherEmails: ["alice@example.com"],
     };
     renderWithProviders(<CreateAccountDialog open onOpenChange={vi.fn()} />);
 

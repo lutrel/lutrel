@@ -239,6 +239,7 @@ describe("CreateVaultPage", () => {
       recoveryKey: new Uint8Array(32).fill(1),
       secretKey: new TextEncoder().encode("L1ABCDEFGHJKMNPQRSTVWXYZ0123"),
       email: "other@example.com",
+      otherEmails: ["new@example.com"],
     };
     await userEvent.click(screen.getByRole("button", { name: /try again/i }));
     await waitFor(() => expect(keys).toEqual([expect.any(Uint8Array), "new"]));

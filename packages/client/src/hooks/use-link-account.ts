@@ -195,10 +195,9 @@ export function outdatedVaultKitNotes({
   return [outdatedKitNote({ ...own, isFirst }), ...unused].join(" ");
 }
 
-/** What the kit dialog of a link says, with another email's kit saved before: that one isn't for this account. */
-export function linkKitDescription({ otherEmail }: Pick<LinkKit, "otherEmail">): string {
-  if (!otherEmail) return LINK_KIT_DESCRIPTION;
-  return `${LINK_KIT_DESCRIPTION} ${unusedKitNote(otherEmail)}`;
+/** What the kit dialog of a link says, with a note per other email a kit was saved for: none is for this account. */
+export function linkKitDescription({ otherEmails = [] }: Pick<LinkKit, "otherEmails">): string {
+  return [LINK_KIT_DESCRIPTION, ...unusedKitNotes(otherEmails)].join(" ");
 }
 
 /** A pending link for the entered email offers no choice: it holds the keys of its saved kit (ADR 0008 D4). */
@@ -232,8 +231,8 @@ export type LinkKit = {
   recoveryKey: Uint8Array;
   secretKey: SecretKey;
   email: string;
-  /** The email of a kit saved before for another account. */
-  otherEmail?: string;
+  /** The emails of the kits saved before for other accounts, one per kit. */
+  otherEmails?: string[];
 };
 
 type HeldKit = {
@@ -314,6 +313,9 @@ export function useLinkAccount(onSecondFactor?: SecondFactorPrompt) {
     if (typeof checked === "string") return checked;
     const { active, material, keyring } = checked;
 
+    // Another vault's kits say nothing about this one's account.
+    if (savedKits.current.profileId !== active.entry.profileId)
+      savedKits.current = { profileId: active.entry.profileId, drawn: [] };
     await rememberOwnKit(active);
     const keys = await linkKeys(active, epoch, email, keyring.recovery, wanted);
     if (keys === "failed") return "failed";
@@ -385,7 +387,7 @@ export function useLinkAccount(onSecondFactor?: SecondFactorPrompt) {
     if (pending) wipe(pending.secretKey);
     if (wanted === undefined) return null;
     // ADR 0008 rule 2: the kit with both new keys is saved before the first request.
-    const source = wanted === "new" ? await savedKit(active, email, pending?.email) : wanted;
+    const source = wanted === "new" ? await savedKit(active, email) : wanted;
     if (secretsStore.lockEpoch !== epoch) return "failed";
     const accountKey = secretsStore.exportAccountKey();
     try {
@@ -461,21 +463,12 @@ export function useLinkAccount(onSecondFactor?: SecondFactorPrompt) {
     }
   }
 
-  /**
-   * Shows a kit with a new secret key and recovery key, and resolves them once it is saved.
-   * `pendingEmail`: the other email a pending link is for.
-   */
-  async function savedKit(
-    active: ActiveProfile,
-    email: string,
-    pendingEmail: string | undefined,
-  ): Promise<HeldKit> {
+  /** Shows a kit with a new secret key and recovery key, and resolves them once it is saved. */
+  async function savedKit(active: ActiveProfile, email: string): Promise<HeldKit> {
     const { profileId } = active.entry;
     const held = heldKit.current;
     // Saved for this vault already: a retry whose pending link wasn't written keeps that kit.
-    const saved = held?.saved && held.profileId === profileId ? held : undefined;
-    if (saved?.email === email) return saved;
-    const otherEmail = saved?.email ?? pendingEmail;
+    if (held?.saved && held.profileId === profileId && held.email === email) return held;
     discardKit();
     const next: HeldKit = {
       profileId,
@@ -491,7 +484,7 @@ export function useLinkAccount(onSecondFactor?: SecondFactorPrompt) {
         recoveryKey: next.recoveryKey.slice(),
         secretKey: next.secretKey,
         email,
-        otherEmail,
+        otherEmails: otherKitEmails(savedKits.current, email),
       });
     });
     return next;
@@ -651,8 +644,12 @@ function successNote(
   return changedKeys ? `Account created. ${LINK_SIGNED_OUT_NOTE}` : undefined;
 }
 
-/** The kits saved for links so far: each new one's email, and the vault's own. */
-type SavedKits = { drawn: string[]; own?: VaultKit };
+/** The kits saved for a vault's links so far: each new one's email, and the vault's own. */
+type SavedKits = { profileId?: string; drawn: string[]; own?: VaultKit };
+
+function otherKitEmails({ own, drawn }: SavedKits, email: string): string[] {
+  return [...(own ? [own.email] : []), ...drawn].filter((saved) => saved !== email);
+}
 
 function rememberKit(kits: SavedKits, keys: LinkKeys, creationRecovery: RecoveryKeySchema) {
   if (holdsNewKit(keys, creationRecovery)) {
@@ -663,7 +660,7 @@ function rememberKit(kits: SavedKits, keys: LinkKeys, creationRecovery: Recovery
   else kits.own = { email: keys.email, hasSecretKey: true };
 }
 
-/** `unusedEmails`: one per new kit saved for another email than the account's, which linked without its keys. */
+/** `unusedEmails`: one per new kit saved before, the account's email included: it linked without their keys. */
 export type LinkedKit = { unusedEmails?: string[]; usedSecretKey: boolean };
 
 type LinkResult = { accountNote?: string; note?: string; kit: LinkedKit };
@@ -679,7 +676,8 @@ function linkResult(
   // A new kit voids every earlier one, which its note says.
   if (holdsNewKit(keys, creationRecovery))
     return { accountNote, note: accountNote, kit: { usedSecretKey } };
-  const unusedEmails = kits.drawn.filter((drawn) => drawn !== email);
+  // A saved kit for the account's own email counts too: its pending link was never written, or was replaced.
+  const unusedEmails = [...kits.drawn];
   const kitNote = heldKitNote(email, kits.own, unusedEmails, usedSecretKey);
   const note = kitNote ? `${accountNote ?? "Account created."} ${kitNote}` : accountNote;
   return { accountNote, note, kit: { unusedEmails, usedSecretKey } };
@@ -700,7 +698,7 @@ function heldKitNote(
       hasSecretKey: crossOut,
       unusedEmails,
     });
-  const [first, ...more] = unusedKitNotes(unusedEmails);
+  const [first, ...more] = unusedKitNotes(unusedEmails, own?.email);
   if (!first) return;
   const note =
     more.length === 0

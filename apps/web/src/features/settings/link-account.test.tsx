@@ -3,6 +3,7 @@ import {
   LINK_REPLACED_KIT_NOTE,
   LINK_REPLACED_RECOVERY_NOTE,
   linkAccountErrorMessage,
+  linkKitDescription,
   type NewRecoveryKey,
   outdatedVaultKitNotes,
   type SecondFactorPrompt,
@@ -720,7 +721,7 @@ describe("useLinkAccount with a secret key (ADR 0008 D4, Linking)", () => {
     expect(result.current.pendingLinkFor("bob@example.com")).toBe(false);
 
     const { kit, done } = await startWithKit(result, "Bob@Example.com");
-    expect(kit).toMatchObject({ email: "bob@example.com", otherEmail: "alice@example.com" });
+    expect(kit).toMatchObject({ email: "bob@example.com", otherEmails: ["alice@example.com"] });
     const secretKey = kit.secretKey.slice();
     expect(secretKey).not.toEqual(first.secretKey);
     expect(kit.recoveryKey).not.toEqual(first.recoveryKey);
@@ -758,7 +759,7 @@ describe("useLinkAccount with a secret key (ADR 0008 D4, Linking)", () => {
       expect(other.result.current.pendingLinkFor("alice@example.com")).toBe(true),
     );
     const { kit } = await startWithKit(other.result, "bob@example.com");
-    expect(kit.otherEmail).toBe("alice@example.com");
+    expect(kit.otherEmails).toEqual(["alice@example.com"]);
     expect(kit.secretKey).not.toEqual(secretKey);
     // Closed before that kit was saved.
     other.unmount();
@@ -975,6 +976,8 @@ describe("useLinkAccount with a secret key (ADR 0008 D4, Linking)", () => {
     expect(result.current.linkedNote()).toBe(FIRST_OF_TWO);
   });
 
+  const ALICES_SECOND_UNUSED =
+    "The second emergency kit you saved for alice@example.com isn't for this account.";
   const CAROLS_UNUSED = "The emergency kit you saved for carol@example.com isn't for this account.";
 
   /** Two kits naming alice@example.com, then one for carol@example.com. */
@@ -1005,12 +1008,26 @@ describe("useLinkAccount with a secret key (ADR 0008 D4, Linking)", () => {
       );
     });
     expect(create.result.current.linkedNote()).toBe(
-      `Account created. The first emergency kit you saved, for alice@example.com, is the one that holds. ${CAROLS_UNUSED}`,
+      `Account created. The first emergency kit you saved, for alice@example.com, is the one that holds. ${ALICES_SECOND_UNUSED} ${CAROLS_UNUSED}`,
     );
   });
 
-  it("kits for two other emails from Settings, then none of them: names both", async () => {
-    const { result } = renderLink();
+  it("the vault's kit and one for a third email, then a kit for another: its dialog names both", async () => {
+    const create = await failTwoEmails();
+    act(() => {
+      void create.result.current.createAccount(PASSWORD, "", "bob@example.com", undefined, true);
+    });
+    await waitFor(() => expect(create.result.current.linkKit).not.toBeNull());
+
+    const description = linkKitDescription(create.result.current.linkKit!);
+    expect(description).toContain(
+      "The emergency kits you saved for alice@example.com aren't for this account.",
+    );
+    expect(description).toContain(CAROLS_UNUSED);
+  });
+
+  /** Kits for carol@example.com and dan@example.com, whose links the server refuses. */
+  async function failCarolAndDan(result: ReturnType<typeof renderLink>["result"]) {
     for (const email of ["carol@example.com", "dan@example.com"]) {
       registerLocalVault.mockRejectedValueOnce(new LinkRejectedError());
       const { done } = await startWithKit(result, email);
@@ -1019,6 +1036,70 @@ describe("useLinkAccount with a secret key (ADR 0008 D4, Linking)", () => {
         expect(await done).toBe(false);
       });
     }
+  }
+
+  it("kits for two other emails, then a kit for a third: its dialog names both", async () => {
+    const { result } = renderLink();
+    await failCarolAndDan(result);
+
+    const { kit } = await startWithKit(result, "bob@example.com");
+    const description = linkKitDescription(kit);
+    expect(description).toContain(CAROLS_UNUSED);
+    expect(description).toContain(
+      "The emergency kit you saved for dan@example.com isn't for this account.",
+    );
+  });
+
+  /** A kit for alice@example.com is saved, but its pending link isn't written. */
+  async function failPendingLink(result: ReturnType<typeof renderLink>["result"]) {
+    store.vault.setPendingLink.mockRejectedValueOnce(new Error("disk full"));
+    const { done } = await startWithKit(result);
+    await act(async () => {
+      result.current.onKitSaved();
+      expect(await done).toBe(false);
+    });
+    expect(result.current.linkError).toBe("failed");
+  }
+
+  it("a kit whose pending link wasn't written, then its email without a key: says which kit holds", async () => {
+    const { result } = renderLink();
+    await failPendingLink(result);
+
+    await act(async () => {
+      expect(await result.current.linkAccount("alice@example.com", PASSWORD)).toBe(true);
+    });
+    expect(usedKeys).toEqual([undefined]);
+    expect(result.current.linkedNote()).toBe(ORIGINAL_HOLDS);
+  });
+
+  it("the same with the vault's kit naming that email too: tells the two apart", async () => {
+    const create = await failCreateVault();
+    create.unmount();
+    const { result } = renderLink();
+    await failPendingLink(result);
+
+    await act(async () => {
+      expect(await result.current.linkAccount("alice@example.com", PASSWORD)).toBe(true);
+    });
+    expect(result.current.linkedNote()).toBe(
+      "Account created. The second emergency kit you saved for alice@example.com isn't for this account: your vault's original emergency kit still holds.",
+    );
+  });
+
+  it("a kit saved for another vault isn't named", async () => {
+    const { result } = renderLink();
+    await failPendingLink(result);
+    const other = { ...local.profile, profileId: "p-other" };
+    store.profiles = [profileEntry(other)];
+    store.profile = other;
+
+    const { kit } = await startWithKit(result, "bob@example.com");
+    expect(kit.otherEmails).toEqual([]);
+  });
+
+  it("kits for two other emails from Settings, then none of them: names both", async () => {
+    const { result } = renderLink();
+    await failCarolAndDan(result);
 
     await act(async () => {
       expect(await result.current.linkAccount("bob@example.com", PASSWORD)).toBe(true);
@@ -1047,14 +1128,8 @@ describe("useLinkAccount with a secret key (ADR 0008 D4, Linking)", () => {
   });
 
   it("a saved kit whose pending link wasn't written is reused for its email only", async () => {
-    store.vault.setPendingLink.mockRejectedValueOnce(new Error("disk full"));
     const { result } = renderLink();
-    const first = await startWithKit(result);
-    await act(async () => {
-      result.current.onKitSaved();
-      expect(await first.done).toBe(false);
-    });
-    expect(result.current.linkError).toBe("failed");
+    await failPendingLink(result);
 
     store.vault.setPendingLink.mockRejectedValueOnce(new Error("disk full"));
     await act(async () => {
@@ -1065,7 +1140,7 @@ describe("useLinkAccount with a secret key (ADR 0008 D4, Linking)", () => {
     expect(result.current.kit).toBeNull();
 
     const { kit, done } = await startWithKit(result, "bob@example.com");
-    expect(kit.otherEmail).toBe("alice@example.com");
+    expect(kit.otherEmails).toEqual(["alice@example.com"]);
     await act(async () => {
       result.current.onKitSaved();
       expect(await done).toBe(true);

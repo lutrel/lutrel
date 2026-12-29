@@ -6,7 +6,6 @@ import {
   CROSS_OUT_SECRET_KEY_NOTE,
   LINK_REPLACED_KIT_NOTE,
   type LinkedKit,
-  type LinkKit,
   type LinkSecretKey,
   outdatedVaultKitNotes,
   unusedKitNotes,
@@ -23,14 +22,6 @@ export type NewRecoveryKey = {
   /** The account to link the open vault to, only once the key is saved (ADR 0008 rule 2). */
   link?: { email: string; password: string; invite?: string };
 };
-
-/** The email on the vault's own kit, if the link is for another one. */
-function otherEmailOf(
-  { email }: Pick<LinkKit, "email">,
-  vaultKitEmail: string | undefined,
-): string | undefined {
-  return vaultKitEmail === normalizeEmail(email) ? undefined : vaultKitEmail;
-}
 
 /** What a retry says about the kits saved before it. */
 type RetryKits = {
@@ -55,7 +46,7 @@ function retryKitNote({ email, vaultKitEmail, ...kits }: RetryKits): string | un
   return [
     `The first emergency kit you saved, for ${vaultKitEmail}, is the one that holds.`,
     crossOut && !usedSecretKey ? CROSS_OUT_SECRET_KEY_NOTE : undefined,
-    ...unusedKitNotes(unusedEmails),
+    ...unusedKitNotes(unusedEmails, vaultKitEmail),
   ]
     .filter(Boolean)
     .join(" ");
@@ -203,7 +194,7 @@ export function useCreateVault({ onOpening }: { onOpening?: () => void } = {}) {
     linkError,
     clearLinkError,
     /** A link's own kit (a secret key chosen after the vault's kit was saved, or another email), `useLinkAccount`. */
-    linkKit: kit && { ...kit, otherEmail: kit.otherEmail ?? otherEmailOf(kit, vaultKitEmail) },
+    linkKit: kit,
     onLinkKitSaved: onKitSaved,
     /** A pending link for this email decides the secret key: no choice to offer. */
     pendingLinkFor,

@@ -108,17 +108,18 @@ without a key writes no pending link.
 
 **Another email after a failed link** (taken, an invite for another one, a typo) never gets the pending link's secret
 key or new recovery key. The link step offers the choice again. With a key, `linkAccount` draws a new secret key and
-recovery key and shows a kit naming the new email, which says that the kit saved for the first one isn't for this
-account (`LinkKit.otherEmail`, `linkKitDescription`). Only once it is saved does its pending link replace the old one,
-before the first request. Without a key, the link uses the vault's own recovery key; the old pending link stays until
-the link succeeds. "Create a vault" passes the key of the vault's own kit only for that kit's email, `"new"` for
+recovery key and shows a kit naming the new email, which says of every kit saved for another email, the vault's own
+included, that it isn't for this account (`LinkKit.otherEmails`, `linkKitDescription`). Only once it is saved does its
+pending link replace the old one, before the first request. Without a key, the link uses the vault's own recovery key;
+the old pending link stays until the link succeeds. "Create a vault" passes the key of the vault's own kit only for that kit's email, `"new"` for
 another. There the vault's own recovery key is the one printed on the first email's kit, so a link of another email
 without a key shares it with the first account if that one was created unseen (never the secret key). That kit then
 prints the wrong email for an account its recovery key opens: once linked, `useCreateVault`'s `linkedNote` names both
 emails and says to write the new one on it (and to cross out a secret key it holds); no new kit is made.
-When a link ends on the vault's own recovery key after a new kit was saved for another email, the note says which kit
-holds: "Create a vault", back on the first kit's email, that the first kit does; Settings, that the other kits aren't for
-this account and the vault's original one holds. With two kits naming the old email (the vault's, and one drawn by a
+When a link ends on the vault's own recovery key after a new kit was saved, for another email or for the same one (its
+pending link couldn't be written, or another email's replaced it), the note says which kit holds: "Create a vault", back on
+the first kit's email, that the first kit does; Settings, that the other kits aren't for this account and the vault's
+original one holds. With two kits naming the old email (the vault's, and one drawn by a
 retry with a secret key), a link of another email says that the first one holds (`outdatedVaultKitNotes`). Every kit
 drawn while the form stays open is named (`unusedKitNotes`), not only the last.
 
