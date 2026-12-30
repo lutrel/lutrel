@@ -20,9 +20,11 @@ localhost or the agent-browser daemon. Session files are in `.design-session/<id
 1. `$S/start.sh <id>` switches to `design/<id>` (created from `main`) and prints the status. Without `<id>`,
    ask for one; to resume, use the id in `.design-session/current`. If it refuses because of a dirty tree, show the
    user the listed files and ask whether to commit, stash or carry them over.
-2. If it reports missing services, run `$S/serve.sh` as a long-running background command (in Claude Code:
-   `await $\`$S/serve.sh\`.timeout(5000)`). It starts only what is down, with the API's rate limit off (see
-   the script). Then `$S/status.sh --wait`. Done when web, api and storybook show `up`.
+2. If it reports missing services: with `REX_BLOCK` set (a Rex terminal), run `$S/rex-tab.sh open`. It runs `serve.sh`
+   in a "Lutrel dev" tab with a pane per log, where the user can stop and restart it. Otherwise run `$S/serve.sh` as a
+   long-running background command (in Claude Code: `await $\`$S/serve.sh\`.timeout(5000)`). `serve.sh` starts only
+   what is down, with the API's rate limit off (see the script). Then `$S/status.sh --wait`. Done when web, api and
+   storybook show `up`.
 3. `$S/app.sh login` prints `"app"`.
 4. Tell the user: app http://localhost:5173 (dev account: `ACCOUNT` in
    `.claude/skills/lutrel-session/scripts/session.js`), Storybook http://localhost:6006. To watch your browser,
@@ -69,7 +71,7 @@ Navigate with `app.sh go`. Story ids: `curl -s localhost:6006/index.json`.
 For a session on the extension's popup, use the lutrel-session skill's `scripts/ext.sh` (its § 5) as your own
 browser, with these changes:
 
-- Run `$S/serve.sh --ext` instead of `$S/serve.sh`. It also runs `dev:browser` (log in
+- Run `$S/rex-tab.sh open --ext` (Rex) or `$S/serve.sh --ext` instead. `serve.sh` then also runs `dev:browser` (log in
   `.design-session/extension.log`): the extension in the user's Chrome through web-ext, reloaded after each build.
   That is the browser the user watches; it also builds `dist/dev/chrome` for yours.
 - After each build (`chrome: built` in the log), `ext.sh refresh` or `ext.sh restart` before you check.
@@ -86,5 +88,6 @@ canvas, use the Doop or Figma MCP when it is connected.
 ## End
 
 When the user ends the session: summarize `notes.md` for them, commit only if they ask (Conventional Commits),
-stop the `serve.sh` task, and run `agent-browser --session lutrel-design close`,
+stop the services you started (`$S/rex-tab.sh close` for the Rex tab, else the `serve.sh` task), and run
+`agent-browser --session lutrel-design close`,
 `agent-browser --session lutrel-design-sb close` and `.claude/skills/lutrel-session/scripts/ext.sh close`.

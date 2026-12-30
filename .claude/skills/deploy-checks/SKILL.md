@@ -21,6 +21,18 @@ pnpm check:deploy --mutation  # the same, then stryker:crypto, stryker:store, st
 pnpm check:deploy --dry-run   # prints the plan, runs nothing
 ```
 
+With `REX_BLOCK` set (a Rex terminal), run it in a tab of its own: the human can watch it, and it keeps going when your
+session ends.
+
+```bash
+rex run -s "$REX_BLOCK" -c "$PWD" --label "Deploy checks" --interactive --keep-open --focus=false --json -- pnpm check:deploy
+rex wait <block id> --json                                     # block id: .block_ids[0] of the line above
+rex capture -b <block id> --trim --unwrap | tail -n 40         # the summary
+```
+
+`rex wait` prints `{"exit_code":…}` when the checks end; no such line means the wait itself stopped, so wait again
+rather than start a second run. Wait in the background when you can. Leave the tab open for the human.
+
 It runs every check one after another, also after a failure, prints `pass` / `FAIL` per check at the end and
 exits non-zero when one failed. Report that summary to the human; for a failure, the output above it names the
 cause. The full run takes a while (each E2E suite builds and boots its stack); `--mutation` adds hours

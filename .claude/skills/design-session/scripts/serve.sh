@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # serve.sh [--ext]: runs in the foreground whatever of web + api (pnpm dev) and storybook isn't up yet; Ctrl-C stops them.
 # --ext also runs the extension's dev build (scripts/dev.ts), which opens it in the user's Chrome through web-ext.
+ext="${1:-}" # common.sh shifts --ext away
 source "$(dirname "$0")/common.sh"
 cd "$ROOT"
 mkdir -p "$STATE"
@@ -26,7 +27,7 @@ if ! port_up 6006; then
   pids+=($!)
   echo "storybook → $STATE/storybook.log"
 fi
-if [[ "${1:-}" == "--ext" ]] && ! pgrep -f "extension/scripts/dev.ts|node scripts/dev.ts" >/dev/null; then
+if [[ "$ext" == "--ext" ]] && ! pgrep -f "extension/scripts/dev.ts|node scripts/dev.ts" >/dev/null; then
   pnpm --filter extension dev:browser chrome > "$STATE/extension.log" 2>&1 &
   pids+=($!)
   echo "extension → $STATE/extension.log"
