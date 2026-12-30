@@ -20,7 +20,8 @@ ab_sb() { agent-browser --session "$AB_SB" "$@"; }
 # Any HTTP answer counts: the API answers 404 on /.
 port_up() { curl -s -m 2 -o /dev/null "http://localhost:$1/"; }
 
-ext_running() { pgrep -f "extension/scripts/dev.ts|node scripts/dev.ts" >/dev/null; }
+# The Chrome dev build only: a Firefox one can run beside it. dev.ts without a browser argument means chrome.
+ext_running() { pgrep -f 'scripts/dev\.ts( --[^ ]+)*( chrome|$)' >/dev/null; }
 
 current_id() { cat "$STATE/current" 2>/dev/null || { echo "no design session: run start.sh <id>" >&2; exit 1; }; }
 
