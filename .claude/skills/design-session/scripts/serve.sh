@@ -27,7 +27,7 @@ if ! port_up 6006; then
   pids+=($!)
   echo "storybook → $STATE/storybook.log"
 fi
-if [[ "$ext" == "--ext" ]] && ! pgrep -f "extension/scripts/dev.ts|node scripts/dev.ts" >/dev/null; then
+if [[ "$ext" == "--ext" ]] && ! ext_running; then
   pnpm --filter extension dev:browser chrome > "$STATE/extension.log" 2>&1 &
   pids+=($!)
   echo "extension → $STATE/extension.log"

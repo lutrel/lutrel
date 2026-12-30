@@ -25,6 +25,9 @@ pnpm db:migrate       # Run migrations
 pnpm db:up            # Start Postgres via Docker Compose
 ```
 
+In a Rex terminal (`REX_BLOCK` set), start the dev server with `.claude/skills/design-session/scripts/rex-tab.sh open`
+instead of `pnpm dev`: sessions share one server, and it reuses the one that runs. Don't stop it unless asked.
+
 ### Per-app (use `--filter <name>`)
 
 ```bash

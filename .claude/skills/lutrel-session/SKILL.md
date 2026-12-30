@@ -17,7 +17,8 @@ curl -s -m 4 -o /dev/null -w "%{http_code}\n" http://localhost:5173/
 (Run it unsandboxed; the sandbox reports `000` even for a live server.)
 
 - **200**: the user's dev server. Check `lsof -p $(lsof -nP -iTCP:5173 -sTCP:LISTEN -t) | grep cwd` is this checkout. Open it with `preview_start` `{url: "http://localhost:5173"}`.
-- **000 / hangs**: start your own with `preview_start` `{name: "web"}`. It lands on **:5174**. The local API server on :3000 only allows the :5173 origin (CORS), so on :5174 you get **local vaults only**, no account login. CORS errors in the console there are expected.
+- **000 / hangs**, `REX_BLOCK` set: `.claude/skills/design-session/scripts/rex-tab.sh open`, the server all sessions share.
+- **000 / hangs**, elsewhere: start your own with `preview_start` `{name: "web"}`. It lands on **:5174**. The local API server on :3000 only allows the :5173 origin (CORS), so on :5174 you get **local vaults only**, no account login. CORS errors in the console there are expected.
 
 ## 2. Unlock + seed (built-in browser)
 
