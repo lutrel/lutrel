@@ -109,6 +109,8 @@ minimumReleaseAgeExclude:
   - source-map-js@1.2.2
   # cross-spawn security fix (see overrides), younger than minimumReleaseAge.
   - cross-spawn@7.1.2
+  # node-forge security fix (see overrides), younger than minimumReleaseAge.
+  - node-forge@1.5.0
 
 nodeLinker: hoisted
 
@@ -154,9 +156,12 @@ overrides:
   "undici@8": "^8.12.2"
   # cross-spawn 7.0.x GHSA-ghv9-86vm-4v8m (via @expo/spawn-async and others).
   "cross-spawn@7": "^7.1.2"
-  # ws GHSA-37g9-w4hg-h9qr (via @expo/cli, react-native, sqlocal).
-  "ws@7": "^7.5.14"
-  "ws@8": "^8.23.0"
+  # ws GHSA-37g9-w4hg-h9qr, -rx28-c24h-x234, -w7p6-25gg-jppr, -25qv-j4h4-x525,
+  # -8862-65x6-997w (via @expo/cli, react-native, sqlocal).
+  "ws@7": "^7.5.16"
+  "ws@8": "^8.23.4"
+  # js-yaml 4.x <4.3.3 GHSA-2xrw-5p2q-h55j (via @expo/xcpretty and others).
+  "js-yaml@4": "^4.3.3"
   # @xmldom/xmldom <0.8.15 (GHSA-27p8-2357-5qqv, -x4fp-j954-r2f4 and others),
   # via @bacons/apple-targets > @bacons/xcode > @expo/plist@0.0.18 (pins ~0.7).
   # 0.8 keeps the DOMParser API that build-time plist parsing uses.
@@ -171,10 +176,9 @@ overrides:
   # decode-uri-component <=0.5.0 (GHSA-qr28-fpjm-wq7f, quadratic-time DoS), via
   # expo-router > query-string (pins ^0.2). 0.5.1 keeps the default decode API.
   decode-uri-component: "^0.5.1"
-  # node-forge <=1.4.0 (GHSA-86w9-cpqp-85rv, -7wch-p9px-956x, -jc66-7q78-782g,
-  # -8hrf-8g6f-7xwp, -hqq3-7jhf-c5jx, -5x38-2vff-x55p), via @expo/cli and
+  # node-forge <1.5.0 (GHSA-6jp5-wpxx-g65c, -9qhm-wq3j-j774 and others), via @expo/cli and
   # @expo/code-signing-certificates (both ask ^1.x). Build tooling only.
-  node-forge: "^1.4.4"
+  node-forge: "^1.5.0"
   # tedious <=20.4.0 (GHSA-2mw9-3rwf-qwcg, infinite loop on ENVCHANGE PACKET_SIZE),
   # via drizzle-orm > @types/mssql and mssql, the optional mssql driver we never load.
   tedious: "^20.4.4"
