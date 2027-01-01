@@ -10,6 +10,6 @@
     "tsc7": "./tsc7.mjs"
   },
   "dependencies": {
-    "typescript7": "npm:typescript@7.0.2"
+    "typescript7": "npm:typescript@7.1.2"
   }
 }

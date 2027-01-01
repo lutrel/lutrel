@@ -27,9 +27,10 @@ In a package or app `tsconfig.json`:
 Typechecking runs on TypeScript 7 (the native compiler) through the `tsc7` bin of this package, which loads the
 `typescript7` alias (`npm:typescript@7.x`). The `typescript` package itself, in the root `package.json` and the
 `pnpm-workspace.yaml` catalog, stays on 6: TypeScript 7 ships without the JS compiler API. Its `typescript`
-entry exports only `version` and `versionMajorMinor`, and its new API lives under `typescript/unstable/*`.
+entry exports only `version` and `versionMajorMinor`, and its new API lives in subpaths such as `typescript/sync` and
+`typescript/ast`.
 
-Tools that load `typescript` and what they need (checked against 7.0.2):
+Tools that load `typescript` and what they need (checked against 7.1.2):
 
 | Tool | Uses | On 7 |
 | --- | --- | --- |
