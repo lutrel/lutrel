@@ -1,4 +1,10 @@
-import { buildExportData, encryptExport, exportToJson, MAX_IMPORT_FILE_BYTES } from "@repo/client";
+import {
+  buildExportData,
+  encryptExport,
+  exportToJson,
+  IMPORT_ERROR_MESSAGES,
+  MAX_IMPORT_FILE_BYTES,
+} from "@repo/client";
 import { getPasswordKekParams, setPasswordKekParams } from "@repo/crypto";
 import type { MemberVault } from "@repo/schema";
 import { secretsStore } from "@repo/store";
@@ -63,6 +69,7 @@ beforeEach(() => {
 afterEach(() => {
   importHook.importError = undefined;
   importHook.stopped = undefined;
+  importHook.busy = false;
 });
 
 function file(content: string, name = "backup.json") {
@@ -72,6 +79,12 @@ function file(content: string, name = "backup.json") {
 }
 
 const CHROME_CSV = "name,url,username,password,note\r\nMail,https://mail.example.com,a,pw,\r\n";
+
+// The picker shows the name too while it opens the file: wait for the step.
+async function expectStepFor(fileName: string) {
+  await screen.findByRole("button", { name: "Change file" });
+  expect(screen.getByText(fileName)).toBeInTheDocument();
+}
 
 async function openDialog() {
   const user = userEvent.setup();
@@ -208,6 +221,82 @@ describe("ImportDialog", () => {
     expect(screen.getByText(/Delete it now/)).toBeInTheDocument();
   });
 
+  const OTHER_CSV = "name,url,username,password,note\r\nBank,https://bank.example.com,b,pw2,\r\n";
+  const otherData = buildExportData(
+    [{ id: OLD_VAULT, name: "Old personal", kind: "personal" }],
+    [{ ...data.records[0]!, title: "Bank" }],
+    new Date("2026-10-09T12:00:00.000Z"),
+  );
+
+  async function importShown(user: ReturnType<typeof userEvent.setup>) {
+    await waitFor(() => expect(screen.getByRole("button", { name: "Import" })).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "Import" }));
+    await waitFor(() => expect(importHook.importData).toHaveBeenCalledTimes(1));
+    return importHook.importData.mock.calls[0]![0];
+  }
+
+  it.each([
+    ["a plain backup", exportToJson(data), "first.json", exportToJson(otherData), "second.json"],
+    ["another app's export", CHROME_CSV, "first.csv", OTHER_CSV, "second.csv"],
+    ["a backup after an export", CHROME_CSV, "first.csv", exportToJson(otherData), "second.json"],
+  ])("changes the picked file: %s", async (_, first, firstName, second, secondName) => {
+    const user = await openDialog();
+
+    await user.upload(screen.getByLabelText("Export file"), file(first, firstName));
+    await expectStepFor(firstName);
+    await user.click(screen.getByRole("button", { name: "Change file" }));
+    expect(screen.queryByText(firstName)).not.toBeInTheDocument();
+    await user.upload(screen.getByLabelText("Export file"), file(second, secondName));
+    await expectStepFor(secondName);
+
+    expect((await importShown(user)).records).toMatchObject([{ title: "Bank" }]);
+  });
+
+  it("changes an encrypted backup before and after its password", async () => {
+    const user = await openDialog();
+    const encrypted = file(await encryptExport(data, "backup password"), "locked.json");
+
+    await user.upload(screen.getByLabelText("Export file"), encrypted);
+    await screen.findByLabelText("Backup password");
+    await user.upload(screen.getByLabelText("Export file"), file(CHROME_CSV, "chrome.csv"));
+    await user.click(await screen.findByRole("button", { name: "Change file" }));
+
+    await user.upload(screen.getByLabelText("Export file"), encrypted);
+    await user.type(await screen.findByLabelText("Backup password"), "backup password");
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await user.click(await screen.findByRole("button", { name: "Change file" }));
+
+    expect(screen.getByRole("button", { name: /Choose an export file/ })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Backup password")).not.toBeInTheDocument();
+  });
+
+  it("drops a failed import's error with the file", async () => {
+    importHook.importData.mockResolvedValue(null);
+    importHook.importError = "failed";
+    importHook.clearImportError.mockImplementation(() => {
+      importHook.importError = undefined;
+    });
+    const user = await openDialog();
+
+    await user.upload(screen.getByLabelText("Export file"), file(exportToJson(data)));
+    expect(await screen.findByText(IMPORT_ERROR_MESSAGES.failed)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Change file" }));
+    await user.upload(screen.getByLabelText("Export file"), file(exportToJson(otherData)));
+
+    await screen.findByText(/1 record\(s\)/);
+    expect(screen.queryByText(IMPORT_ERROR_MESSAGES.failed)).not.toBeInTheDocument();
+  });
+
+  it("keeps the file while an import runs", async () => {
+    const user = await openDialog();
+    // Set once open: a busy dialog doesn't open or close.
+    importHook.busy = true;
+
+    await user.upload(screen.getByLabelText("Export file"), file(exportToJson(data)));
+
+    expect(await screen.findByRole("button", { name: "Change file" })).toBeDisabled();
+  });
+
   it("says how far a failed import got", async () => {
     importHook.importData.mockResolvedValue(null);
     importHook.importError = "failed";
@@ -244,6 +333,26 @@ describe("ImportDropZone", () => {
 
     expect(await screen.findByText(/Chrome \/ Edge export: 1 login/)).toBeTruthy();
     expect(screen.getByRole("dialog")).toBeTruthy();
+  });
+
+  it("doesn't reopen the dropped file after Change file", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<ImportDropZone />);
+    drop(screen.getByText("Drop an export file here"), [file(CHROME_CSV, "dropped.csv")]);
+
+    await user.click(await screen.findByRole("button", { name: "Change file" }));
+    // Reopening is async: give it the chance to happen before checking.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.queryByText("dropped.csv")).not.toBeInTheDocument();
+    await user.upload(screen.getByLabelText("Export file"), file(exportToJson(data)));
+    expect(await screen.findByText(/1 record\(s\)/)).toBeInTheDocument();
+
+    // A file dropped after closing opens again.
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    // The step is dropped after the close transition, a tick after the dialog's role is gone.
+    await waitFor(() => expect(screen.queryByText(/1 record\(s\)/)).not.toBeInTheDocument());
+    drop(screen.getByText("Drop an export file here"), [file(CHROME_CSV, "again.csv")]);
+    await expectStepFor("again.csv");
   });
 
   it("ignores a drag that carries no file", () => {

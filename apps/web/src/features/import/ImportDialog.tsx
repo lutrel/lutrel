@@ -40,7 +40,7 @@ import {
   SelectValue,
 } from "@repo/ui/components/Select";
 import { Spinner } from "@repo/ui/components/Spinner";
-import { TriangleAlertIcon, UploadIcon } from "lucide-react";
+import { FileUpIcon, TriangleAlertIcon, UploadIcon } from "lucide-react";
 import { type ReactElement, type ReactNode, useEffect, useRef, useState } from "react";
 import OpenBackupForm from "@/components/OpenBackupForm";
 
@@ -68,8 +68,8 @@ function summary({ created, updated, skipped }: ImportResult): string {
 }
 
 type Step =
-  | { kind: "backup"; data: ExportData }
-  | { kind: "foreign"; foreign: ForeignImport }
+  | { kind: "backup"; data: ExportData; fileName: string }
+  | { kind: "foreign"; foreign: ForeignImport; fileName: string }
   // The records aren't kept past the import, only what the result shows.
   | {
       kind: "foreignDone";
@@ -103,8 +103,16 @@ export default function ImportDialog({
 }: ImportDialogProps) {
   const [open, setOpen] = useOpenState(openProp, onOpenChange);
   const [step, setStep] = useState<Step>();
+  // Back on the picker, the file that was left must not open again by itself.
+  const [leftFile, setLeftFile] = useState<File>();
   const importer = useImport();
   const { busy } = importer;
+
+  // Drops the file's plaintext records, and what its import left behind.
+  function discardStep() {
+    setStep(undefined);
+    importer.clearImportError();
+  }
 
   return (
     <Dialog
@@ -116,7 +124,7 @@ export default function ImportDialog({
       // The file's records are plaintext: not kept once the dialog is gone
       // (after the close animation, so the content doesn't jump while it fades).
       onOpenChangeComplete={(next) => {
-        if (!next) setStep(undefined);
+        if (!next) discardStep();
       }}
     >
       {children && <DialogTrigger render={children} />}
@@ -131,8 +139,12 @@ export default function ImportDialog({
         <ImportStep
           step={step}
           setStep={setStep}
-          file={file}
+          file={file === leftFile ? undefined : file}
           importer={importer}
+          onChangeFile={() => {
+            discardStep();
+            setLeftFile(file);
+          }}
           onDone={() => setOpen(false)}
         />
       </DialogContent>
@@ -156,41 +168,51 @@ function ImportStep({
   setStep,
   file,
   importer,
+  onChangeFile,
   onDone,
 }: {
   step: Step | undefined;
   setStep: (step: Step) => void;
   file: File | undefined;
   importer: ReturnType<typeof useImport>;
+  onChangeFile: () => void;
   onDone: () => void;
 }) {
   if (!step)
     return (
       <OpenBackupForm
         initialFile={file}
-        onOpened={(data) => setStep({ kind: "backup", data })}
-        onForeignOpened={(foreign) => setStep({ kind: "foreign", foreign })}
+        onOpened={(data, fileName) => setStep({ kind: "backup", data, fileName })}
+        onForeignOpened={(foreign, fileName) => setStep({ kind: "foreign", foreign, fileName })}
         renderActions={(submit) => <Footer>{submit}</Footer>}
       />
     );
   switch (step.kind) {
     case "backup":
-      return <ImportOptionsForm data={step.data} importer={importer} onDone={onDone} />;
+      return (
+        <>
+          <PickedFile name={step.fileName} disabled={importer.busy} onChange={onChangeFile} />
+          <ImportOptionsForm data={step.data} importer={importer} onDone={onDone} />
+        </>
+      );
     case "foreign":
       return (
-        <ForeignImportForm
-          foreign={step.foreign}
-          importer={importer}
-          onDone={(result) =>
-            setStep({
-              kind: "foreignDone",
-              source: step.foreign.source,
-              report: step.foreign.report,
-              result,
-              fileEncrypted: step.foreign.fileEncrypted,
-            })
-          }
-        />
+        <>
+          <PickedFile name={step.fileName} disabled={importer.busy} onChange={onChangeFile} />
+          <ForeignImportForm
+            foreign={step.foreign}
+            importer={importer}
+            onDone={(result) =>
+              setStep({
+                kind: "foreignDone",
+                source: step.foreign.source,
+                report: step.foreign.report,
+                result,
+                fileEncrypted: step.foreign.fileEncrypted,
+              })
+            }
+          />
+        </>
       );
     case "foreignDone":
       return (
@@ -203,6 +225,26 @@ function ImportStep({
         />
       );
   }
+}
+
+function PickedFile({
+  name,
+  disabled,
+  onChange,
+}: {
+  name: string;
+  disabled: boolean;
+  onChange: () => void;
+}) {
+  return (
+    <div className="mt-4 flex min-w-0 items-center gap-2 text-sm">
+      <FileUpIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+      <span className="min-w-0 flex-1 truncate">{name}</span>
+      <Button type="button" variant="ghost" size="sm" disabled={disabled} onClick={onChange}>
+        Change file
+      </Button>
+    </div>
+  );
 }
 
 function Footer({ busy = false, children }: { busy?: boolean; children: ReactNode }) {

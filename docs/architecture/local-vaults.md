@@ -30,6 +30,8 @@ import takes off again (`unescapeFormula`); another manager importing the file k
 reminder is due) and "Export file" (JSON or CSV). Its Import card is a drop zone (`ImportDropZone`, `@repo/ui`
 `useFileDrop`, only drags that carry a file) listing the supported apps (`IMPORT_APPS`, logos from Simple Icons, bundled);
 a dropped or chosen file opens the Import dialog with it (`ImportDialog file`), unsupported files get the same how-to.
+Once a file has opened, the dialog's options step names it and offers "Change file" (not while importing): back to the
+picker, its records and import error dropped.
 Import (`useImport`, `importExportData`): an encrypted backup or plain JSON (`readExportFile` /
 `openExportEnvelope`) into the open profile, re-encrypted per target vault and written through
 `RecordRepository.writeImport` (outbox, batches of `IMPORT_BATCH_SIZE`). A record keeps its id only in the vault

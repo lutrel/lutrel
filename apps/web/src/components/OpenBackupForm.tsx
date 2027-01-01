@@ -11,14 +11,14 @@ import { FilePickerButton } from "@repo/ui/components/FilePickerButton";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@repo/ui/components/InputGroup";
 import { Spinner } from "@repo/ui/components/Spinner";
 import { ArrowRightIcon, FileUpIcon, KeyRoundIcon } from "lucide-react";
-import { type ReactNode, useEffect, useEffectEvent, useId, useState } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import KeyFileButton from "./KeyFileButton";
 
 type OpenBackupFormProps = {
   /** The file's records, decrypted. */
-  onOpened: (data: ExportData) => void;
+  onOpened: (data: ExportData, fileName: string) => void;
   /** Also accept other password managers' exports, handed over here. */
-  onForeignOpened?: (foreign: ForeignImport) => void;
+  onForeignOpened?: (foreign: ForeignImport, fileName: string) => void;
   /** Rendered under the fields, e.g. a warning. */
   children?: ReactNode;
   /** Wraps the submit button (a dialog footer with Cancel, …). */
@@ -98,10 +98,12 @@ export default function OpenBackupForm({
 }: OpenBackupFormProps) {
   const [keyFile, setKeyFile] = useState<KeyFile>();
   const [password, setPassword] = useState("");
+  // A ref: a plain file opens inside `pick`, before the hook's `file` has rendered.
+  const pickedName = useRef("");
   const importFile = useOpenImportFile(
     (opened) => {
-      if (opened.kind === "foreign") onForeignOpened?.(opened.foreign);
-      else onOpened(opened.data);
+      if (opened.kind === "foreign") onForeignOpened?.(opened.foreign, pickedName.current);
+      else onOpened(opened.data, pickedName.current);
     },
     { foreign: !!onForeignOpened },
   );
@@ -109,6 +111,7 @@ export default function OpenBackupForm({
   const picker = pickerCopy(!!onForeignOpened);
 
   const pickFile = (picked: File) => {
+    pickedName.current = picked.name;
     setKeyFile(undefined);
     setPassword("");
     void importFile.pick(picked);
