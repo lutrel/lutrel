@@ -49,6 +49,8 @@ describe("isPopupRequest", () => {
     { type: "savePending", recordId: "r1" },
     { type: "dismissPending" },
     { type: "biometricPrompt", profileId: "p1" },
+    { type: "pendingChanges", profileId: "p1" },
+    { type: "removeProfile", profileId: "p1" },
     { type: "biometricUnlock", profileId: "p1", prfOutput: "cHJm" },
     {
       type: "biometricUnlock",
@@ -79,6 +81,7 @@ describe("isPopupRequest", () => {
   it.each([
     ["a host-only request", { type: "restore", unlocked: { profileId: "p1", bundle: {} } }],
     ["an unknown type", { type: "export" }],
+    ["a removal without a profile", { type: "removeProfile" }],
     ["an inherited key as type", { type: "toString" }],
     ["a missing field", { type: "signIn", email: "a@example.com" }],
     ["a field of the wrong type", { type: "unlock", profileId: 1, password: "pw" }],

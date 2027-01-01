@@ -186,27 +186,22 @@ function offerView(offer: SaveOffer, pending: Pending): SaveOfferView {
   return { ...offer, host: new URL(pending.origin).host, username: pending.username };
 }
 
-/** The host's reply without the unlocked state, which never leaves the background. */
-function popupReply({
-  status,
-  error,
-  logins,
-  credentials,
-  totp,
-  saved,
-  biometricPrompt,
-  secretKeyStored,
-}: HostReply): PopupReply {
-  return {
-    status,
-    ...(error && { error }),
-    ...(biometricPrompt && { biometricPrompt }),
-    ...(logins && { logins }),
-    ...(credentials && { credentials }),
-    ...(totp && { totp }),
-    ...(saved !== undefined && { saved }),
-    ...(secretKeyStored !== undefined && { secretKeyStored }),
-  };
+/** What of a host's reply the popup gets beside the status; `unlocked` never leaves the background. */
+const POPUP_REPLY_FIELDS = [
+  "error",
+  "biometricPrompt",
+  "logins",
+  "credentials",
+  "totp",
+  "saved",
+  "secretKeyStored",
+  "pendingChanges",
+  "removed",
+] as const satisfies (keyof PopupReply)[];
+
+function popupReply(reply: HostReply): PopupReply {
+  const fields = POPUP_REPLY_FIELDS.filter((key) => reply[key] !== undefined);
+  return { status: reply.status, ...Object.fromEntries(fields.map((key) => [key, reply[key]])) };
 }
 
 const PENDING_REQUESTS = new Set<PopupRequest["type"]>([
@@ -445,8 +440,11 @@ export function createBackground(
       if (copiesSecret(request)) await armClipboardClear();
       await readyHost();
       const desktopReply = isDesktopRequest(request) ? await handleDesktop(request) : undefined;
+      const wasOpen = (await read()) !== null;
       const reply = await host.call(forHost(request));
       seen(reply);
+      // After the host: a removal still needs the server session to revoke the Touch ID credential.
+      if (request.type === "removeProfile" && wasOpen) await lock();
       // Every popup request is activity: it restarts the auto-lock timer.
       await keep(reply.unlocked);
       if (reply.unlocked && PENDING_REQUESTS.has(request.type))

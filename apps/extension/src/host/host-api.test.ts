@@ -121,6 +121,10 @@ function fakeDeps({ twoFactor = false } = {}) {
     ),
     enrollBiometric: vi.fn(async () => true),
     removeBiometric: vi.fn(async () => {}),
+    countPendingChanges: vi.fn(async () => 2),
+    removeProfile: vi.fn(async () => {
+      state.unlocked = null;
+    }),
   };
   return { deps, state };
 }
@@ -255,6 +259,34 @@ describe("createHostApi", () => {
     state.unlocked = UNLOCKED;
     const reply = await createHostApi(deps)({ type: "lock" });
     expect(reply).toMatchObject({ status: { unlocked: false }, unlocked: null });
+  });
+});
+
+describe("remove from this device", () => {
+  it("counts what hasn't synced, and leaves the count out when it can't", async () => {
+    const { deps } = fakeDeps();
+    const handle = createHostApi(deps);
+    expect((await handle({ type: "pendingChanges", profileId: "p1" })).pendingChanges).toBe(2);
+
+    vi.mocked(deps.countPendingChanges).mockRejectedValueOnce(new Error("no database"));
+    const reply = await handle({ type: "pendingChanges", profileId: "p1" });
+    expect(reply).not.toHaveProperty("pendingChanges");
+  });
+
+  it("removes the open profile and answers locked", async () => {
+    const { deps, state } = fakeDeps();
+    state.unlocked = UNLOCKED;
+    const reply = await createHostApi(deps)({ type: "removeProfile", profileId: "p1" });
+
+    expect(deps.removeProfile).toHaveBeenCalledWith("p1");
+    expect(reply).toMatchObject({ removed: true, unlocked: null });
+  });
+
+  it("says when the removal failed", async () => {
+    const { deps } = fakeDeps();
+    vi.mocked(deps.removeProfile).mockRejectedValueOnce(new Error("busy"));
+    const reply = await createHostApi(deps)({ type: "removeProfile", profileId: "p1" });
+    expect(reply.removed).toBe(false);
   });
 });
 

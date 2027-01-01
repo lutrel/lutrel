@@ -190,6 +190,10 @@ function fakeHost() {
       if (!state.unlocked || request.credentialId !== PASSKEY_ACCOUNT.credentialId) return reply();
       return { ...reply(), assertion: PASSKEY_ASSERTION };
     },
+    removeProfile: () => {
+      state.unlocked = null;
+      return { ...reply(), removed: true };
+    },
     biometricPrompt: () => ({
       ...reply(),
       biometricPrompt: { credentialId: "Y3JlZA==", prfSalt: "c2FsdA==" },
@@ -958,6 +962,24 @@ describe("save and update a captured login", () => {
     await background.startup();
     expect(env.session.has("pendingLogin")).toBe(false);
     expect(env.badge.text).toBe("");
+  });
+
+  it("drops it when the open profile is removed, which the host does before any lock", async () => {
+    await unlock();
+    await background.captured(FRAME, LOGIN);
+    const before = host.calls.length;
+    const reply = await background.handlePopup({ type: "removeProfile", profileId: "p1" });
+
+    expect(reply).toMatchObject({ removed: true, status: { unlocked: false } });
+    expect(host.calls[before]?.type).toBe("removeProfile");
+    expect(env.session.size).toBe(0);
+    expect(env.badge.text).toBe("");
+  });
+
+  it("keeps it when a profile is removed while locked", async () => {
+    await background.captured(FRAME, LOGIN);
+    await background.handlePopup({ type: "removeProfile", profileId: "p2" });
+    expect(env.session.has("pendingLogin")).toBe(true);
   });
 
   it("drops it when the vault is locked from elsewhere", async () => {

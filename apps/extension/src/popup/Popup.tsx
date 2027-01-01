@@ -69,12 +69,14 @@ function PopupView({
   reply,
   send,
   webMismatch,
+  removeFailed,
 }: {
   view: View;
   setView: (view: View) => void;
   reply: PopupReply;
   send: Send;
   webMismatch: boolean;
+  removeFailed: boolean;
 }) {
   const [biometricAction] = useState(() => biometricActionOf(window.location.hash));
   if (biometricAction)
@@ -87,6 +89,7 @@ function PopupView({
         send={send}
         onAppearance={() => setView("appearance")}
         touchIdBlocked={webMismatch}
+        removeFailed={removeFailed}
       />
     );
   return <UnlockedView view={view} setView={setView} reply={reply} send={send} />;
@@ -95,6 +98,7 @@ function PopupView({
 export function Popup() {
   const [reply, setReply] = useState<PopupReply | null>(null);
   const [failed, setFailed] = useState(false);
+  const [removeFailed, setRemoveFailed] = useState(false);
   const [view, setView] = useState<View>("main");
   const webMismatch = useWebAppMismatch();
 
@@ -103,6 +107,10 @@ export function Popup() {
       const next = await askBackground(request);
       setFailed(false);
       setReply(next);
+      // Kept past the next replies: the locked view asks for the desktop app as soon as it opens.
+      setRemoveFailed((was) =>
+        next.removed === undefined ? was && !next.status.unlocked : !next.removed,
+      );
       return next;
     } catch {
       setFailed(true);
@@ -140,6 +148,7 @@ export function Popup() {
         reply={reply}
         send={send}
         webMismatch={webMismatch}
+        removeFailed={removeFailed}
       />
     </PreferencesProvider>
   );

@@ -30,10 +30,12 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import type { CredentialsPurpose, LoginItem, LoginList, VaultStatus } from "../shared/protocol";
+import { ConfirmBox } from "./ConfirmBox";
 import { copyText } from "./clipboard";
 import { IconButton } from "./IconButton";
 import { PendingLogin } from "./PendingLogin";
 import type { Send } from "./Popup";
+import { ProfileLine } from "./ProfileLine";
 import {
   canFill,
   currentPage,
@@ -247,21 +249,14 @@ function ConfirmFill({
   onConfirm: () => void;
 }) {
   return (
-    <div
-      role="alertdialog"
-      aria-label="Fill on this page?"
-      className="flex flex-col gap-2 rounded-xl border border-destructive/30 p-3 text-sm"
+    <ConfirmBox
+      label="Fill on this page?"
+      confirm="Fill anyway"
+      onCancel={onCancel}
+      onConfirm={onConfirm}
     >
-      <p>{mismatch(login, page)} Fill it anyway?</p>
-      <div className="flex justify-end gap-2">
-        <Button type="button" variant="outline" size="sm" onClick={onCancel}>
-          Cancel
-        </Button>
-        <Button type="button" variant="destructive" size="sm" onClick={onConfirm}>
-          Fill anyway
-        </Button>
-      </div>
-    </div>
+      {mismatch(login, page)} Fill it anyway?
+    </ConfirmBox>
   );
 }
 
@@ -516,7 +511,11 @@ export function LoginsView({
           rowProps={rowProps}
         />
       )}
-      <footer className="text-muted-foreground text-xs">{active?.label}</footer>
+      <footer>
+        {active && (
+          <ProfileLine profile={active} send={send} className="text-muted-foreground text-xs" />
+        )}
+      </footer>
     </main>
   );
 }

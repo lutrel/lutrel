@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- Browser extension: remove an account or vault from this device, from the locked or the unlocked popup.
+
 ### Changed
 
 - **Breaking:** passmgr is now Lutrel (repository `lutrel/lutrel`, app `pass.lutrel.com`, landing page `lutrel.com`).

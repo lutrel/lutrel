@@ -72,6 +72,10 @@ export type HostDeps = {
   enrollBiometric: (enrollment: BiometricEnrollment) => Promise<boolean>;
   /** Drops the open profile's biometric enrollment. */
   removeBiometric: () => Promise<void>;
+  /** The profile's changes not yet on the server. */
+  countPendingChanges: (profileId: string) => Promise<number>;
+  /** Deletes the profile from this device, ending its session and locking first. */
+  removeProfile: (profileId: string) => Promise<void>;
 };
 
 /** `connect`: how the device login went, when there was one to finish. */
@@ -259,6 +263,26 @@ export function createHostApi(deps: HostDeps) {
     return await reply(enrolled ? undefined : "failed");
   }
 
+  /** Undefined when it can't be counted: the confirm then warns without a number, as on web. */
+  async function pendingChanges(profileId: string): Promise<number | undefined> {
+    try {
+      return await deps.countPendingChanges(profileId);
+    } catch (e) {
+      logError("Counting unsynced changes failed", e);
+      return undefined;
+    }
+  }
+
+  async function removeProfile(profileId: string): Promise<boolean> {
+    try {
+      await deps.removeProfile(profileId);
+      return true;
+    } catch (e) {
+      logError("Removing a profile from this device failed", e);
+      return false;
+    }
+  }
+
   async function restore(unlocked: UnlockedState): Promise<HostReply> {
     if (!deps.exportUnlocked()) {
       try {
@@ -363,6 +387,14 @@ export function createHostApi(deps: HostDeps) {
     removeBiometric: async () => {
       if (deps.exportUnlocked()) await deps.removeBiometric();
       return await reply();
+    },
+    pendingChanges: async (request) => {
+      const count = await pendingChanges(request.profileId);
+      return { ...(await reply()), ...(count !== undefined && { pendingChanges: count }) };
+    },
+    removeProfile: async (request) => {
+      const removed = await removeProfile(request.profileId);
+      return { ...(await reply()), removed };
     },
   };
 

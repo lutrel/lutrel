@@ -611,6 +611,71 @@ describe("unlock", () => {
   });
 });
 
+describe("remove from this device", () => {
+  const REMOVE = "Remove Me from this device";
+  const box = () => container.querySelector("[role=alertdialog]");
+  let removes: boolean;
+
+  beforeEach(() => {
+    removes = true;
+    ANSWERS.pendingChanges = () => ({ status, pendingChanges: 2 });
+    ANSWERS.removeProfile = ({ profileId }) => {
+      const profiles = status.profiles.filter((p) => !removes || p.profileId !== profileId);
+      status = { ...locked, activeProfileId: profiles[0]?.profileId ?? null, profiles };
+      return { status, removed: removes };
+    };
+  });
+
+  afterEach(() => {
+    delete ANSWERS.pendingChanges;
+    delete ANSWERS.removeProfile;
+  });
+
+  it("asks first, says what is lost, then shows the sign-in once no profile is left", async () => {
+    status = locked;
+    await render();
+    await click(button(REMOVE));
+    expect(box()?.textContent).toContain("2 changes on this device haven't synced yet");
+    expect(steps).not.toContain("removeProfile");
+
+    await click(button("Remove vault"));
+    expect(requests.at(-1)).toEqual({ type: "removeProfile", profileId: "p1" });
+    expect(container.textContent).not.toContain("Me");
+    expect(button("Sign in")).toBeTruthy();
+  });
+
+  it("removes nothing on cancel", async () => {
+    status = locked;
+    await render();
+    await click(button(REMOVE));
+    await click(button("Cancel"));
+    expect(box()).toBeNull();
+    expect(steps).not.toContain("removeProfile");
+  });
+
+  it("removes only the picked profile, and warns that a local vault is the only copy", async () => {
+    const other = { profileId: "p2", mode: "local" as const, email: null, label: "Local" };
+    status = { ...locked, profiles: [...locked.profiles, other] };
+    await render();
+    await click(button("Remove Local from this device"));
+    expect(box()?.textContent).toContain("only copy");
+    expect(steps).not.toContain("pendingChanges");
+
+    await click(button("Remove vault"));
+    expect(requests.at(-1)).toEqual({ type: "removeProfile", profileId: "p2" });
+    expect(button(REMOVE)).toBeTruthy();
+  });
+
+  it("removes the open profile, and says so when it failed", async () => {
+    removes = false;
+    await render();
+    await click(button(REMOVE));
+    await click(button("Remove vault"));
+    expect(container.textContent).toContain("couldn't be removed from this device");
+    expect(button("Unlock")).toBeTruthy();
+  });
+});
+
 describe("desktop app", () => {
   const desktopButton = () =>
     [...container.querySelectorAll("button")].find(

@@ -169,6 +169,8 @@ export type PopupRequest =
       algorithm?: number;
     }
   | { type: "removeBiometric" }
+  | { type: "pendingChanges"; profileId: string }
+  | { type: "removeProfile"; profileId: string }
   | { type: "desktopStatus" }
   | { type: "desktopPair" }
   | { type: "desktopPairCancel" }
@@ -189,6 +191,10 @@ export type PopupReply = {
   secretKeyStored?: boolean;
   /** Whether a `savePending` saved the login. */
   saved?: boolean;
+  /** A `pendingChanges`' answer: what removing the profile would lose; missing when not counted. */
+  pendingChanges?: number;
+  /** Whether a `removeProfile` deleted the profile from this device. */
+  removed?: boolean;
   /** A `biometricPrompt`'s answer; missing for a profile without an enrollment. */
   biometricPrompt?: BiometricPrompt;
   /** The desktop app link, for its requests (`desktop*`). */
@@ -309,6 +315,8 @@ const POPUP_REQUEST_FIELDS: Record<PopupRequest["type"], FieldChecks> = {
     algorithm: isOptionalNumber,
   },
   removeBiometric: {},
+  pendingChanges: { profileId: isString },
+  removeProfile: { profileId: isString },
   desktopStatus: {},
   desktopPair: {},
   desktopPairCancel: {},

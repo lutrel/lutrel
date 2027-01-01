@@ -18,6 +18,7 @@ import { BiometricUnlockButton } from "./BiometricView";
 import { DesktopUnlockButton } from "./DesktopView";
 import { IconButton } from "./IconButton";
 import type { Send } from "./Popup";
+import { ProfileLine } from "./ProfileLine";
 import { relyingParty } from "./relying-party";
 import { asksForCode, SIGN_IN_ERRORS } from "./sign-in-errors";
 
@@ -208,7 +209,7 @@ function OpenForm({
       className="flex flex-col gap-3 rounded-xl border p-3"
     >
       {profile ? (
-        <p className="font-semibold">{profile.label}</p>
+        <ProfileLine profile={profile} send={send} className="font-semibold" />
       ) : (
         <TextField
           label="Email"
@@ -266,15 +267,19 @@ export function UnlockView({
   send,
   onAppearance,
   touchIdBlocked = false,
+  removeFailed,
 }: {
   reply: PopupReply;
   send: Send;
   onAppearance: () => void;
   /** The web app's code differs from its release: no Touch ID button (its rpId is that host). */
   touchIdBlocked?: boolean;
+  /** The last removal of a profile from this device failed. */
+  removeFailed: boolean;
 }) {
   const { profiles, activeProfileId } = reply.status;
-  const [signingIn, setSigningIn] = useState(profiles.length === 0);
+  const [askedToSignIn, setAskedToSignIn] = useState(false);
+  const signingIn = askedToSignIn || profiles.length === 0;
   const ordered = [...profiles].sort(
     (a, b) => Number(b.profileId === activeProfileId) - Number(a.profileId === activeProfileId),
   );
@@ -285,6 +290,11 @@ export function UnlockView({
         <h1 className="font-bold font-display text-xl">Lutrel</h1>
         <IconButton label="Appearance" icon={<PaletteIcon />} onClick={onAppearance} />
       </header>
+      {removeFailed && (
+        <FieldError variant="box">
+          The vault couldn't be removed from this device. Try again.
+        </FieldError>
+      )}
       {ordered.map((profile, index) => (
         <OpenForm
           key={profile.profileId}
@@ -307,7 +317,7 @@ export function UnlockView({
           type="button"
           variant="link"
           className="self-start px-0"
-          onClick={() => setSigningIn(true)}
+          onClick={() => setAskedToSignIn(true)}
         >
           Sign in to another account
         </Button>

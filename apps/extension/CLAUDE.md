@@ -86,6 +86,13 @@ Passkeys), never anything of the vault.
   `secretKey` (text, `null` none, absent the stored one), `secretKeyStored` asks whether a profile keeps one.
 - **Two-factor.** The popup can't answer a prompt mid-login: it sends the code with the sign-in or unlock. None or a
   wrong one cancels the login with `second_factor_required` / `second_factor_invalid`, and the popup sends it again.
+- **Remove from this device.** The trash button beside a profile (`ProfileLine`: each one on the locked popup, the open
+  one in the unlocked popup's footer) asks inline first (`ConfirmBox`) with the web app's warning
+  (`removeVaultDescription`, the unsynced changes from `pendingChanges`). `removeProfile` runs the client's
+  `useRemoveFromDevice`: an open profile's Touch ID credential is revoked on the server (best-effort), its session ends,
+  the host locks and the profile's database goes. Only then does the background lock (kept state, pending login,
+  clipboard), as the revoke needs the session. The account on the server and the desktop pairing (per browser, not per
+  profile) stay.
 - **Auto-lock.** `AUTO_LOCK_MS` (the web app's default, `AUTO_LOCK_PREFERENCE.fallback`) after the popup was last used:
   a `chrome.alarms` alarm, and the stored `lockAt` checked on every request in case the alarm was missed. Locking
   clears `storage.session`, ends the server session (best-effort) and wipes the host's keys. Browser close locks: both

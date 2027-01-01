@@ -18,6 +18,7 @@ import {
   useLock,
   useLogin,
   useRecordsContext,
+  useRemoveFromDevice,
   useStore,
   useSyncStatus,
   useTRPCClient,
@@ -74,6 +75,7 @@ function useClientHooks() {
   const records = useRecordsContext();
   const sync = useSyncStatus();
   const { connectWithDevice } = useConnectServer();
+  const { removeFromDevice } = useRemoveFromDevice();
   const hooks = {
     store,
     session,
@@ -88,6 +90,7 @@ function useClientHooks() {
     records,
     sync,
     connectWithDevice,
+    removeFromDevice,
   };
   const latest = useRef(hooks);
   latest.current = hooks;
@@ -414,6 +417,11 @@ function hostDeps(bridge: Bridge): HostDeps {
       biometricUnlockOf(bridge, profileId, prfOutput, login),
     enrollBiometric: (enrollment) => enrollBiometricOf(bridge, enrollment),
     removeBiometric: () => removeBiometricOf(bridge),
+    countPendingChanges: (profileId) => current().store.countPendingChanges(profileId),
+    removeProfile: async (profileId) => {
+      bridge.deviceLogins.drop();
+      await current().removeFromDevice(profileId);
+    },
   };
 }
 
